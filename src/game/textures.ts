@@ -1,0 +1,629 @@
+import * as THREE from 'three';
+
+function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  return [canvas, ctx];
+}
+
+function finalizeTexture(
+  canvas: HTMLCanvasElement,
+  anisotropy: number,
+  repeatX = 1,
+  repeatY = 1,
+  isColor = true
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.anisotropy = anisotropy;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export interface ProceduralTextureSet {
+  dryPavement: THREE.CanvasTexture;
+  wetPavement: THREE.CanvasTexture;
+  gravelRoad: THREE.CanvasTexture;
+  mudShoulder: THREE.CanvasTexture;
+  bridgeDeck: THREE.CanvasTexture;
+  stoneWall: THREE.CanvasTexture;
+  garageSign: THREE.CanvasTexture;
+  teaShopSign: THREE.CanvasTexture;
+  licensePlate: THREE.CanvasTexture;
+  doorNumber: THREE.CanvasTexture;
+  bollardStripe: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
+  dustPuff: THREE.CanvasTexture;
+  tireTrack: THREE.CanvasTexture;
+  slateRoof: THREE.CanvasTexture;
+  rustyRoof: THREE.CanvasTexture;
+  dandagaunBoard: THREE.CanvasTexture;
+  pakhobariBoard: THREE.CanvasTexture;
+  hawakholaBoard: THREE.CanvasTexture;
+  dandagaunGateBanner: THREE.CanvasTexture;
+  rallyStartBanner: THREE.CanvasTexture;
+  nepalFlag: THREE.CanvasTexture;
+  terrainGround: THREE.CanvasTexture;
+  riverWater: THREE.CanvasTexture;
+  truenoBadge: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+export function createProceduralTextures(maxAnisotropy: number): ProceduralTextureSet {
+  const ani = Math.max(1, Math.min(8, maxAnisotropy));
+
+  // 1. Dry Pavement (rich asphalt aggregate + worn tire polish + crisp shoulder lines)
+  const [dryC, dryCtx] = makeCanvas(256, 256);
+  dryCtx.fillStyle = '#484d54';
+  dryCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4800; i++) {
+    const x = (i * 73) % 256;
+    const y = (i * 137) % 256;
+    const v = 58 + ((i * 29) % 34);
+    dryCtx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    dryCtx.fillRect(x, y, 2, 2);
+  }
+  // Subtle centerline dashed markings + crisp outer edge lines
+  dryCtx.fillStyle = 'rgba(245,245,240,0.34)';
+  dryCtx.fillRect(14, 0, 5, 256);
+  dryCtx.fillRect(237, 0, 5, 256);
+  dryCtx.fillStyle = 'rgba(250,204,21,0.28)';
+  dryCtx.fillRect(126, 18, 4, 86);
+  dryCtx.fillRect(126, 146, 4, 86);
+  dryCtx.fillStyle = 'rgba(26,28,32,0.2)';
+  dryCtx.fillRect(68, 0, 26, 256);
+  dryCtx.fillRect(162, 0, 26, 256);
+  const dryPavement = finalizeTexture(dryC, ani, 1, 4);
+
+  // 2. Wet Pavement (darker, glistening streaks)
+  const [wetC, wetCtx] = makeCanvas(256, 256);
+  wetCtx.fillStyle = '#242930';
+  wetCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) {
+    const x = (i * 61) % 256;
+    const y = (i * 113) % 256;
+    const v = 30 + ((i * 19) % 24);
+    wetCtx.fillStyle = `rgb(${v},${v + 5},${v + 12})`;
+    wetCtx.fillRect(x, y, 2, 4);
+  }
+  // Sheen tracks
+  const sheenGrad = wetCtx.createLinearGradient(0, 0, 256, 0);
+  sheenGrad.addColorStop(0, 'rgba(130,165,200,0.04)');
+  sheenGrad.addColorStop(0.32, 'rgba(165,195,220,0.24)');
+  sheenGrad.addColorStop(0.5, 'rgba(120,150,180,0.06)');
+  sheenGrad.addColorStop(0.68, 'rgba(165,195,220,0.24)');
+  sheenGrad.addColorStop(1, 'rgba(130,165,200,0.04)');
+  wetCtx.fillStyle = sheenGrad;
+  wetCtx.fillRect(0, 0, 256, 256);
+  wetCtx.fillStyle = 'rgba(220,232,240,0.26)';
+  wetCtx.fillRect(14, 0, 5, 256);
+  wetCtx.fillRect(237, 0, 5, 256);
+  const wetPavement = finalizeTexture(wetC, ani, 1, 4);
+
+  // 3. Gravel Road (compacted darker twin wheel paths, pale center crown, loose shoulder pebbles per roads.png)
+  const [gravC, gravCtx] = makeCanvas(256, 256);
+  gravCtx.fillStyle = '#aa8e6b';
+  gravCtx.fillRect(0, 0, 256, 256);
+  // Loose gravelly outer verges
+  gravCtx.fillStyle = '#977c5a';
+  gravCtx.fillRect(0, 0, 38, 256);
+  gravCtx.fillRect(218, 0, 38, 256);
+  // Twin darker compacted wheel ruts
+  const rutGradL = gravCtx.createLinearGradient(44, 0, 98, 0);
+  rutGradL.addColorStop(0, 'rgba(90,71,48,0)');
+  rutGradL.addColorStop(0.5, 'rgba(84,65,44,0.48)');
+  rutGradL.addColorStop(1, 'rgba(90,71,48,0)');
+  gravCtx.fillStyle = rutGradL;
+  gravCtx.fillRect(44, 0, 54, 256);
+
+  const rutGradR = gravCtx.createLinearGradient(158, 0, 212, 0);
+  rutGradR.addColorStop(0, 'rgba(90,71,48,0)');
+  rutGradR.addColorStop(0.5, 'rgba(84,65,44,0.48)');
+  rutGradR.addColorStop(1, 'rgba(90,71,48,0)');
+  gravCtx.fillStyle = rutGradR;
+  gravCtx.fillRect(158, 0, 54, 256);
+
+  // Center crown lighter dusty ochre
+  gravCtx.fillStyle = 'rgba(196,170,132,0.28)';
+  gravCtx.fillRect(102, 0, 52, 256);
+  for (let i = 0; i < 3200; i++) {
+    const x = (i * 89) % 256;
+    const y = (i * 149) % 256;
+    const bright = (i * 17) % 44;
+    const isShoulder = x < 38 || x > 218;
+    gravCtx.fillStyle =
+      i % 5 === 0
+        ? `rgb(${112 + bright},${94 + bright},${70 + bright})`
+        : `rgb(${144 + bright},${122 + bright},${92 + bright})`;
+    gravCtx.fillRect(x, y, isShoulder && i % 4 === 0 ? 4 : 2, isShoulder && i % 4 === 0 ? 3 : 2);
+  }
+  const gravelRoad = finalizeTexture(gravC, ani, 1, 4);
+
+  // 4. Muddy Shoulder
+  const [mudC, mudCtx] = makeCanvas(256, 256);
+  mudCtx.fillStyle = '#533b28';
+  mudCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1600; i++) {
+    const x = (i * 97) % 256;
+    const y = (i * 53) % 256;
+    const v = (i * 13) % 25;
+    mudCtx.fillStyle = `rgb(${68 + v},${48 + v},${32 + v})`;
+    mudCtx.fillRect(x, y, 4, 3);
+  }
+  const mudShoulder = finalizeTexture(mudC, ani, 1, 4);
+
+  // 5. Steel Bridge Deck
+  const [brC, brCtx] = makeCanvas(256, 256);
+  brCtx.fillStyle = '#525b66';
+  brCtx.fillRect(0, 0, 256, 256);
+  brCtx.fillStyle = '#3c434d';
+  for (let y = 0; y < 256; y += 32) {
+    brCtx.fillRect(0, y, 256, 3);
+  }
+  brCtx.fillStyle = '#6c7682';
+  brCtx.fillRect(12, 0, 8, 256);
+  brCtx.fillRect(236, 0, 8, 256);
+  const bridgeDeck = finalizeTexture(brC, ani, 1, 6);
+
+  // 6. Stone Retaining Wall (coursed rough-hewn Himalayan stone blocks)
+  const [stC, stCtx] = makeCanvas(256, 256);
+  stCtx.fillStyle = '#5c5246';
+  stCtx.fillRect(0, 0, 256, 256);
+  const rows = 7;
+  const rowH = 256 / rows;
+  for (let r = 0; r < rows; r++) {
+    const cols = 4 + (r % 2);
+    const colW = 256 / cols;
+    const offset = (r % 2) * (colW * 0.45);
+    for (let c = -1; c <= cols; c++) {
+      const bx = c * colW + offset;
+      const by = r * rowH;
+      const shade = 116 + (((r * 7 + c * 13) & 31) - 12);
+      stCtx.fillStyle = `rgb(${shade + 14},${shade + 5},${shade - 6})`;
+      stCtx.fillRect(bx + 3, by + 3, colW - 6, rowH - 6);
+      stCtx.fillStyle = 'rgba(255,245,230,0.16)';
+      stCtx.fillRect(bx + 4, by + 4, colW - 8, 5);
+    }
+  }
+  const stoneWall = finalizeTexture(stC, ani, 2, 1);
+
+  // 6b. Slate Roof Tiles (layered dark grey-blue mountain slates)
+  const [slC, slCtx] = makeCanvas(256, 256);
+  slCtx.fillStyle = '#3c434c';
+  slCtx.fillRect(0, 0, 256, 256);
+  for (let r = 0; r < 8; r++) {
+    const y = r * 32;
+    const cols = 6;
+    const cw = 256 / cols;
+    const off = (r % 2) * (cw * 0.5);
+    for (let c = -1; c <= cols; c++) {
+      const shade = 56 + (((r * 11 + c * 17) & 15) * 2);
+      slCtx.fillStyle = `rgb(${shade},${shade + 6},${shade + 13})`;
+      slCtx.fillRect(c * cw + off + 2, y + 2, cw - 4, 28);
+      slCtx.fillStyle = 'rgba(220,232,245,0.12)';
+      slCtx.fillRect(c * cw + off + 2, y + 26, cw - 4, 3);
+    }
+  }
+  const slateRoof = finalizeTexture(slC, ani, 2, 2);
+
+  // 6c. Weathered Corrugated Roof with rust streaks (for Tea Shop)
+  const [ruC, ruCtx] = makeCanvas(256, 256);
+  ruCtx.fillStyle = '#9aa3ad';
+  ruCtx.fillRect(0, 0, 256, 256);
+  for (let x = 0; x < 256; x += 16) {
+    ruCtx.fillStyle = 'rgba(30,36,44,0.22)';
+    ruCtx.fillRect(x, 0, 5, 256);
+    ruCtx.fillStyle = 'rgba(245,248,252,0.18)';
+    ruCtx.fillRect(x + 6, 0, 4, 256);
+  }
+  for (let i = 0; i < 24; i++) {
+    const rx = (i * 43) % 240;
+    const ry = (i * 67) % 180;
+    const rw = 10 + (i % 4) * 8;
+    const rh = 45 + (i % 5) * 22;
+    ruCtx.fillStyle = i % 2 === 0 ? 'rgba(138,68,38,0.52)' : 'rgba(115,55,32,0.44)';
+    ruCtx.fillRect(rx, ry, rw, rh);
+  }
+  const rustyRoof = finalizeTexture(ruC, ani, 2, 1);
+
+  // 7. Garage Sign ("ग्यारेज")
+  const [gC, gCtx] = makeCanvas(512, 160);
+  gCtx.fillStyle = '#1e3a8a';
+  gCtx.fillRect(0, 0, 512, 160);
+  gCtx.strokeStyle = '#f8fafc';
+  gCtx.lineWidth = 8;
+  gCtx.strokeRect(10, 10, 492, 140);
+  gCtx.fillStyle = '#fde68a';
+  gCtx.font = 'bold 68px "Noto Sans Devanagari", sans-serif';
+  gCtx.textAlign = 'center';
+  gCtx.textBaseline = 'middle';
+  gCtx.fillText('ग्यारेज', 256, 72);
+  gCtx.fillStyle = '#e2e8f0';
+  gCtx.font = 'bold 24px "Barlow Condensed", sans-serif';
+  gCtx.fillText('FAMILY WORKSHOP · EST. 1994', 256, 126);
+  const garageSign = finalizeTexture(gC, ani, 1, 1);
+  garageSign.wrapS = THREE.ClampToEdgeWrapping;
+  garageSign.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 8. Tea Shop Sign ("चिया पसल")
+  const [tC, tCtx] = makeCanvas(512, 160);
+  tCtx.fillStyle = '#7c2d12';
+  tCtx.fillRect(0, 0, 512, 160);
+  tCtx.strokeStyle = '#fef3c7';
+  tCtx.lineWidth = 8;
+  tCtx.strokeRect(10, 10, 492, 140);
+  tCtx.fillStyle = '#fef3c7';
+  tCtx.font = 'bold 64px "Noto Sans Devanagari", sans-serif';
+  tCtx.textAlign = 'center';
+  tCtx.textBaseline = 'middle';
+  tCtx.fillText('चिया पसल', 256, 74);
+  tCtx.fillStyle = '#fed7aa';
+  tCtx.font = 'bold 24px "Barlow Condensed", sans-serif';
+  tCtx.fillText('HIGHWAY TEA & SNACKS', 256, 126);
+  const teaShopSign = finalizeTexture(tC, ani, 1, 1);
+  teaShopSign.wrapS = THREE.ClampToEdgeWrapping;
+  teaShopSign.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 9. License Plate ("BA 3 CHA 7648")
+  const [pC, pCtx] = makeCanvas(256, 64);
+  pCtx.fillStyle = '#18181b';
+  pCtx.fillRect(0, 0, 256, 64);
+  pCtx.strokeStyle = '#e4e4e7';
+  pCtx.lineWidth = 4;
+  pCtx.strokeRect(4, 4, 248, 56);
+  pCtx.fillStyle = '#fafafa';
+  pCtx.font = 'bold 30px "JetBrains Mono", monospace';
+  pCtx.textAlign = 'center';
+  pCtx.textBaseline = 'middle';
+  pCtx.fillText('BA 3 CHA 7648', 128, 34);
+  const licensePlate = finalizeTexture(pC, ani, 1, 1);
+
+  // 10. Rally Door Number "7"
+  const [dC, dCtx] = makeCanvas(128, 128);
+  dCtx.fillStyle = '#fafaf9';
+  dCtx.fillRect(0, 0, 128, 128);
+  dCtx.strokeStyle = '#1c1917';
+  dCtx.lineWidth = 6;
+  dCtx.strokeRect(4, 4, 120, 120);
+  dCtx.fillStyle = '#1c1917';
+  dCtx.font = 'bold 88px "Barlow Condensed", sans-serif';
+  dCtx.textAlign = 'center';
+  dCtx.textBaseline = 'middle';
+  dCtx.fillText('7', 64, 68);
+  const doorNumber = finalizeTexture(dC, ani, 1, 1);
+
+  // 11. Bollard white/black stripe
+  const [bC, bCtx] = makeCanvas(64, 128);
+  bCtx.fillStyle = '#f5f5f4';
+  bCtx.fillRect(0, 0, 64, 128);
+  bCtx.fillStyle = '#1c1917';
+  bCtx.fillRect(0, 26, 64, 34);
+  const bollardStripe = finalizeTexture(bC, ani, 1, 1);
+
+  // 12. Soft Contact Shadow
+  const [csC, csCtx] = makeCanvas(128, 128);
+  const csGrad = csCtx.createRadialGradient(64, 64, 12, 64, 64, 62);
+  csGrad.addColorStop(0, 'rgba(12,10,8,0.68)');
+  csGrad.addColorStop(0.55, 'rgba(12,10,8,0.32)');
+  csGrad.addColorStop(1, 'rgba(12,10,8,0)');
+  csCtx.fillStyle = csGrad;
+  csCtx.fillRect(0, 0, 128, 128);
+  const contactShadow = finalizeTexture(csC, 1, 1, 1);
+
+  // 13. Gravel Dust Puff
+  const [duC, duCtx] = makeCanvas(64, 64);
+  const duGrad = duCtx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  duGrad.addColorStop(0, 'rgba(218,194,158,0.85)');
+  duGrad.addColorStop(0.6, 'rgba(196,170,132,0.4)');
+  duGrad.addColorStop(1, 'rgba(180,154,118,0)');
+  duCtx.fillStyle = duGrad;
+  duCtx.fillRect(0, 0, 64, 64);
+  const dustPuff = finalizeTexture(duC, 1, 1, 1);
+
+  // 14. Paired Tire Track Mark
+  const [tkC, tkCtx] = makeCanvas(64, 64);
+  tkCtx.fillStyle = 'rgba(34,26,18,0.72)';
+  tkCtx.fillRect(10, 0, 44, 64);
+  tkCtx.fillStyle = 'rgba(20,15,10,0.4)';
+  tkCtx.fillRect(14, 8, 14, 18);
+  tkCtx.fillRect(36, 36, 14, 18);
+  const tireTrack = finalizeTexture(tkC, 1, 1, 1);
+
+  // 15. Village Location Boards (Devanagari + English + Elevation)
+  const makeLocationBoard = (
+    nepali: string,
+    english: string,
+    elev: string,
+    bgHex: string,
+    accentHex: string
+  ) => {
+    const [c, ctx] = makeCanvas(512, 256);
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, 512, 256);
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(12, 12, 488, 232);
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(24, 24, 464, 14);
+    ctx.fillStyle = '#fef3c7';
+    ctx.font = 'bold 68px "Noto Sans Devanagari", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(nepali, 256, 108);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 34px "Barlow Condensed", sans-serif';
+    ctx.fillText(`${english}  ·  ${elev}`, 256, 186);
+    const tex = finalizeTexture(c, ani, 1, 1);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    return tex;
+  };
+
+  const dandagaunBoard = makeLocationBoard(
+    'डाँडागाउँ',
+    'DANDAGAUN',
+    '1,480 m',
+    '#14532d',
+    '#f59e0b'
+  );
+  const pakhobariBoard = makeLocationBoard(
+    'पाखोबारी',
+    'PAKHOBARI',
+    '1,320 m',
+    '#134e4a',
+    '#2dd4bf'
+  );
+  const hawakholaBoard = makeLocationBoard(
+    'हावाखोला',
+    'HAWAKHOLA',
+    '1,640 m',
+    '#7c2d12',
+    '#fbbf24'
+  );
+
+  // 16. Dandagaun Masonry Village Gate Banner
+  const [gbC, gbCtx] = makeCanvas(768, 160);
+  gbCtx.fillStyle = '#fef3c7';
+  gbCtx.fillRect(0, 0, 768, 160);
+  gbCtx.fillStyle = '#b45309';
+  gbCtx.fillRect(0, 0, 768, 18);
+  gbCtx.fillRect(0, 142, 768, 18);
+  gbCtx.strokeStyle = '#78350f';
+  gbCtx.lineWidth = 6;
+  gbCtx.strokeRect(14, 24, 740, 112);
+  gbCtx.fillStyle = '#7c2d12';
+  gbCtx.font = 'bold 48px "Noto Sans Devanagari", sans-serif';
+  gbCtx.textAlign = 'center';
+  gbCtx.textBaseline = 'middle';
+  gbCtx.fillText('स्वागतम् · डाँडागाउँ', 384, 62);
+  gbCtx.fillStyle = '#1c1917';
+  gbCtx.font = 'bold 28px "Barlow Condensed", sans-serif';
+  gbCtx.fillText('WELCOME TO DANDAGAUN  ·  DRIVE SAFELY', 384, 114);
+  const dandagaunGateBanner = finalizeTexture(gbC, ani, 1, 1);
+  dandagaunGateBanner.wrapS = THREE.ClampToEdgeWrapping;
+  dandagaunGateBanner.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 17. Rally Stage Start Gantry Banner
+  const [rsC, rsCtx] = makeCanvas(768, 160);
+  rsCtx.fillStyle = '#18181b';
+  rsCtx.fillRect(0, 0, 768, 160);
+  // Checkered flank stripes
+  for (let r = 0; r < 5; r++) {
+    for (let col = 0; col < 4; col++) {
+      rsCtx.fillStyle = (r + col) % 2 === 0 ? '#f8fafc' : '#18181b';
+      rsCtx.fillRect(col * 28, r * 32, 28, 32);
+      rsCtx.fillRect(768 - (col + 1) * 28, r * 32, 28, 32);
+    }
+  }
+  rsCtx.fillStyle = '#f59e0b';
+  rsCtx.fillRect(116, 12, 536, 10);
+  rsCtx.fillRect(116, 138, 536, 10);
+  rsCtx.font = 'bold 42px "Barlow Condensed", sans-serif';
+  rsCtx.textAlign = 'center';
+  rsCtx.textBaseline = 'middle';
+  rsCtx.fillText('DANDA RALLY  ·  STAGE START', 384, 66, 510);
+  rsCtx.fillStyle = '#e4e4e7';
+  rsCtx.font = 'bold 23px "Barlow Condensed", sans-serif';
+  rsCtx.fillText('TIMED HILL CLIMB & DOWNHILL SPECIAL', 384, 114, 510);
+  const rallyStartBanner = finalizeTexture(rsC, ani, 1, 1);
+  rallyStartBanner.wrapS = THREE.ClampToEdgeWrapping;
+  rallyStartBanner.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 18. Authentic Nepal National Flag (double-pennant silhouette, blue border, crimson field, white Moon & Sun)
+  const [nfC, nfCtx] = makeCanvas(256, 320);
+  nfCtx.clearRect(0, 0, 256, 320);
+  const drawRayStar = (
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    outerR: number,
+    innerR: number,
+    rays: number
+  ) => {
+    ctx.beginPath();
+    for (let i = 0; i < rays * 2; i++) {
+      const ang = (i * Math.PI) / rays - Math.PI / 2;
+      const r = i % 2 === 0 ? outerR : innerR;
+      const px = cx + Math.cos(ang) * r;
+      const py = cy + Math.sin(ang) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  // Outer blue border polygon
+  nfCtx.fillStyle = '#003893';
+  nfCtx.beginPath();
+  nfCtx.moveTo(8, 12);
+  nfCtx.lineTo(240, 152);
+  nfCtx.lineTo(108, 152);
+  nfCtx.lineTo(246, 308);
+  nfCtx.lineTo(8, 308);
+  nfCtx.closePath();
+  nfCtx.fill();
+
+  // Inner crimson field
+  nfCtx.fillStyle = '#dc143c';
+  nfCtx.beginPath();
+  nfCtx.moveTo(22, 32);
+  nfCtx.lineTo(204, 140);
+  nfCtx.lineTo(82, 140);
+  nfCtx.lineTo(216, 294);
+  nfCtx.lineTo(22, 294);
+  nfCtx.closePath();
+  nfCtx.fill();
+
+  // Upper crescent moon + 8-rayed star emblem
+  nfCtx.fillStyle = '#ffffff';
+  nfCtx.beginPath();
+  nfCtx.arc(72, 108, 22, 0.1 * Math.PI, 0.9 * Math.PI, false);
+  nfCtx.arc(72, 98, 24, 0.88 * Math.PI, 0.12 * Math.PI, true);
+  nfCtx.closePath();
+  nfCtx.fill();
+  drawRayStar(nfCtx, 72, 106, 13, 6, 8);
+
+  // Lower 12-ray sun emblem
+  drawRayStar(nfCtx, 78, 232, 29, 17, 12);
+
+  const nepalFlag = finalizeTexture(nfC, ani, 1, 1);
+  nepalFlag.wrapS = THREE.ClampToEdgeWrapping;
+  nepalFlag.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 19. High-Detail Ground / Terrain Micro-Texture (white-neutral base tinted by vertex colors for lush grass, soil & rock)
+  const [tgC, tgCtx] = makeCanvas(512, 512);
+  tgCtx.fillStyle = '#d4d8cf';
+  tgCtx.fillRect(0, 0, 512, 512);
+  // Subtle layered soil & moss blotches
+  for (let i = 0; i < 480; i++) {
+    const bx = (i * 173) % 512;
+    const by = (i * 269) % 512;
+    const rad = 10 + (i % 5) * 7;
+    const tone = 192 + ((i * 19) % 44);
+    tgCtx.fillStyle = `rgba(${tone},${tone + 6},${tone - 6},0.22)`;
+    tgCtx.beginPath();
+    tgCtx.arc(bx, by, rad, 0, Math.PI * 2);
+    tgCtx.fill();
+  }
+  // Grass blades & clover tufts (angled directional strokes)
+  for (let i = 0; i < 5200; i++) {
+    const gx = (i * 97) % 512;
+    const gy = (i * 193) % 512;
+    const len = 4 + (i % 5) * 2;
+    const tilt = ((i % 7) - 3) * 0.8;
+    const bright = 165 + ((i * 23) % 78);
+    tgCtx.strokeStyle =
+      i % 4 === 0
+        ? `rgba(${bright + 12},${bright + 14},${bright - 12},0.42)`
+        : `rgba(${bright - 18},${bright + 8},${bright - 22},0.34)`;
+    tgCtx.lineWidth = i % 6 === 0 ? 1.8 : 1.1;
+    tgCtx.beginPath();
+    tgCtx.moveTo(gx, gy);
+    tgCtx.lineTo(gx + tilt, gy - len);
+    tgCtx.stroke();
+  }
+  // Scattered natural pebbles & earth grain
+  for (let i = 0; i < 1800; i++) {
+    const px = (i * 131) % 512;
+    const py = (i * 211) % 512;
+    const pv = 135 + ((i * 31) % 85);
+    tgCtx.fillStyle = `rgba(${pv + 8},${pv},${pv - 10},0.35)`;
+    tgCtx.fillRect(px, py, (i % 3) + 1, (i % 2) + 1);
+  }
+  const terrainGround = finalizeTexture(tgC, ani, 1, 1);
+
+  // 20. Himalayan Glacial River Texture (turquoise ripples & whitewater foam streaks)
+  const [rwC, rwCtx] = makeCanvas(256, 256);
+  rwCtx.fillStyle = '#2498b8';
+  rwCtx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 320; i++) {
+    const rx = (i * 59) % 256;
+    const ry = (i * 107) % 256;
+    const len = 18 + (i % 5) * 12;
+    rwCtx.fillStyle =
+      i % 5 === 0 ? 'rgba(218,248,255,0.42)' : 'rgba(18,118,148,0.34)';
+    rwCtx.fillRect(rx, ry, 3 + (i % 3), len);
+  }
+  const riverWater = finalizeTexture(rwC, ani, 1, 1);
+
+  // 21. Trueno AE86 Front Grille Emblem Badge
+  const [tbC, tbCtx] = makeCanvas(128, 32);
+  tbCtx.fillStyle = '#18181b';
+  tbCtx.fillRect(0, 0, 128, 32);
+  tbCtx.strokeStyle = '#d4d4d8';
+  tbCtx.lineWidth = 2;
+  tbCtx.strokeRect(2, 2, 124, 28);
+  tbCtx.fillStyle = '#f4f4f5';
+  tbCtx.font = 'bold 19px "Barlow Condensed", sans-serif';
+  tbCtx.textAlign = 'center';
+  tbCtx.textBaseline = 'middle';
+  tbCtx.fillText('TRUENO', 64, 17);
+  const truenoBadge = finalizeTexture(tbC, ani, 1, 1);
+  truenoBadge.wrapS = THREE.ClampToEdgeWrapping;
+  truenoBadge.wrapT = THREE.ClampToEdgeWrapping;
+
+  const all = [
+    dryPavement,
+    wetPavement,
+    gravelRoad,
+    mudShoulder,
+    bridgeDeck,
+    stoneWall,
+    slateRoof,
+    rustyRoof,
+    garageSign,
+    teaShopSign,
+    licensePlate,
+    doorNumber,
+    bollardStripe,
+    contactShadow,
+    dustPuff,
+    tireTrack,
+    dandagaunBoard,
+    pakhobariBoard,
+    hawakholaBoard,
+    dandagaunGateBanner,
+    rallyStartBanner,
+    nepalFlag,
+    terrainGround,
+    riverWater,
+    truenoBadge,
+  ];
+
+  return {
+    dryPavement,
+    wetPavement,
+    gravelRoad,
+    mudShoulder,
+    bridgeDeck,
+    stoneWall,
+    slateRoof,
+    rustyRoof,
+    garageSign,
+    teaShopSign,
+    licensePlate,
+    doorNumber,
+    bollardStripe,
+    contactShadow,
+    dustPuff,
+    tireTrack,
+    dandagaunBoard,
+    pakhobariBoard,
+    hawakholaBoard,
+    dandagaunGateBanner,
+    rallyStartBanner,
+    nepalFlag,
+    terrainGround,
+    riverWater,
+    truenoBadge,
+    dispose: () => {
+      all.forEach((t) => t.dispose());
+    },
+  };
+}

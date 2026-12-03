@@ -1,0 +1,836 @@
+import type {
+  CheckpointDef,
+  EventId,
+  PaceNoteTrigger,
+  SegmentId,
+  SurfaceType,
+  TrackData,
+  TrackNode,
+  TrackSample,
+  Vec3,
+} from './types';
+
+function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+  );
+}
+
+function normalize3(v: Vec3): Vec3 {
+  const len = Math.hypot(v.x, v.y, v.z);
+  if (len < 1e-6) return { x: 0, y: 0, z: -1 };
+  return { x: v.x / len, y: v.y / len, z: v.z / len };
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function angleDiff(a: number, b: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function buildTrackFromNodes(params: {
+  id: SegmentId;
+  name: string;
+  subtitle: string;
+  locationLabel: string;
+  storyNote: string;
+  targetTimeSec: number;
+  routeColor: string;
+  theme: TrackData['theme'];
+  nodes: TrackNode[];
+  checkpoints: CheckpointDef[];
+  paceNotes: PaceNoteTrigger[];
+  bridgeRange?: { startS: number; endS: number };
+  riverY?: number;
+  isConnector?: boolean;
+  connectsFrom?: { segmentId: SegmentId; atEnd: boolean };
+  connectsTo?: { segmentId: SegmentId; atEnd: boolean };
+}): TrackData {
+  const { nodes } = params;
+  const rawSamples: {
+    point: Vec3;
+    width: number;
+    surface: SurfaceType;
+    shoulderSurface: SurfaceType;
+    banking: number;
+    ditchSide: -1 | 1 | 0;
+    wallSide: -1 | 1 | 0;
+  }[] = [];
+
+  for (let i = 0; i < nodes.length - 1; i++) {
+    const n0 = nodes[Math.max(0, i - 1)];
+    const n1 = nodes[i];
+    const n2 = nodes[i + 1];
+    const n3 = nodes[Math.min(nodes.length - 1, i + 2)];
+
+    const chordDist = Math.hypot(n2.x - n1.x, n2.y - n1.y, n2.z - n1.z);
+    const stepsPerSeg = Math.max(18, Math.min(80, Math.ceil(chordDist / 2.0)));
+
+    const limit = i === nodes.length - 2 ? stepsPerSeg : stepsPerSeg - 1;
+    for (let step = 0; step <= limit; step++) {
+      const t = step / stepsPerSeg;
+      const x = catmullRom(n0.x, n1.x, n2.x, n3.x, t);
+      const y = catmullRom(n0.y, n1.y, n2.y, n3.y, t);
+      const z = catmullRom(n0.z, n1.z, n2.z, n3.z, t);
+      const width = lerp(n1.width, n2.width, t);
+      const banking = lerp(n1.banking ?? 0, n2.banking ?? 0, t);
+      const surface = t < 0.5 ? n1.surface : n2.surface;
+      const shoulderSurface =
+        t < 0.5
+          ? (n1.shoulderSurface ?? 'gravel')
+          : (n2.shoulderSurface ?? 'gravel');
+      const ditchSide = t < 0.5 ? (n1.ditchSide ?? 0) : (n2.ditchSide ?? 0);
+      const wallSide = t < 0.5 ? (n1.wallSide ?? 0) : (n2.wallSide ?? 0);
+
+      rawSamples.push({
+        point: { x, y, z },
+        width,
+        surface,
+        shoulderSurface,
+        banking,
+        ditchSide,
+        wallSide,
+      });
+    }
+  }
+
+  // Compute cumulative arc length and raw curvature
+  const rawArc: number[] = [0];
+  for (let i = 1; i < rawSamples.length; i++) {
+    const a = rawSamples[i - 1].point;
+    const b = rawSamples[i].point;
+    rawArc.push(rawArc[i - 1] + Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z));
+  }
+  const totalLength = rawArc[rawArc.length - 1];
+
+  const rawCurvature = new Float32Array(rawSamples.length);
+  for (let i = 1; i < rawSamples.length - 1; i++) {
+    const p0 = rawSamples[i - 1].point;
+    const p1 = rawSamples[i].point;
+    const p2 = rawSamples[i + 1].point;
+    const yaw1 = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+    const yaw2 = Math.atan2(p2.x - p1.x, p2.z - p1.z);
+    const ds = Math.max(0.5, rawArc[i + 1] - rawArc[i - 1]);
+    rawCurvature[i] = Math.abs(angleDiff(yaw1, yaw2)) / (ds * 0.5);
+  }
+
+  // Curvature-adaptive resampling: dense (1.5m) on tight hairpins/bends, 3.4m on long straights
+  const targetSList: number[] = [0];
+  let cursorS = 0;
+  let scanIdx = 0;
+  while (cursorS < totalLength - 0.5) {
+    while (scanIdx < rawArc.length - 2 && rawArc[scanIdx + 1] < cursorS) {
+      scanIdx++;
+    }
+    const localCurv = rawCurvature[scanIdx];
+    const step = localCurv > 0.018 ? 1.5 : localCurv > 0.007 ? 2.2 : 3.4;
+    cursorS = Math.min(totalLength, cursorS + step);
+    targetSList.push(cursorS);
+  }
+  if (targetSList[targetSList.length - 1] < totalLength) {
+    targetSList.push(totalLength);
+  }
+
+  const samples: TrackSample[] = [];
+  let rawIdx = 0;
+  for (let k = 0; k < targetSList.length; k++) {
+    const targetS = targetSList[k];
+    while (rawIdx < rawArc.length - 2 && rawArc[rawIdx + 1] < targetS) {
+      rawIdx++;
+    }
+    const s0 = rawArc[rawIdx];
+    const s1 = rawArc[rawIdx + 1];
+    const alpha = s1 > s0 ? (targetS - s0) / (s1 - s0) : 0;
+    const a = rawSamples[rawIdx];
+    const b = rawSamples[rawIdx + 1];
+
+    samples.push({
+      s: targetS,
+      point: {
+        x: lerp(a.point.x, b.point.x, alpha),
+        y: lerp(a.point.y, b.point.y, alpha),
+        z: lerp(a.point.z, b.point.z, alpha),
+      },
+      tangent: { x: 0, y: 0, z: -1 },
+      right: { x: 1, y: 0, z: 0 },
+      width: lerp(a.width, b.width, alpha),
+      surface: alpha < 0.5 ? a.surface : b.surface,
+      shoulderSurface: alpha < 0.5 ? a.shoulderSurface : b.shoulderSurface,
+      banking: lerp(a.banking, b.banking, alpha),
+      slope: 0,
+      curvature: rawCurvature[rawIdx],
+      ditchSide: alpha < 0.5 ? a.ditchSide : b.ditchSide,
+      wallSide: alpha < 0.5 ? a.wallSide : b.wallSide,
+    });
+  }
+
+  // Compute tangents, horizontal right vector, slope, and signed curvature
+  for (let i = 0; i < samples.length; i++) {
+    const prev = samples[Math.max(0, i - 1)];
+    const next = samples[Math.min(samples.length - 1, i + 1)];
+    const tangent = normalize3({
+      x: next.point.x - prev.point.x,
+      y: next.point.y - prev.point.y,
+      z: next.point.z - prev.point.z,
+    });
+    const horizLen = Math.hypot(tangent.x, tangent.z) || 1;
+    const right: Vec3 = {
+      x: -tangent.z / horizLen,
+      y: 0,
+      z: tangent.x / horizLen,
+    };
+    samples[i].tangent = tangent;
+    samples[i].right = right;
+    samples[i].slope = tangent.y;
+  }
+
+  return {
+    id: params.id,
+    name: params.name,
+    subtitle: params.subtitle,
+    locationLabel: params.locationLabel,
+    storyNote: params.storyNote,
+    targetTimeSec: params.targetTimeSec,
+    totalLength,
+    samples,
+    checkpoints: params.checkpoints,
+    paceNotes: params.paceNotes,
+    bridgeRange: params.bridgeRange,
+    riverY: params.riverY,
+    routeColor: params.routeColor,
+    theme: params.theme,
+    isConnector: params.isConnector,
+    connectsFrom: params.connectsFrom,
+    connectsTo: params.connectsTo,
+  };
+}
+
+// Landmark coordinates matching "Danda Rally — Nepal Highlands" 6 km x 4 km map:
+// Map pixel (px, py) -> x = (px - 0.5) * 6000, z = (py - 0.5) * 4000
+export const MAP_LANDMARKS = {
+  ridgeStart: { x: -2220, y: 66, z: 1120 }, // (13%, 78%)
+  ridgeHairpinTree: { x: -1020, y: 84, z: 880 }, // (33%, 72%)
+  ridgeBridgeCenter: { x: 240, y: 46, z: 1140 }, // (54%, 78.5%)
+  ridgeFinish: { x: 720, y: 46, z: 1160 }, // (62%, 79%)
+  rainStart: { x: 1080, y: 118, z: -600 }, // (68%, 35%)
+  rainVillageCenter: { x: 1740, y: 86, z: -320 }, // (79%, 42%)
+  rainFinish: { x: 2580, y: 74, z: 120 }, // (93%, 53%)
+  windStart: { x: -2400, y: 72, z: -600 }, // (10%, 35%)
+  windFinish: { x: -120, y: 84, z: -1240 }, // (48%, 19%)
+} as const;
+
+function buildRidgeRoadTrack(): TrackData {
+  // Starts at workshop (-2220, +1120), short paved village straight with first gravel bend in sight,
+  // terraced sweepers climbing to crest revealing valley, downhill LEFT hairpin around (-1020, +880)
+  // with lower terrace visible below, steel truss bridge across central gorge, finish well past bridge at (+720, +1160).
+  const nodes: TrackNode[] = [
+    // Short paved village straight outside family workshop ("ग्यारेज") -> tea shop ("चिया पसल")
+    { x: -2220, y: 66.0, z: 1120, width: 8.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -2140, y: 66.8, z: 1120, width: 8.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -2065, y: 68.4, z: 1116, width: 8.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: -1, wallSide: 0 },
+
+    // First gravel bend visible directly ahead from the start! (Sweeper left then right through terraced fields)
+    { x: -1960, y: 71.8, z: 1092, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: 1 },
+    { x: -1835, y: 76.2, z: 1030, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: 1 },
+    { x: -1680, y: 81.4, z: 1015, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.03, ditchSide: -1, wallSide: 1 },
+    { x: -1515, y: 88.0, z: 1042, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.03, ditchSide: -1, wallSide: 1 },
+
+    // Second gravel sweeper climbing up terraced ridge toward the crest
+    { x: -1350, y: 95.5, z: 970, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: 1 },
+    { x: -1245, y: 103.0, z: 850, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: -1, wallSide: 1 },
+
+    // Ridge Crest revealing the valley, terraced hills, gorge, and distant Himalayan snow peaks!
+    { x: -1155, y: 108.0, z: 755, width: 8.2, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -1025, y: 105.0, z: 765, width: 8.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: 1, wallSide: -1 },
+
+    // Upper approach cut into hillside (uphill ditch on RIGHT = +1; stone retaining wall supporting upper terrace on LEFT = -1 overlooking lower exit!)
+    { x: -955, y: 98.8, z: 805, width: 8.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 1, wallSide: -1 },
+    { x: -1020, y: 93.8, z: 836, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: 1, wallSide: -1 },
+
+    // Signature downhill LEFT hairpin wrapping continuously around the large spreading flowering tree at (-1020, 876)
+    { x: -1086, y: 88.6, z: 854, width: 9.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: 1, wallSide: -1 },
+    { x: -1094, y: 84.0, z: 894, width: 9.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: 1, wallSide: 0 },
+    { x: -1032, y: 79.4, z: 912, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.04, ditchSide: -1, wallSide: 1 },
+
+    // Lower exit terrace visibly tucked directly beneath the upper approach & stone retaining wall!
+    { x: -942, y: 75.4, z: 906, width: 8.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: -1, wallSide: 1 },
+    { x: -805, y: 70.6, z: 962, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: -1, wallSide: 1 },
+
+    // Descending valley sweepers toward the river gorge
+    { x: -615, y: 63.8, z: 1054, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.03, ditchSide: -1, wallSide: 1 },
+    { x: -395, y: 56.5, z: 1095, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: -1, wallSide: 1 },
+    { x: -165, y: 49.8, z: 1122, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: 0 },
+
+    // Clean straight alignment onto the steel truss bridge above the turquoise river gorge
+    { x: 45, y: 46.2, z: 1138, width: 7.8, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 154, y: 46.0, z: 1140, width: 7.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 166, y: 46.0, z: 1140, width: 7.2, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
+    { x: 314, y: 46.0, z: 1142, width: 7.2, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
+    { x: 326, y: 46.0, z: 1142, width: 7.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+
+    // Clear road straight well beyond the far bridge abutment to finish at (62%, 79%) = (+720, +1160)
+    { x: 430, y: 46.0, z: 1146, width: 7.8, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 580, y: 46.0, z: 1154, width: 8.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 720, y: 46.0, z: 1160, width: 8.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+  ];
+
+  const base = buildTrackFromNodes({
+    id: 'ridge_road',
+    name: 'Ridge Road',
+    subtitle: 'Village Start · Terraced Hairpin · Gorge Bridge',
+    locationLabel: 'Sindhuli Ridge, Nepal Highlands',
+    storyNote:
+      'Roll out past the blue workshop shutter and tea shop at sunrise. Climb the terraced fields to the Himalayan crest, dive through the stacked downhill hairpin around the flowering tree, and cross the steel river bridge.',
+    targetTimeSec: 124,
+    routeColor: '#e59a24',
+    theme: 'morning_hills',
+    nodes,
+    checkpoints: [],
+    paceNotes: [],
+    riverY: 16.0,
+  });
+
+  const L = base.totalLength;
+  const bridgeStartS = base.samples.find((s) => s.surface === 'bridge')?.s ?? L - 560;
+  const bridgeEndS =
+    [...base.samples].reverse().find((s) => s.surface === 'bridge')?.s ?? L - 410;
+
+  base.bridgeRange = { startS: bridgeStartS, endS: bridgeEndS };
+  base.checkpoints = [
+    { index: 1, s: 230, label: 'Tea Shop Exit' },
+    { index: 2, s: L * 0.24, label: 'Terrace Climb' },
+    { index: 3, s: L * 0.40, label: 'Ridge Crest' },
+    { index: 4, s: L * 0.51, label: 'Hairpin Apex' },
+    { index: 5, s: L * 0.62, label: 'Lower Terrace' },
+    { index: 6, s: bridgeStartS - 45, label: 'Gorge Bridge' },
+    { index: 7, s: L - 36, label: 'Stage Finish' },
+  ];
+
+  base.paceNotes = [
+    {
+      id: 'rr_village_exit',
+      s: 110,
+      text: 'Paved village out, gravel sweeper left into terraces',
+      sign: 'sweeper_left',
+      durationSec: 3.6,
+    },
+    {
+      id: 'rr_terrace_climb',
+      s: L * 0.25,
+      text: 'Sweeping terraces climbing toward ridge crest',
+      sign: 'sweeper_right',
+      durationSec: 3.6,
+    },
+    {
+      id: 'rr_crest_hairpin',
+      s: L * 0.38,
+      text: 'Crest, then hairpin left downhill',
+      sign: 'hairpin_left',
+      durationSec: 4.8,
+    },
+    {
+      id: 'rr_gorge_bridge',
+      s: bridgeStartS - 230,
+      text: 'Fast valley sweepers, align straight for steel bridge',
+      sign: 'bridge',
+      durationSec: 4.0,
+    },
+  ];
+
+  return base;
+}
+
+function buildAfterTheRainTrack(): TrackData {
+  // Starts high on forested eastern hillside (68%, 35%) = (+1080, -600).
+  // Tight wet asphalt bends enclosed by trees, brief open view across eastern village slate roofs,
+  // muddy shoulders & uphill drainage ditch, finishes with one tightening uphill bend at (93%, 53%) = (+2580, +120).
+  const nodes: TrackNode[] = [
+    { x: 1080, y: 118.0, z: -600, width: 8.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 1210, y: 114.5, z: -620, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 1345, y: 110.0, z: -575, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.03, ditchSide: -1, wallSide: -1 },
+
+    // Tight forest-enclosed wet S-bends
+    { x: 1475, y: 104.5, z: -505, width: 7.6, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.03, ditchSide: -1, wallSide: -1 },
+    { x: 1425, y: 98.5, z: -415, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.04, ditchSide: 1, wallSide: 1 },
+    { x: 1555, y: 93.0, z: -368, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.03, ditchSide: -1, wallSide: -1 },
+
+    // Brief opening overlooking wet slate roofs of the eastern village!
+    { x: 1695, y: 88.5, z: -355, width: 8.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: 0 },
+    { x: 1850, y: 83.0, z: -305, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.03, ditchSide: -1, wallSide: -1 },
+    { x: 1790, y: 76.5, z: -205, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.04, ditchSide: 1, wallSide: 1 },
+
+    // Wet valley drainage section & fast run into the tightening uphill corner
+    { x: 1935, y: 70.5, z: -155, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.03, ditchSide: -1, wallSide: -1 },
+    { x: 2115, y: 64.5, z: -115, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 2265, y: 60.5, z: -20, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+
+    // Signature tightening uphill bend testing braking & traction on wet asphalt
+    { x: 2350, y: 59.5, z: 120, width: 8.2, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.03, ditchSide: 1, wallSide: 1 },
+    { x: 2435, y: 62.5, z: 192, width: 8.6, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.05, ditchSide: 1, wallSide: 1 },
+    { x: 2520, y: 67.8, z: 178, width: 8.4, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.04, ditchSide: 1, wallSide: 1 },
+    { x: 2580, y: 74.0, z: 120, width: 8.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+  ];
+
+  const base = buildTrackFromNodes({
+    id: 'after_the_rain',
+    name: 'After the Rain',
+    subtitle: 'Monsoon Forest Bends & Uphill Village Climb',
+    locationLabel: 'Eastern Forest Ridge, Nepal Highlands',
+    storyNote:
+      'Fresh monsoon rain leaves dark slick asphalt, muddy shoulders, and active roadside drains. Thread the tight tree-lined bends past the slate-roofed hillside village and nail traction through the tightening uphill finish.',
+    targetTimeSec: 94,
+    routeColor: '#0e9488',
+    theme: 'rain_hills',
+    nodes,
+    checkpoints: [],
+    paceNotes: [],
+  });
+
+  const L = base.totalLength;
+  base.checkpoints = [
+    { index: 1, s: L * 0.16, label: 'Forest Canopy' },
+    { index: 2, s: L * 0.34, label: 'Slate Overlook' },
+    { index: 3, s: L * 0.52, label: 'Eastern Village' },
+    { index: 4, s: L * 0.72, label: 'Monsoon Dip' },
+    { index: 5, s: L * 0.87, label: 'Tightening Uphill' },
+    { index: 6, s: L - 30, label: 'Ridge Finish' },
+  ];
+
+  base.paceNotes = [
+    {
+      id: 'atr_forest_s',
+      s: 120,
+      text: 'Tight wet forest S-bends, watch muddy shoulders',
+      sign: 'sweeper_right',
+      durationSec: 3.6,
+    },
+    {
+      id: 'atr_village_open',
+      s: L * 0.33,
+      text: 'Opens across slate village roofs, slick braking',
+      sign: 'sweeper_left',
+      durationSec: 3.8,
+    },
+    {
+      id: 'atr_tighten_uphill',
+      s: L * 0.72,
+      text: 'Brake early — tightening left climbing uphill',
+      sign: 'tightens_left',
+      durationSec: 4.5,
+    },
+  ];
+
+  return base;
+}
+
+function buildWindValleyTrack(): TrackData {
+  // Starts beside flat-roofed Mustang settlement at (10%, 35%) = (-2400, -600).
+  // Broad pale gravel open sweepers parallel to wide braided riverbed gaining elevation,
+  // sparse shrubs, decreasing-radius turn visible early from afar, clear view of river & snow peaks at (48%, 19%) = (-120, -1240).
+  const nodes: TrackNode[] = [
+    { x: -2400, y: 72.0, z: -600, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -2225, y: 63.0, z: -592, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: -2020, y: 54.5, z: -565, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: 0, wallSide: 0 },
+
+    // Broad open sweepers running parallel to the wide braided riverbed, gradually gaining elevation
+    { x: -1790, y: 55.5, z: -635, width: 9.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 0, wallSide: 0 },
+    { x: -1560, y: 57.0, z: -690, width: 10.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: 0, wallSide: 0 },
+    { x: -1330, y: 59.5, z: -765, width: 10.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 0, wallSide: 0 },
+    { x: -1080, y: 62.5, z: -865, width: 10.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+
+    // Long fast gravel approach — decreasing-radius turn clearly visible ahead across the riverbed!
+    { x: -820, y: 66.0, z: -965, width: 9.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -560, y: 69.8, z: -1060, width: 9.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+
+    // Decreasing-radius canyon gravel corner (wide sweeping entry tightening tightly toward the northern finish!)
+    { x: -375, y: 74.0, z: -1115, width: 9.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.04, ditchSide: -1, wallSide: -1 },
+    { x: -285, y: 78.0, z: -1192, width: 9.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: -1, wallSide: -1 },
+    { x: -205, y: 81.5, z: -1242, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: -1 },
+    { x: -120, y: 84.0, z: -1240, width: 8.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+  ];
+
+  const base = buildTrackFromNodes({
+    id: 'wind_valley',
+    name: 'Wind Valley',
+    subtitle: 'Braided Riverbed & Canyon Turn',
+    locationLabel: 'Dry Western Valley, Nepal Highlands',
+    storyNote:
+      'Leave the flat-roofed mud-brick settlement behind and open the throttle across broad pale gravel sweepers beside the braided riverbed. Spot the tightening turn early against the northern peaks.',
+    targetTimeSec: 86,
+    routeColor: '#dc2626',
+    theme: 'mustang_valley',
+    nodes,
+    checkpoints: [],
+    paceNotes: [],
+    riverY: 48.0,
+  });
+
+  const L = base.totalLength;
+  base.checkpoints = [
+    { index: 1, s: L * 0.14, label: 'Settlement Exit' },
+    { index: 2, s: L * 0.34, label: 'Braided Flats' },
+    { index: 3, s: L * 0.56, label: 'Valley Sweepers' },
+    { index: 4, s: L * 0.74, label: 'Braking Approach' },
+    { index: 5, s: L * 0.88, label: 'Tightening Turn' },
+    { index: 6, s: L - 30, label: 'Peak Outpost' },
+  ];
+
+  base.paceNotes = [
+    {
+      id: 'wv_river_flats',
+      s: 165,
+      text: 'Drop onto pale gravel flats beside braided river',
+      sign: 'sweeper_left',
+      durationSec: 3.6,
+    },
+    {
+      id: 'wv_long_approach',
+      s: L * 0.50,
+      text: 'Fast open sweepers, sight tightening turn ahead',
+      sign: 'tightens_left',
+      durationSec: 4.5,
+    },
+    {
+      id: 'wv_canyon_tighten',
+      s: L * 0.72,
+      text: 'Decreasing-radius left, pitch car early on gravel',
+      sign: 'hairpin_left',
+      durationSec: 4.0,
+    },
+  ];
+
+  return base;
+}
+
+function buildConnectorSouthTrack(): TrackData {
+  // Cream two-way transfer road linking Ridge Road finish (+720, +1160) -> After the Rain finish (+2580, +120)
+  const nodes: TrackNode[] = [
+    { x: 720, y: 46.0, z: 1160, width: 7.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 890, y: 47.0, z: 1125, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 965, y: 52.0, z: 950, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1090, y: 58.0, z: 720, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1460, y: 63.0, z: 540, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1860, y: 66.5, z: 430, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 2240, y: 69.5, z: 325, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 2515, y: 72.5, z: 225, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
+    { x: 2580, y: 74.0, z: 120, width: 8.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+  ];
+
+  return buildTrackFromNodes({
+    id: 'connector_south',
+    name: 'East Gorge Transfer',
+    subtitle: 'Two-Way Highland Liaison Road',
+    locationLabel: 'Gorge-to-Monsoon Link',
+    storyNote: 'Cream liaison road linking Ridge Road finish to After the Rain.',
+    targetTimeSec: 100,
+    routeColor: '#efe4c4',
+    theme: 'morning_hills',
+    nodes,
+    checkpoints: [],
+    paceNotes: [],
+    isConnector: true,
+    connectsFrom: { segmentId: 'ridge_road', atEnd: true },
+    connectsTo: { segmentId: 'after_the_rain', atEnd: true },
+  });
+}
+
+function buildConnectorNorthTrack(): TrackData {
+  // Cream two-way transfer road linking Wind Valley finish (-120, -1240) -> After the Rain start (+1080, -600)
+  const nodes: TrackNode[] = [
+    { x: -120, y: 84.0, z: -1240, width: 8.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 95, y: 88.5, z: -1220, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 350, y: 95.0, z: -1145, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 475, y: 101.0, z: -975, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 645, y: 107.0, z: -835, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 875, y: 113.5, z: -725, width: 7.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1080, y: 118.0, z: -600, width: 8.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+  ];
+
+  return buildTrackFromNodes({
+    id: 'connector_north',
+    name: 'High Pass Transfer',
+    subtitle: 'Two-Way Highland Liaison Road',
+    locationLabel: 'Mustang-to-Monsoon Pass',
+    storyNote: 'Cream liaison road linking Wind Valley finish to After the Rain start.',
+    targetTimeSec: 90,
+    routeColor: '#efe4c4',
+    theme: 'morning_hills',
+    nodes,
+    checkpoints: [],
+    paceNotes: [],
+    isConnector: true,
+    connectsFrom: { segmentId: 'wind_valley', atEnd: true },
+    connectsTo: { segmentId: 'after_the_rain', atEnd: false },
+  });
+}
+
+export const ALL_SEGMENT_IDS: SegmentId[] = [
+  'ridge_road',
+  'after_the_rain',
+  'wind_valley',
+  'connector_south',
+  'connector_north',
+];
+
+export const STAGE_EVENT_IDS: EventId[] = [
+  'ridge_road',
+  'after_the_rain',
+  'wind_valley',
+];
+
+const SEGMENT_CACHE: Partial<Record<SegmentId, TrackData>> = {};
+
+export function getSegmentData(id: SegmentId): TrackData {
+  if (!SEGMENT_CACHE[id]) {
+    if (id === 'ridge_road') SEGMENT_CACHE[id] = buildRidgeRoadTrack();
+    else if (id === 'after_the_rain') SEGMENT_CACHE[id] = buildAfterTheRainTrack();
+    else if (id === 'wind_valley') SEGMENT_CACHE[id] = buildWindValleyTrack();
+    else if (id === 'connector_south') SEGMENT_CACHE[id] = buildConnectorSouthTrack();
+    else SEGMENT_CACHE[id] = buildConnectorNorthTrack();
+  }
+  return SEGMENT_CACHE[id]!;
+}
+
+export function getTrackData(id: EventId): TrackData {
+  return getSegmentData(id);
+}
+
+export function getAllSegments(): TrackData[] {
+  return ALL_SEGMENT_IDS.map((id) => getSegmentData(id));
+}
+
+export function getSampleAtS(track: TrackData, s: number): TrackSample {
+  const samples = track.samples;
+  if (s <= 0) return samples[0];
+  if (s >= track.totalLength) return samples[samples.length - 1];
+
+  // Binary search on monotonic s (handles curvature-adaptive variable spacing cleanly)
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].s <= s) lo = mid;
+    else hi = mid;
+  }
+
+  const a = samples[lo];
+  const b = samples[hi];
+  const span = b.s - a.s;
+  const alpha = span > 1e-5 ? (s - a.s) / span : 0;
+
+  const tangent = normalize3({
+    x: lerp(a.tangent.x, b.tangent.x, alpha),
+    y: lerp(a.tangent.y, b.tangent.y, alpha),
+    z: lerp(a.tangent.z, b.tangent.z, alpha),
+  });
+  const horizLen = Math.hypot(tangent.x, tangent.z) || 1;
+  const right: Vec3 = {
+    x: -tangent.z / horizLen,
+    y: 0,
+    z: tangent.x / horizLen,
+  };
+
+  return {
+    s: lerp(a.s, b.s, alpha),
+    point: {
+      x: lerp(a.point.x, b.point.x, alpha),
+      y: lerp(a.point.y, b.point.y, alpha),
+      z: lerp(a.point.z, b.point.z, alpha),
+    },
+    tangent,
+    right,
+    width: lerp(a.width, b.width, alpha),
+    surface: alpha < 0.5 ? a.surface : b.surface,
+    shoulderSurface: alpha < 0.5 ? a.shoulderSurface : b.shoulderSurface,
+    banking: lerp(a.banking, b.banking, alpha),
+    slope: tangent.y,
+    curvature: lerp(a.curvature, b.curvature, alpha),
+    ditchSide: alpha < 0.5 ? a.ditchSide : b.ditchSide,
+    wallSide: alpha < 0.5 ? a.wallSide : b.wallSide,
+  };
+}
+
+/**
+ * Finds the nearest point along a track spline near `hintS`.
+ * Using `hintS` with a local arc-length window guarantees stacked hairpins
+ * (such as Ridge Road's upper/lower terrace) never cross-snap.
+ */
+export function sampleTrackAtWorld(
+  track: TrackData,
+  x: number,
+  z: number,
+  hintS?: number,
+  windowRadius = 75
+): {
+  sample: TrackSample;
+  lateralOffset: number;
+  distSq: number;
+} {
+  const samples = track.samples;
+  let minIdx = 0;
+  let maxIdx = samples.length - 1;
+
+  if (typeof hintS === 'number') {
+    const minS = Math.max(0, hintS - windowRadius);
+    const maxS = Math.min(track.totalLength, hintS + windowRadius);
+
+    // Binary search for minIdx and maxIdx
+    let lo = 0;
+    let hi = samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid].s < minS) lo = mid + 1;
+      else hi = mid;
+    }
+    minIdx = lo;
+
+    lo = minIdx;
+    hi = samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (samples[mid].s > maxS) hi = mid - 1;
+      else lo = mid;
+    }
+    maxIdx = lo;
+  }
+
+  let bestIdx = minIdx;
+  let bestDistSq = Infinity;
+  for (let i = minIdx; i <= maxIdx; i++) {
+    const p = samples[i].point;
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+      bestIdx = i;
+    }
+  }
+
+  const centerSample = samples[bestIdx];
+  const dx = x - centerSample.point.x;
+  const dz = z - centerSample.point.z;
+  const horizTangentX = centerSample.tangent.x;
+  const horizTangentZ = centerSample.tangent.z;
+  const horizLen = Math.hypot(horizTangentX, horizTangentZ) || 1;
+  const along = (dx * horizTangentX + dz * horizTangentZ) / horizLen;
+  const refinedS = Math.max(0, Math.min(track.totalLength, centerSample.s + along));
+  const refined = getSampleAtS(track, refinedS);
+
+  const rx = x - refined.point.x;
+  const rz = z - refined.point.z;
+  const lateralOffset = rx * refined.right.x + rz * refined.right.z;
+
+  return {
+    sample: refined,
+    lateralOffset,
+    distSq: rx * rx + rz * rz,
+  };
+}
+
+/**
+ * Connected junction map for Free Roam segment transitions.
+ */
+const CONNECTED_NEIGHBORS: Record<
+  SegmentId,
+  { atEnd: boolean; targetSegmentId: SegmentId; targetS: number }[]
+> = {
+  ridge_road: [
+    { atEnd: true, targetSegmentId: 'connector_south', targetS: 0 },
+  ],
+  after_the_rain: [
+    { atEnd: false, targetSegmentId: 'connector_north', targetS: Infinity },
+    { atEnd: true, targetSegmentId: 'connector_south', targetS: Infinity },
+  ],
+  wind_valley: [
+    { atEnd: true, targetSegmentId: 'connector_north', targetS: 0 },
+  ],
+  connector_south: [
+    { atEnd: false, targetSegmentId: 'ridge_road', targetS: Infinity },
+    { atEnd: true, targetSegmentId: 'after_the_rain', targetS: Infinity },
+  ],
+  connector_north: [
+    { atEnd: false, targetSegmentId: 'wind_valley', targetS: Infinity },
+    { atEnd: true, targetSegmentId: 'after_the_rain', targetS: 0 },
+  ],
+};
+
+/**
+ * Samples the current road segment in Free Roam and seamlessly transitions across connected
+ * junctions when reaching either end of a segment.
+ */
+export function sampleFreeRoamSegment(
+  currentSegmentId: SegmentId,
+  x: number,
+  z: number,
+  hintS: number
+): {
+  segmentId: SegmentId;
+  track: TrackData;
+  sample: TrackSample;
+  lateralOffset: number;
+  distSq: number;
+} {
+  const track = getSegmentData(currentSegmentId);
+  const currentHit = sampleTrackAtWorld(track, x, z, hintS, 75);
+
+  const nearStart = currentHit.sample.s <= 6.0;
+  const nearEnd = currentHit.sample.s >= track.totalLength - 6.0;
+
+  if (nearStart || nearEnd) {
+    const neighbors = CONNECTED_NEIGHBORS[currentSegmentId];
+    for (const nb of neighbors) {
+      if ((nb.atEnd && nearEnd) || (!nb.atEnd && nearStart)) {
+        const nextTrack = getSegmentData(nb.targetSegmentId);
+        const targetStartS = nb.targetS === Infinity ? nextTrack.totalLength : nb.targetS;
+        const nextHit = sampleTrackAtWorld(nextTrack, x, z, targetStartS, 35);
+        // Only hand over once car has moved closer to the connected segment's interior
+        if (
+          nextHit.distSq < currentHit.distSq + 4.0 &&
+          nextHit.sample.s > 2.5 &&
+          nextHit.sample.s < nextTrack.totalLength - 2.5
+        ) {
+          return {
+            segmentId: nb.targetSegmentId,
+            track: nextTrack,
+            sample: nextHit.sample,
+            lateralOffset: nextHit.lateralOffset,
+            distSq: nextHit.distSq,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    segmentId: currentSegmentId,
+    track,
+    sample: currentHit.sample,
+    lateralOffset: currentHit.lateralOffset,
+    distSq: currentHit.distSq,
+  };
+}
+
+export function findNearbyStageStart(x: number, z: number, radius = 26): EventId | null {
+  for (const evId of STAGE_EVENT_IDS) {
+    const seg = getSegmentData(evId);
+    const startPt = seg.samples[0].point;
+    const dx = x - startPt.x;
+    const dz = z - startPt.z;
+    if (dx * dx + dz * dz <= radius * radius) {
+      return evId;
+    }
+  }
+  return null;
+}
