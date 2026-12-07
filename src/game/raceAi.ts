@@ -65,13 +65,13 @@ export const DIFFICULTY_PROFILES: Record<BotDifficulty, DifficultyProfile> = {
   hard: {
     id: 'hard',
     label: 'Hard',
-    subtitle: 'Pro mountain attack',
-    maxSpeedScale: 1.03,
-    cornerSpeedScale: 1.06,
-    accelScale: 1.06,
-    lookAheadBase: 9.8,
-    lookAheadSpeedGain: 0.55,
-    overtakeStrength: 1.15,
+    subtitle: 'Relentless pro attack',
+    maxSpeedScale: 1.22,
+    cornerSpeedScale: 1.28,
+    accelScale: 1.28,
+    lookAheadBase: 10.6,
+    lookAheadSpeedGain: 0.58,
+    overtakeStrength: 1.38,
   },
 };
 
@@ -148,7 +148,7 @@ export function computeBotDriverInput(
   difficulty: BotDifficulty,
   profile: BotDriverProfile
 ): InputState {
-  if (botCar.finished) {
+  if (botCar.finished && botCar.currentS >= track.totalLength - 8) {
     return {
       throttle: false,
       brake: true,
@@ -172,9 +172,10 @@ export function computeBotDriverInput(
 
   const maxTopSpeed = RALLY_TUNING.maxForwardSpeed * diff.maxSpeedScale * profile.skillBias;
   // Curvature ~ 0.005 gentle sweeper, ~ 0.04+ sharp hairpin
+  const curvDivisor = difficulty === 'hard' ? 28 : difficulty === 'medium' ? 39 : 46;
   const cornerMaxSpeed = clamp(
-    (29.5 / (1 + maxCurv * 42)) * diff.cornerSpeedScale * profile.skillBias,
-    10.0,
+    (29.5 / (1 + maxCurv * curvDivisor)) * diff.cornerSpeedScale * profile.skillBias,
+    difficulty === 'hard' ? 12.5 : 10.0,
     maxTopSpeed
   );
   const targetSpeed = Math.min(maxTopSpeed, cornerMaxSpeed);
@@ -185,11 +186,12 @@ export function computeBotDriverInput(
   const lookSample = getSampleAtS(track, lookS);
   const lookMaxLat = Math.max(0.8, lookSample.width * 0.5 - 1.2);
 
-  // Base racing lane + slight apex tuck on tighter bends
+  // Base racing lane + apex tuck on tighter bends
+  const apexTuck = difficulty === 'hard' ? 1.15 : 0.9;
   let desiredLat = clamp(profile.preferredLane, -lookMaxLat, lookMaxLat);
   if (Math.abs(lookSample.curvature) > 0.012) {
     desiredLat = clamp(
-      desiredLat - Math.sign(lookSample.curvature) * 0.9,
+      desiredLat - Math.sign(lookSample.curvature) * apexTuck,
       -lookMaxLat,
       lookMaxLat
     );
@@ -246,14 +248,16 @@ export function computeBotDriverInput(
   const right = angleErr < -0.035;
 
   // Throttle / brake / handbrake control
+  const brakeBuffer = difficulty === 'hard' ? 3.8 : 2.4;
   let throttle = botCar.forwardSpeed < effectiveTargetSpeed;
-  let brake = botCar.forwardSpeed > effectiveTargetSpeed + 2.4;
+  let brake = botCar.forwardSpeed > effectiveTargetSpeed + brakeBuffer;
   let handbrake = false;
 
-  if (Math.abs(angleErr) > 0.88 && botCar.forwardSpeed > 13.5) {
+  const sharpTurnErr = difficulty === 'hard' ? 1.05 : 0.88;
+  if (Math.abs(angleErr) > sharpTurnErr && botCar.forwardSpeed > 13.5) {
     brake = true;
     throttle = false;
-    handbrake = Math.abs(angleErr) > 1.15;
+    handbrake = Math.abs(angleErr) > (difficulty === 'hard' ? 1.32 : 1.15);
   }
 
   // If facing almost backward or stuck off-line, gently back up or pivot
@@ -440,6 +444,7 @@ export function resolveCarToCarCollisions(
 export interface RacerProgressInput {
   id: string;
   name: string;
+  carName?: string;
   number: number;
   isPlayer: boolean;
   car: CarState;
@@ -469,6 +474,7 @@ export function computeRaceStandings(racers: RacerProgressInput[]): {
   const standings: BotStandingsEntry[] = sorted.map((r) => ({
     id: r.id,
     name: r.name,
+    carName: r.carName,
     number: r.number,
     progressS: r.car.currentS,
     finished: r.car.finished,

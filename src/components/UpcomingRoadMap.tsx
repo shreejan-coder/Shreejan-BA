@@ -1,4 +1,10 @@
-import { useMemo } from 'react';
+import { useId, useMemo } from 'react';
+import { EVENTS_META } from '../game/career';
+import {
+  formatRadarDistance,
+  getRadarNorthPosition,
+  projectWorldToHeadingUpRadar,
+} from '../game/radarMath';
 import { getRiverSpinePoints } from '../game/terrainHeight';
 import { getAllSegments, getSampleAtS, getSegmentData } from '../game/tracks';
 import type { BotStandingsEntry, EventId, SegmentId } from '../game/types';
@@ -11,24 +17,23 @@ interface UpcomingRoadMapProps {
   carX: number;
   carZ: number;
   carYaw: number;
+  checkpointIndex?: number;
+  nearbyStartEvent?: EventId | null;
   raceStandings?: BotStandingsEntry[];
 }
 
-const MAP_W = 156;
-const MAP_H = 104;
-
-function projectWorldToMap(x: number, z: number): [number, number] {
-  const nx = (x + 3000) / 6000;
-  const nz = (z + 2000) / 4000;
-  return [
-    Math.max(4, Math.min(MAP_W - 4, nx * MAP_W)),
-    Math.max(4, Math.min(MAP_H - 4, nz * MAP_H)),
-  ];
-}
+const RADAR_SIZE = 176;
+const RADAR_CENTER = RADAR_SIZE / 2; // 88
+const RADAR_RADIUS = 79;
+const NORTH_RING_RADIUS = 81;
+// Only ~180m local neighborhood radius is visible at once (car-centered racing GPS)
+const RADAR_RANGE_METERS = 180;
+const PX_PER_METER = RADAR_RADIUS / RADAR_RANGE_METERS;
 
 /**
- * Live highlands minimap generated strictly from the actual playable 6km x 4km spline
- * coordinates, river spine, stage checkpoints, and live player position/heading.
+ * Car-centered, heading-up local GPS radar minimap showing nearby terrain roads (~180m radius),
+ * highlighted route line, upcoming gate/finish waypoint with edge-clamped directional chevron,
+ * rotating North badge, and rival dots.
  */
 export function UpcomingRoadMap({
   eventId,
@@ -37,28 +42,28 @@ export function UpcomingRoadMap({
   carX,
   carZ,
   carYaw,
+  checkpointIndex = 0,
+  nearbyStartEvent = null,
   raceStandings = [],
 }: UpcomingRoadMapProps) {
-  const { riverPath, segmentPaths, checkpoints } = useMemo(() => {
+  const clipId = useId();
+
+  const { riverWorldPath, segmentPaths, eventCheckpoints, freeRoamStartPoints } = useMemo(() => {
     const riverPts = getRiverSpinePoints();
-    const rD = riverPts
-      .map((p, idx) => {
-        const [sx, sy] = projectWorldToMap(p.x, p.z);
-        return `${idx === 0 ? 'M' : 'L'}${sx.toFixed(1)},${sy.toFixed(1)}`;
-      })
+    const riverWorldPath = riverPts
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.z.toFixed(1)}`)
       .join(' ');
 
-    const segs = getAllSegments().map((seg) => {
-      const step = Math.max(1, Math.floor(seg.samples.length / 42));
+    // Higher-resolution spline sampling (~16m steps) so tight hairpins curve smoothly when zoomed in
+    const segmentPaths = getAllSegments().map((seg) => {
+      const step = Math.max(1, Math.floor(seg.samples.length / 220));
       const pts: string[] = [];
       for (let i = 0; i < seg.samples.length; i += step) {
         const p = seg.samples[i].point;
-        const [sx, sy] = projectWorldToMap(p.x, p.z);
-        pts.push(`${pts.length === 0 ? 'M' : 'L'}${sx.toFixed(1)},${sy.toFixed(1)}`);
+        pts.push(`${pts.length === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.z.toFixed(1)}`);
       }
       const last = seg.samples[seg.samples.length - 1].point;
-      const [lx, ly] = projectWorldToMap(last.x, last.z);
-      pts.push(`L${lx.toFixed(1)},${ly.toFixed(1)}`);
+      pts.push(`L${last.x.toFixed(1)},${last.z.toFixed(1)}`);
       return {
         id: seg.id,
         d: pts.join(' '),
@@ -68,111 +73,374 @@ export function UpcomingRoadMap({
     });
 
     const activeTrack = getSegmentData(eventId);
-    const cps = activeTrack.checkpoints.map((cp, idx) => {
+    const eventCheckpoints = activeTrack.checkpoints.map((cp, idx) => {
       const samp = getSampleAtS(activeTrack, cp.s);
-      const [cx, cy] = projectWorldToMap(samp.point.x, samp.point.z);
       return {
-        x: cx,
-        y: cy,
+        wx: samp.point.x,
+        wz: samp.point.z,
         isFinish: idx === activeTrack.checkpoints.length - 1,
       };
     });
 
-    return { riverPath: rD, segmentPaths: segs, checkpoints: cps };
+    const freeRoamStartPoints = EVENTS_META.map((ev) => {
+      const seg = getSegmentData(ev.id);
+      const startPt = seg.samples[0].point;
+      return {
+        id: ev.id,
+        name: ev.name,
+        color: seg.routeColor,
+        wx: startPt.x,
+        wz: startPt.z,
+      };
+    });
+
+    return {
+      riverWorldPath,
+      segmentPaths,
+      eventCheckpoints,
+      freeRoamStartPoints,
+    };
   }, [eventId]);
 
-  const [px, py] = projectWorldToMap(carX, carZ);
-  // Car yaw=0 faces -Z (up on map), increasing yaw turns left (-X)
-  const deg = (-carYaw * 180) / Math.PI;
+  // Rotate SVG world by +carYawDeg so car forward (-Z at yaw=0) points straight UP (-Y)
+  const worldRotateDeg = (carYaw * 180) / Math.PI;
+  const worldTransform = `translate(${RADAR_CENTER}, ${RADAR_CENTER}) scale(${PX_PER_METER.toFixed(5)}) rotate(${worldRotateDeg.toFixed(2)}) translate(${(-carX).toFixed(2)}, ${(-carZ).toFixed(2)})`;
+
+  const northPos = getRadarNorthPosition(carYaw, RADAR_CENTER, RADAR_CENTER, NORTH_RING_RADIUS);
+
+  // Determine active target waypoint (next gate / finish in timed mode, or current/nearby stage in free roam)
+  const nextCheckpointIdx = Math.min(
+    Math.max(0, checkpointIndex),
+    Math.max(0, eventCheckpoints.length - 1)
+  );
+  const nextCheckpoint = !freeRoam ? eventCheckpoints[nextCheckpointIdx] ?? null : null;
+  const nextTargetProjected = nextCheckpoint
+    ? projectWorldToHeadingUpRadar({
+        wx: nextCheckpoint.wx,
+        wz: nextCheckpoint.wz,
+        carX,
+        carZ,
+        carYaw,
+        centerX: RADAR_CENTER,
+        centerY: RADAR_CENTER,
+        radarRadiusPx: RADAR_RADIUS,
+        radarRangeMeters: RADAR_RANGE_METERS,
+        clampInsetPx: 8,
+      })
+    : null;
+
+  // In Free Roam, pick the nearby stage or closest stage start beacon for optional rim guidance
+  const activeStageSeg = getSegmentData(activeSegmentId);
+  let targetLabel = activeStageSeg.name.toUpperCase();
+  if (!freeRoam && nextTargetProjected && nextCheckpoint) {
+    targetLabel = nextCheckpoint.isFinish
+      ? `FINISH · ${formatRadarDistance(nextTargetProjected.distMeters)}`
+      : `GATE ${nextCheckpointIdx + 1} · ${formatRadarDistance(nextTargetProjected.distMeters)}`;
+  } else if (freeRoam && nearbyStartEvent) {
+    const nearMeta = EVENTS_META.find((e) => e.id === nearbyStartEvent);
+    if (nearMeta) {
+      targetLabel = `${nearMeta.name.toUpperCase()} START`;
+    }
+  }
 
   return (
     <div
-      className="rounded-md border border-stone-600/60 p-1.5"
-      style={{ backgroundColor: 'rgba(20, 19, 17, 0.88)' }}
-      aria-label="Live Nepal Highlands minimap"
+      className="relative flex flex-col items-center select-none"
+      aria-label="Live car-centered GPS radar"
       data-testid="hud-minimap"
     >
-      <svg width={MAP_W} height={MAP_H} viewBox={`0 0 ${MAP_W} ${MAP_H}`} aria-hidden="true">
-        <rect
-          x="0"
-          y="0"
-          width={MAP_W}
-          height={MAP_H}
-          rx="4"
-          fill="#1b1916"
-        />
-        {/* Turquoise river spine */}
-        <path
-          d={riverPath}
-          fill="none"
-          stroke="#1d6c7d"
-          strokeWidth="3.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          opacity="0.7"
-        />
+      <div
+        className="relative rounded-full p-1 border-2 border-stone-500/80 shadow-xl"
+        style={{
+          width: `${RADAR_SIZE + 8}px`,
+          height: `${RADAR_SIZE + 8}px`,
+          backgroundColor: 'rgba(14, 15, 18, 0.92)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6), inset 0 0 18px rgba(0, 0, 0, 0.65)',
+        }}
+      >
+        <svg
+          width={RADAR_SIZE}
+          height={RADAR_SIZE}
+          viewBox={`0 0 ${RADAR_SIZE} ${RADAR_SIZE}`}
+          aria-hidden="true"
+        >
+          <defs>
+            <clipPath id={clipId}>
+              <circle cx={RADAR_CENTER} cy={RADAR_CENTER} r={RADAR_RADIUS} />
+            </clipPath>
+          </defs>
 
-        {/* Connected road segments from live spline geometry */}
-        {segmentPaths.map((seg) => {
-          const isCurrent = seg.id === activeSegmentId || (!freeRoam && seg.id === eventId);
-          return (
-            <path
-              key={seg.id}
-              d={seg.d}
-              fill="none"
-              stroke={seg.color}
-              strokeWidth={isCurrent ? 2.6 : seg.isConnector ? 1.5 : 1.9}
-              strokeDasharray={seg.isConnector ? '3 2' : undefined}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={isCurrent ? 1 : 0.52}
-            />
-          );
-        })}
+          {/* Radar dark ground base */}
+          <circle cx={RADAR_CENTER} cy={RADAR_CENTER} r={RADAR_RADIUS} fill="#16191d" />
 
-        {/* Active stage checkpoints (timed mode) */}
-        {!freeRoam &&
-          checkpoints.map((cp, idx) => (
+          {/* Clipped local world geometry (only ~180m radius shown) */}
+          <g clipPath={`url(#${clipId})`}>
+            {/* Subtle range rings */}
             <circle
-              key={idx}
-              cx={cp.x}
-              cy={cp.y}
-              r={cp.isFinish ? 2.8 : 1.7}
-              fill={cp.isFinish ? '#ef4444' : '#fef3c7'}
-              stroke="#18181b"
-              strokeWidth="0.7"
+              cx={RADAR_CENTER}
+              cy={RADAR_CENTER}
+              r={RADAR_RADIUS * 0.52}
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.06)"
+              strokeWidth="1"
+              strokeDasharray="3 4"
             />
-          ))}
+            <circle
+              cx={RADAR_CENTER}
+              cy={RADAR_CENTER}
+              r={RADAR_RADIUS * 0.88}
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.05)"
+              strokeWidth="1"
+            />
 
-        {/* Bot rival dots (timed race mode) */}
-        {!freeRoam &&
-          raceStandings
-            .filter((entry) => !entry.isPlayer)
-            .map((bot) => {
-              const [bx, by] = projectWorldToMap(bot.x, bot.z);
-              return (
-                <circle
-                  key={bot.id}
-                  cx={bx}
-                  cy={by}
-                  r={2.2}
-                  fill="#fb923c"
-                  stroke="#18181b"
-                  strokeWidth="0.7"
-                />
-              );
-            })}
+            {/* Forward GPS view cone ahead of player */}
+            <path
+              d={`M ${RADAR_CENTER} ${RADAR_CENTER} L ${(RADAR_CENTER - 32).toFixed(1)} ${(RADAR_CENTER - 68).toFixed(1)} A 75 75 0 0 1 ${(RADAR_CENTER + 32).toFixed(1)} ${(RADAR_CENTER - 68).toFixed(1)} Z`}
+              fill="rgba(250, 204, 21, 0.07)"
+            />
 
-        {/* Live player directional marker */}
-        <g transform={`translate(${px.toFixed(1)}, ${py.toFixed(1)}) rotate(${deg.toFixed(1)})`}>
-          <polygon
-            points="0,-5.5 -3.6,4 3.6,4"
-            fill="#ffffff"
-            stroke="#18181b"
-            strokeWidth="1.1"
+            {/* Heading-up translated & scaled local world */}
+            <g transform={worldTransform}>
+              {/* Himalayan river in world meters */}
+              <path
+                d={riverWorldPath}
+                fill="none"
+                stroke="#185e6f"
+                strokeWidth="26"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity="0.72"
+              />
+
+              {/* Non-active connecting roads: dark casing + subtle grey road deck */}
+              {segmentPaths
+                .filter(
+                  (seg) =>
+                    !(seg.id === activeSegmentId || (!freeRoam && seg.id === eventId))
+                )
+                .map((seg) => (
+                  <g key={seg.id}>
+                    <path
+                      d={seg.d}
+                      fill="none"
+                      stroke="#0a0b0d"
+                      strokeWidth={seg.isConnector ? 12 : 14}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d={seg.d}
+                      fill="none"
+                      stroke="#4b515a"
+                      strokeWidth={seg.isConnector ? 6.5 : 8}
+                      strokeDasharray={seg.isConnector ? '14 10' : undefined}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </g>
+                ))}
+
+              {/* Active GPS route on top: dark border casing + bold luminous route line */}
+              {segmentPaths
+                .filter(
+                  (seg) =>
+                    seg.id === activeSegmentId || (!freeRoam && seg.id === eventId)
+                )
+                .map((seg) => {
+                  const routeGlowColor = freeRoam ? seg.color : '#facc15';
+                  return (
+                    <g key={seg.id}>
+                      <path
+                        d={seg.d}
+                        fill="none"
+                        stroke="#090a0c"
+                        strokeWidth="17"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d={seg.d}
+                        fill="none"
+                        stroke={routeGlowColor}
+                        strokeWidth="10"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </g>
+                  );
+                })}
+            </g>
+
+            {/* Free Roam stage start markers inside radar range */}
+            {freeRoam &&
+              freeRoamStartPoints.map((st) => {
+                const proj = projectWorldToHeadingUpRadar({
+                  wx: st.wx,
+                  wz: st.wz,
+                  carX,
+                  carZ,
+                  carYaw,
+                  centerX: RADAR_CENTER,
+                  centerY: RADAR_CENTER,
+                  radarRadiusPx: RADAR_RADIUS,
+                  radarRangeMeters: RADAR_RANGE_METERS,
+                });
+                if (!proj.isInside) return null;
+                return (
+                  <g key={st.id} transform={`translate(${proj.x.toFixed(1)}, ${proj.y.toFixed(1)})`}>
+                    <circle r="5" fill={st.color} stroke="#0f172a" strokeWidth="1.5" />
+                    <circle r="2" fill="#ffffff" />
+                  </g>
+                );
+              })}
+
+            {/* Checkpoints in local range (timed race) */}
+            {!freeRoam &&
+              eventCheckpoints.map((cp, idx) => {
+                if (idx < nextCheckpointIdx) return null;
+                const proj = projectWorldToHeadingUpRadar({
+                  wx: cp.wx,
+                  wz: cp.wz,
+                  carX,
+                  carZ,
+                  carYaw,
+                  centerX: RADAR_CENTER,
+                  centerY: RADAR_CENTER,
+                  radarRadiusPx: RADAR_RADIUS,
+                  radarRangeMeters: RADAR_RANGE_METERS,
+                });
+                if (!proj.isInside) return null;
+                const isNext = idx === nextCheckpointIdx;
+                return (
+                  <g key={idx} transform={`translate(${proj.x.toFixed(1)}, ${proj.y.toFixed(1)})`}>
+                    {isNext && (
+                      <circle
+                        r="8"
+                        fill={cp.isFinish ? 'rgba(239,68,68,0.28)' : 'rgba(250,204,21,0.28)'}
+                      />
+                    )}
+                    <circle
+                      r={cp.isFinish ? 4.8 : isNext ? 4.2 : 2.6}
+                      fill={cp.isFinish ? '#ef4444' : isNext ? '#fef08a' : '#d6d3d1'}
+                      stroke="#111827"
+                      strokeWidth="1.2"
+                    />
+                  </g>
+                );
+              })}
+
+            {/* Bot rivals inside radar range (or edge tick if nearby ahead/behind) */}
+            {!freeRoam &&
+              raceStandings
+                .filter((entry) => !entry.isPlayer)
+                .map((bot) => {
+                  const proj = projectWorldToHeadingUpRadar({
+                    wx: bot.x,
+                    wz: bot.z,
+                    carX,
+                    carZ,
+                    carYaw,
+                    centerX: RADAR_CENTER,
+                    centerY: RADAR_CENTER,
+                    radarRadiusPx: RADAR_RADIUS,
+                    radarRangeMeters: RADAR_RANGE_METERS,
+                    clampInsetPx: 5,
+                  });
+                  if (proj.isInside) {
+                    return (
+                      <circle
+                        key={bot.id}
+                        cx={proj.x}
+                        cy={proj.y}
+                        r={3.5}
+                        fill="#fb923c"
+                        stroke="#111216"
+                        strokeWidth="1.2"
+                      />
+                    );
+                  }
+                  if (proj.distMeters <= RADAR_RANGE_METERS * 1.9) {
+                    return (
+                      <circle
+                        key={bot.id}
+                        cx={proj.clampedX}
+                        cy={proj.clampedY}
+                        r={2.5}
+                        fill="#fb923c"
+                        opacity="0.72"
+                      />
+                    );
+                  }
+                  return null;
+                })}
+
+            {/* Rim-clamped waypoint chevron when next gate / finish is beyond radar range */}
+            {!freeRoam &&
+              nextTargetProjected &&
+              !nextTargetProjected.isInside &&
+              nextCheckpoint && (
+                <g
+                  transform={`translate(${nextTargetProjected.clampedX.toFixed(1)}, ${nextTargetProjected.clampedY.toFixed(1)}) rotate(${nextTargetProjected.arrowAngleDeg.toFixed(1)})`}
+                >
+                  <polygon
+                    points="0,-6.5 -4.8,4 0,1.6 4.8,4"
+                    fill={nextCheckpoint.isFinish ? '#ef4444' : '#facc15'}
+                    stroke="#090a0c"
+                    strokeWidth="1.2"
+                  />
+                </g>
+              )}
+
+            {/* Center Player GPS Arrow (always fixed heading UP) */}
+            <g transform={`translate(${RADAR_CENTER}, ${RADAR_CENTER})`}>
+              <polygon
+                points="0,-8.5 -5.6,5.8 0,3 5.6,5.8"
+                fill="#ffffff"
+                stroke="#0f172a"
+                strokeWidth="1.5"
+                strokeLinejoin="round"
+              />
+            </g>
+          </g>
+
+          {/* Outer inner-bezel ring */}
+          <circle
+            cx={RADAR_CENTER}
+            cy={RADAR_CENTER}
+            r={RADAR_RADIUS}
+            fill="none"
+            stroke="rgba(255, 255, 255, 0.14)"
+            strokeWidth="1.2"
           />
-        </g>
-      </svg>
+
+          {/* Rotating North (N) compass indicator on outer rim */}
+          <g transform={`translate(${northPos.x.toFixed(1)}, ${northPos.y.toFixed(1)})`}>
+            <circle r="7.5" fill="#dc2626" stroke="#18181b" strokeWidth="1.4" />
+            <text
+              x="0"
+              y="0.8"
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#ffffff"
+              fontSize="8.5"
+              fontWeight="800"
+              fontFamily="sans-serif"
+            >
+              N
+            </text>
+          </g>
+        </svg>
+      </div>
+
+      {/* Compact GPS target / segment readout tucked below the circular bezel */}
+      <div
+        data-testid="hud-minimap-caption"
+        className="-mt-2.5 z-10 rounded-full border border-stone-600/80 px-2.5 py-0.5 font-display text-[10px] font-extrabold tracking-wider uppercase text-amber-300 tabular-nums shadow"
+        style={{ backgroundColor: 'rgba(18, 19, 22, 0.95)' }}
+      >
+        {targetLabel}
+      </div>
     </div>
   );
 }

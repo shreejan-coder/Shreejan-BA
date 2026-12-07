@@ -515,6 +515,7 @@ function buildWindValleyTrack(): TrackData {
 
 function buildConnectorSouthTrack(): TrackData {
   // Cream two-way transfer road linking Ridge Road finish (+720, +1160) -> After the Rain finish (+2580, +120)
+  // Curves cleanly around the outer eastern ridge to meet After the Rain finish collinearly with zero terrace pinch
   const nodes: TrackNode[] = [
     { x: 720, y: 46.0, z: 1160, width: 7.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
     { x: 890, y: 47.0, z: 1125, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
@@ -522,8 +523,11 @@ function buildConnectorSouthTrack(): TrackData {
     { x: 1090, y: 58.0, z: 720, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 1460, y: 63.0, z: 540, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 1860, y: 66.5, z: 430, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 2240, y: 69.5, z: 325, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 2515, y: 72.5, z: 225, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
+    { x: 2240, y: 69.5, z: 335, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 2490, y: 71.5, z: 315, width: 7.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 2635, y: 73.2, z: 225, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
+    { x: 2658, y: 74.2, z: 120, width: 7.8, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
+    { x: 2622, y: 74.4, z: 82, width: 8.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
     { x: 2580, y: 74.0, z: 120, width: 8.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
   ];
 
@@ -785,8 +789,8 @@ export function sampleFreeRoamSegment(
   const track = getSegmentData(currentSegmentId);
   const currentHit = sampleTrackAtWorld(track, x, z, hintS, 75);
 
-  const nearStart = currentHit.sample.s <= 6.0;
-  const nearEnd = currentHit.sample.s >= track.totalLength - 6.0;
+  const nearStart = currentHit.sample.s <= 8.0;
+  const nearEnd = currentHit.sample.s >= track.totalLength - 8.0;
 
   if (nearStart || nearEnd) {
     const neighbors = CONNECTED_NEIGHBORS[currentSegmentId];
@@ -795,11 +799,11 @@ export function sampleFreeRoamSegment(
         const nextTrack = getSegmentData(nb.targetSegmentId);
         const targetStartS = nb.targetS === Infinity ? nextTrack.totalLength : nb.targetS;
         const nextHit = sampleTrackAtWorld(nextTrack, x, z, targetStartS, 35);
-        // Only hand over once car has moved closer to the connected segment's interior
+        // Hand over smoothly once car crosses past junction into the connected segment
         if (
           nextHit.distSq < currentHit.distSq + 4.0 &&
-          nextHit.sample.s > 2.5 &&
-          nextHit.sample.s < nextTrack.totalLength - 2.5
+          nextHit.sample.s > 1.2 &&
+          nextHit.sample.s < nextTrack.totalLength - 1.2
         ) {
           return {
             segmentId: nb.targetSegmentId,

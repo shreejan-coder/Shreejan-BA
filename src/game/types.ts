@@ -25,7 +25,18 @@ export type CarModelId =
   | 'muscle_blower'
   | 'gt_widebody';
 
+export type GlbCarId =
+  | 'car_1'
+  | 'car_2'
+  | 'car_3'
+  | 'car_4'
+  | 'car_5'
+  | 'car_6'
+  | 'car_7';
+
 export type BotDifficulty = 'easy' | 'medium' | 'hard';
+
+export type TimeOfDayId = 'auto' | 'morning' | 'afternoon' | 'golden_hour' | 'night';
 
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -156,10 +167,29 @@ export interface InputState {
   handbrake: boolean;
 }
 
+export interface RaceResultRecord {
+  runId: string;
+  eventId: EventId;
+  stageTime: number;
+  racePosition: number;
+  totalRacers: number;
+  wonRace: boolean;
+  coinsAwarded: number;
+  carId: GlbCarId;
+  carName: string;
+  botDifficulty: BotDifficulty;
+  timestamp: number;
+}
+
 export interface CareerState {
+  coins: number;
+  ownedCars: GlbCarId[];
+  wonEvents: EventId[];
   unlockedEvents: EventId[];
   completedEvents: EventId[];
   bestTimes: Partial<Record<EventId, number>>;
+  raceResults: RaceResultRecord[];
+  awardedRunIds: string[];
   selectedEvent: EventId;
   selectedUpgrade: UpgradeId | null;
   unlockedUpgrades: UpgradeId[];
@@ -167,13 +197,24 @@ export interface CareerState {
   muted: boolean;
   effectsVolume: number; // 0..1
   botDifficulty: BotDifficulty;
+  timeOfDay: TimeOfDayId;
   selectedColor: CarColorId;
   selectedCarModel: CarModelId;
+  selectedGlbCar: GlbCarId;
+}
+
+export interface GlbCarLoadInfo {
+  id: GlbCarId;
+  label: string;
+  fileName: string;
+  status: 'loading' | 'loaded' | 'error';
+  error: string | null;
 }
 
 export interface BotStandingsEntry {
   id: string;
   name: string;
+  carName?: string;
   number: number;
   progressS: number;
   finished: boolean;
@@ -226,6 +267,7 @@ export interface HudSnapshot {
 }
 
 export interface FinishSummary {
+  runId: string;
   eventId: EventId;
   eventName: string;
   stageTime: number;
@@ -240,6 +282,15 @@ export interface FinishSummary {
   racePosition: number;
   totalRacers: number;
   wonRace: boolean;
+  isFirstWin: boolean;
+  baseRewardCoins: number;
+  placementMultiplier: number;
+  reductionPercent: number;
+  coinsEarned: number;
+  totalCoinsAfter: number;
+  alreadyAwarded: boolean;
+  playerCarId: GlbCarId;
+  playerCarName: string;
   standings: BotStandingsEntry[];
 }
 

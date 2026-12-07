@@ -1,5 +1,6 @@
-import { Play, RotateCcw, Volume2, VolumeX, Wrench } from 'lucide-react';
-import type { CareerState } from '../game/types';
+import { Clock, Moon, Play, RotateCcw, Sun, Sunrise, Sunset, Volume2, VolumeX } from 'lucide-react';
+import { TIME_OF_DAY_OPTIONS } from '../game/career';
+import type { CareerState, TimeOfDayId } from '../game/types';
 
 interface PauseModalProps {
   eventName: string;
@@ -10,6 +11,7 @@ interface PauseModalProps {
   onReturnToWorkshop: () => void;
   onToggleMute: () => void;
   onChangeVolume: (vol: number) => void;
+  onSelectTimeOfDay: (timeOfDay: TimeOfDayId) => void;
 }
 
 export function PauseModal({
@@ -21,6 +23,7 @@ export function PauseModal({
   onReturnToWorkshop,
   onToggleMute,
   onChangeVolume,
+  onSelectTimeOfDay,
 }: PauseModalProps) {
   return (
     <div
@@ -41,8 +44,51 @@ export function PauseModal({
           {freeRoam ? 'DRIVE PAUSED' : 'STAGE PAUSED'}
         </h2>
 
+        {/* Time of Day lighting selector */}
+        <div className="mt-4 rounded-md border border-stone-800 bg-stone-900/80 px-3.5 py-2.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
+            Time of Day
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Time of day">
+            {TIME_OF_DAY_OPTIONS.map((tod) => {
+              const active = career.timeOfDay === tod.id;
+              const Icon =
+                tod.id === 'auto'
+                  ? Clock
+                  : tod.id === 'morning'
+                    ? Sunrise
+                    : tod.id === 'afternoon'
+                      ? Sun
+                      : tod.id === 'golden_hour'
+                        ? Sunset
+                        : Moon;
+              return (
+                <button
+                  key={tod.id}
+                  type="button"
+                  data-testid={`pause-btn-time-${tod.id}`}
+                  aria-pressed={active}
+                  onClick={() => onSelectTimeOfDay(tod.id)}
+                  className={`flex-1 min-w-[92px] inline-flex items-center justify-center gap-1.5 rounded border py-1.5 px-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? tod.id === 'auto'
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                        : tod.id === 'night'
+                          ? 'border-indigo-400 bg-indigo-500/25 text-indigo-100'
+                          : 'border-amber-400 bg-amber-400/20 text-amber-200'
+                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{tod.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Audio adjustments */}
-        <div className="mt-4 flex items-center justify-between gap-3 rounded-md border border-stone-800 bg-stone-900/80 px-3.5 py-2.5">
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-stone-800 bg-stone-900/80 px-3.5 py-2.5">
           <button
             type="button"
             onClick={onToggleMute}
@@ -89,8 +135,7 @@ export function PauseModal({
             onClick={onReturnToWorkshop}
             className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-300 font-semibold text-sm py-2.5 cursor-pointer"
           >
-            <Wrench className="w-4 h-4" />
-            Return to Workshop
+            Main Menu
           </button>
         </div>
       </div>

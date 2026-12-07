@@ -51,6 +51,11 @@ export interface ProceduralTextureSet {
   terrainGround: THREE.CanvasTexture;
   riverWater: THREE.CanvasTexture;
   truenoBadge: THREE.CanvasTexture;
+  skyCloudLayer: THREE.CanvasTexture;
+  moonSurface: THREE.CanvasTexture;
+  streetLightPool: THREE.CanvasTexture;
+  finishBanner: THREE.CanvasTexture;
+  finishRoadStrip: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -269,19 +274,24 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   teaShopSign.wrapS = THREE.ClampToEdgeWrapping;
   teaShopSign.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 9. License Plate ("BA 3 CHA 7648")
-  const [pC, pCtx] = makeCanvas(256, 64);
-  pCtx.fillStyle = '#18181b';
-  pCtx.fillRect(0, 0, 256, 64);
-  pCtx.strokeStyle = '#e4e4e7';
-  pCtx.lineWidth = 4;
-  pCtx.strokeRect(4, 4, 248, 56);
-  pCtx.fillStyle = '#fafafa';
-  pCtx.font = 'bold 30px "JetBrains Mono", monospace';
+  // 9. License Plate ("SHREEJAN")
+  const [pC, pCtx] = makeCanvas(320, 80);
+  pCtx.fillStyle = '#111318';
+  pCtx.fillRect(0, 0, 320, 80);
+  pCtx.strokeStyle = '#f4f4f5';
+  pCtx.lineWidth = 5;
+  pCtx.strokeRect(4, 4, 312, 72);
+  pCtx.fillStyle = '#f59e0b';
+  pCtx.fillRect(10, 10, 300, 4);
+  pCtx.fillRect(10, 66, 300, 4);
+  pCtx.fillStyle = '#ffffff';
+  pCtx.font = '900 48px "Barlow Condensed", "Arial Narrow", sans-serif';
   pCtx.textAlign = 'center';
   pCtx.textBaseline = 'middle';
-  pCtx.fillText('BA 3 CHA 7648', 128, 34);
+  pCtx.fillText('SHREEJAN', 160, 42, 286);
   const licensePlate = finalizeTexture(pC, ani, 1, 1);
+  licensePlate.wrapS = THREE.ClampToEdgeWrapping;
+  licensePlate.wrapT = THREE.ClampToEdgeWrapping;
 
   // 10. Rally Door Number "7"
   const [dC, dCtx] = makeCanvas(128, 128);
@@ -568,6 +578,173 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   truenoBadge.wrapS = THREE.ClampToEdgeWrapping;
   truenoBadge.wrapT = THREE.ClampToEdgeWrapping;
 
+  // 22. Moving Himalayan Sky & High-Altitude Cirrus Cloud Texture
+  const [skC, skCtx] = makeCanvas(1024, 512);
+  const skyGrad = skCtx.createLinearGradient(0, 0, 0, 512);
+  skyGrad.addColorStop(0.0, '#3678cf');
+  skyGrad.addColorStop(0.24, '#5fa8ea');
+  skyGrad.addColorStop(0.45, '#9ed2f7');
+  skyGrad.addColorStop(0.54, '#c2e4fb');
+  skyGrad.addColorStop(1.0, '#b8dbf0');
+  skCtx.fillStyle = skyGrad;
+  skCtx.fillRect(0, 0, 1024, 512);
+
+  // Soft seamless drifting cloud bands & sunlit wisps across visible sky dome (y = 110..268)
+  for (let i = 0; i < 48; i++) {
+    const cx = (i * 197 + 45) % 1024;
+    const cy = 115 + ((i * 47) % 150);
+    const rx = 48 + (i % 5) * 26;
+    const ry = 13 + (i % 4) * 6;
+    for (const wrapX of [cx, cx - 1024, cx + 1024]) {
+      const puffGrad = skCtx.createRadialGradient(wrapX, cy, rx * 0.14, wrapX, cy, rx);
+      puffGrad.addColorStop(0, 'rgba(255, 254, 250, 0.72)');
+      puffGrad.addColorStop(0.5, 'rgba(248, 252, 255, 0.36)');
+      puffGrad.addColorStop(1, 'rgba(235, 246, 255, 0)');
+      skCtx.save();
+      skCtx.translate(wrapX, cy);
+      skCtx.scale(1, ry / rx);
+      skCtx.fillStyle = puffGrad;
+      skCtx.beginPath();
+      skCtx.arc(0, 0, rx, 0, Math.PI * 2);
+      skCtx.fill();
+      skCtx.restore();
+    }
+  }
+  const skyCloudLayer = finalizeTexture(skC, ani, 1, 1);
+  skyCloudLayer.wrapS = THREE.RepeatWrapping;
+  skyCloudLayer.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 22b. Textured Full Moon Surface (maria basins, craters, highland ridges, soft limb)
+  const [mnC, mnCtx] = makeCanvas(256, 256);
+  mnCtx.clearRect(0, 0, 256, 256);
+  mnCtx.save();
+  mnCtx.beginPath();
+  mnCtx.arc(128, 128, 120, 0, Math.PI * 2);
+  mnCtx.clip();
+
+  const moonBase = mnCtx.createRadialGradient(104, 96, 18, 128, 128, 124);
+  moonBase.addColorStop(0, '#f8fafc');
+  moonBase.addColorStop(0.6, '#e2e6ef');
+  moonBase.addColorStop(0.92, '#bec6d4');
+  moonBase.addColorStop(1, '#98a3b8');
+  mnCtx.fillStyle = moonBase;
+  mnCtx.fillRect(0, 0, 256, 256);
+
+  // Dark lunar maria (seas)
+  const mariaPatches = [
+    { x: 96, y: 92, rx: 46, ry: 34, rot: -0.35, a: 0.44 },
+    { x: 150, y: 108, rx: 38, ry: 44, rot: 0.45, a: 0.4 },
+    { x: 118, y: 158, rx: 44, ry: 26, rot: 0.2, a: 0.34 },
+    { x: 162, y: 156, rx: 28, ry: 24, rot: -0.4, a: 0.36 },
+    { x: 74, y: 132, rx: 26, ry: 32, rot: 0.5, a: 0.3 },
+  ];
+  for (const m of mariaPatches) {
+    mnCtx.save();
+    mnCtx.translate(m.x, m.y);
+    mnCtx.rotate(m.rot);
+    mnCtx.scale(1, m.ry / m.rx);
+    const mg = mnCtx.createRadialGradient(0, 0, m.rx * 0.2, 0, 0, m.rx);
+    mg.addColorStop(0, `rgba(92, 102, 124, ${m.a})`);
+    mg.addColorStop(0.7, `rgba(108, 118, 140, ${m.a * 0.65})`);
+    mg.addColorStop(1, 'rgba(130, 140, 160, 0)');
+    mnCtx.fillStyle = mg;
+    mnCtx.beginPath();
+    mnCtx.arc(0, 0, m.rx, 0, Math.PI * 2);
+    mnCtx.fill();
+    mnCtx.restore();
+  }
+
+  // Shaded lunar craters with bright rim highlights & dark interior shadow
+  for (let i = 0; i < 38; i++) {
+    const angle = (i * 2.39996) % (Math.PI * 2);
+    const dist = 16 + ((i * 37) % 88);
+    const cx = 128 + Math.cos(angle) * dist;
+    const cy = 128 + Math.sin(angle) * dist;
+    const r = 4 + (i % 5) * 3.1;
+    mnCtx.fillStyle = 'rgba(84, 94, 114, 0.42)';
+    mnCtx.beginPath();
+    mnCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    mnCtx.fill();
+
+    mnCtx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+    mnCtx.lineWidth = Math.max(1.2, r * 0.16);
+    mnCtx.beginPath();
+    mnCtx.arc(cx - r * 0.1, cy - r * 0.1, r * 0.96, Math.PI * 0.85, Math.PI * 1.85);
+    mnCtx.stroke();
+  }
+  mnCtx.restore();
+  const moonSurface = finalizeTexture(mnC, ani, 1, 1);
+  moonSurface.wrapS = THREE.ClampToEdgeWrapping;
+  moonSurface.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 22c. Warm Radial Street-Light Ground Pool
+  const [spC, spCtx] = makeCanvas(128, 128);
+  const spGrad = spCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  spGrad.addColorStop(0, 'rgba(255, 232, 178, 0.92)');
+  spGrad.addColorStop(0.35, 'rgba(255, 198, 112, 0.52)');
+  spGrad.addColorStop(0.7, 'rgba(245, 158, 66, 0.18)');
+  spGrad.addColorStop(1, 'rgba(245, 158, 66, 0)');
+  spCtx.fillStyle = spGrad;
+  spCtx.fillRect(0, 0, 128, 128);
+  const streetLightPool = finalizeTexture(spC, 1, 1, 1);
+  streetLightPool.wrapS = THREE.ClampToEdgeWrapping;
+  streetLightPool.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 23. Attractive Racing FINISH Arch Banner
+  const [fnC, fnCtx] = makeCanvas(768, 192);
+  const fnBg = fnCtx.createLinearGradient(0, 0, 0, 192);
+  fnBg.addColorStop(0, '#111827');
+  fnBg.addColorStop(0.5, '#1f2937');
+  fnBg.addColorStop(1, '#090d16');
+  fnCtx.fillStyle = fnBg;
+  fnCtx.fillRect(0, 0, 768, 192);
+
+  // Bold flanking checkered squares (left & right 140px)
+  const sqW = 28;
+  const sqH = 32;
+  for (let row = 0; row < 6; row++) {
+    for (let col = 0; col < 5; col++) {
+      fnCtx.fillStyle = (row + col) % 2 === 0 ? '#fafafa' : '#111111';
+      fnCtx.fillRect(col * sqW, row * sqH, sqW, sqH);
+      fnCtx.fillRect(768 - (col + 1) * sqW, row * sqH, sqW, sqH);
+    }
+  }
+  // Crimson-and-gold trim stripes
+  fnCtx.fillStyle = '#dc2626';
+  fnCtx.fillRect(140, 0, 488, 16);
+  fnCtx.fillRect(140, 176, 488, 16);
+  fnCtx.fillStyle = '#fbbf24';
+  fnCtx.fillRect(140, 16, 488, 6);
+  fnCtx.fillRect(140, 170, 488, 6);
+
+  fnCtx.fillStyle = '#fef08a';
+  fnCtx.font = 'italic 900 78px "Barlow Condensed", sans-serif';
+  fnCtx.textAlign = 'center';
+  fnCtx.textBaseline = 'middle';
+  fnCtx.fillText('FINISH', 384, 84, 450);
+
+  fnCtx.fillStyle = '#f8fafc';
+  fnCtx.font = 'bold 24px "Barlow Condensed", sans-serif';
+  fnCtx.fillText('DANDA RALLY  ·  CHECKERED LINE', 384, 144, 460);
+
+  const finishBanner = finalizeTexture(fnC, ani, 1, 1);
+  finishBanner.wrapS = THREE.ClampToEdgeWrapping;
+  finishBanner.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 24. Painted Checkered Finish Line Road Strip
+  const [fsC, fsCtx] = makeCanvas(256, 128);
+  fsCtx.fillStyle = '#facc15';
+  fsCtx.fillRect(0, 0, 256, 128);
+  const cW = 32;
+  const cH = 26;
+  for (let r = 0; r < 4; r++) {
+    for (let col = 0; col < 8; col++) {
+      fsCtx.fillStyle = (r + col) % 2 === 0 ? '#fafafa' : '#171717';
+      fsCtx.fillRect(col * cW, 12 + r * cH, cW, cH);
+    }
+  }
+  const finishRoadStrip = finalizeTexture(fsC, ani, 2, 1);
+
   const all = [
     dryPavement,
     wetPavement,
@@ -594,6 +771,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     terrainGround,
     riverWater,
     truenoBadge,
+    skyCloudLayer,
+    moonSurface,
+    streetLightPool,
+    finishBanner,
+    finishRoadStrip,
   ];
 
   return {
@@ -622,6 +804,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     terrainGround,
     riverWater,
     truenoBadge,
+    skyCloudLayer,
+    moonSurface,
+    streetLightPool,
+    finishBanner,
+    finishRoadStrip,
     dispose: () => {
       all.forEach((t) => t.dispose());
     },

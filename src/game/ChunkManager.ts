@@ -5,6 +5,7 @@ import {
   createDistantHouse,
   createDistantVillageCluster,
   createMustangHouse,
+  createNepaliPagodaTemple,
   createNepaliStupaChorten,
   createOchreFarmhouse,
   createRoadsidePasal,
@@ -19,6 +20,7 @@ import { evaluateChunkTerrainVertexY, sampleChunkTriangleHeightAt } from './road
 import {
   getNearestRoadDistance,
   getRegionalWeights,
+  getRoadSurfaceY,
   sampleRiverDistance,
   smoothNoise,
   terrainHeightAt,
@@ -118,6 +120,14 @@ interface SharedChunkAssets {
   armGeo: THREE.BoxGeometry;
   armMat: THREE.MeshStandardMaterial;
   wireMat: THREE.LineBasicMaterial;
+  streetPostGeo: THREE.CylinderGeometry;
+  streetPostMat: THREE.MeshStandardMaterial;
+  streetArmGeo: THREE.BoxGeometry;
+  streetHeadGeo: THREE.BoxGeometry;
+  streetBulbGeo: THREE.BoxGeometry;
+  streetBulbMat: THREE.MeshStandardMaterial;
+  streetPoolGeo: THREE.PlaneGeometry;
+  streetPoolMat: THREE.MeshBasicMaterial;
 }
 
 interface UtilityPoleNode {
@@ -131,6 +141,23 @@ interface UtilityPoleNode {
   s: number;
   segmentId: SegmentId;
   runIndex: number;
+}
+
+export interface StreetLampNode {
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  armX: number;
+  armZ: number;
+  headX: number;
+  headY: number;
+  headZ: number;
+  poolX: number;
+  poolZ: number;
+  groundY: number;
+  yaw: number;
+  slopePitch: number;
+  segmentId: SegmentId;
 }
 
 const INHABITED_RUNS: { segmentId: SegmentId; startS: number; endS: number; spacing: number }[] = [
@@ -152,6 +179,7 @@ export class ChunkManager {
   private chunks = new Map<string, StreamedChunk>();
   private roadByChunk = new Map<string, ChunkRoadSlice[]>();
   private utilityRuns: UtilityPoleNode[][] = [];
+  private streetLamps: StreetLampNode[] = [];
   private assets: SharedChunkAssets;
   private textures: ProceduralTextureSet;
   private career: CareerState;
@@ -258,10 +286,42 @@ export class ChunkManager {
       wireMat: new THREE.LineBasicMaterial({
         color: 0x1e293b,
       }),
+      streetPostGeo: new THREE.CylinderGeometry(0.065, 0.105, 6.4, 6),
+      streetPostMat: new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.5,
+        metalness: 0.58,
+      }),
+      streetArmGeo: new THREE.BoxGeometry(1.45, 0.09, 0.1),
+      streetHeadGeo: new THREE.BoxGeometry(0.58, 0.14, 0.34),
+      streetBulbGeo: new THREE.BoxGeometry(0.46, 0.08, 0.24),
+      streetBulbMat: new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        emissive: 0xffb347,
+        emissiveIntensity: 0,
+        roughness: 0.25,
+      }),
+      streetPoolGeo: (() => {
+        const g = new THREE.PlaneGeometry(11.5, 11.5);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      })(),
+      streetPoolMat: new THREE.MeshBasicMaterial({
+        map: textures.streetLightPool,
+        color: 0xffd185,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
     };
 
     this.indexRoadSlicesByChunk();
     this.buildUtilityRuns();
+    this.buildStreetLamps();
   }
 
   public setLowQuality(low: boolean): void {
@@ -274,6 +334,23 @@ export class ChunkManager {
 
   public getLoadedChunkCount(): number {
     return this.chunks.size;
+  }
+
+  public getStreetLamps(): readonly StreetLampNode[] {
+    return this.streetLamps;
+  }
+
+  public setStreetLightLevel(level: number): void {
+    const clamped = Math.max(0, Math.min(1, level));
+    if (clamped <= 0.01) {
+      this.assets.streetBulbMat.color.setHex(0x94a3b8);
+      this.assets.streetBulbMat.emissiveIntensity = 0;
+      this.assets.streetPoolMat.opacity = 0;
+    } else {
+      this.assets.streetBulbMat.color.setHex(0xfff5d6);
+      this.assets.streetBulbMat.emissiveIntensity = clamped * 2.6;
+      this.assets.streetPoolMat.opacity = clamped * 0.45;
+    }
   }
 
   private indexRoadSlicesByChunk(): void {
@@ -326,6 +403,65 @@ export class ChunkManager {
       }
       return nodes;
     });
+  }
+
+  private buildStreetLamps(): void {
+    const lamps: StreetLampNode[] = [];
+    for (const seg of getAllSegments()) {
+      const spacing = seg.isConnector ? 80 : 54;
+      for (let s = 16; s < seg.totalLength - 18; s += spacing) {
+        if (seg.id === 'ridge_road' && s >= 42 && s <= 66) continue; // Keep Dandagaun village gate unobstructed
+        const samp = seg.samples.find((p) => p.s >= s) ?? seg.samples[0];
+        if (samp.surface === 'bridge') continue;
+
+        const halfW = samp.width * 0.5;
+        // Put street lamps on the cleaner open side (or right side in Dandagaun opposite the workshop)
+        const lampSide: -1 | 1 =
+          seg.id === 'ridge_road' && s < 260
+            ? 1
+            : samp.wallSide !== 0
+              ? (-samp.wallSide as -1 | 1)
+              : 1;
+        const postLat = (halfW + 1.48) * lampSide;
+        const armLat = (halfW + 0.85) * lampSide;
+        const headLat = (halfW + 0.18) * lampSide;
+        const poolLat = halfW * 0.36 * lampSide;
+
+        const baseX = samp.point.x + samp.right.x * postLat;
+        const baseZ = samp.point.z + samp.right.z * postLat;
+        const armX = samp.point.x + samp.right.x * armLat;
+        const armZ = samp.point.z + samp.right.z * armLat;
+        const headX = samp.point.x + samp.right.x * headLat;
+        const headZ = samp.point.z + samp.right.z * headLat;
+        const poolX = samp.point.x + samp.right.x * poolLat;
+        const poolZ = samp.point.z + samp.right.z * poolLat;
+
+        const roadEdgeY = getRoadSurfaceY(samp, halfW * lampSide);
+        const terrY = Math.min(sampleChunkTriangleHeightAt(baseX, baseZ, 32), terrainHeightAt(baseX, baseZ));
+        const baseY = Math.min(roadEdgeY - 0.08, terrY) - 0.1;
+        const headY = roadEdgeY + 6.05;
+        const groundY = getRoadSurfaceY(samp, poolLat) + 0.065;
+        const yaw = Math.atan2(-samp.tangent.x, -samp.tangent.z);
+
+        lamps.push({
+          baseX,
+          baseY,
+          baseZ,
+          armX,
+          armZ,
+          headX,
+          headY,
+          headZ,
+          poolX,
+          poolZ,
+          groundY,
+          yaw,
+          slopePitch: Math.atan(samp.slope),
+          segmentId: seg.id,
+        });
+      }
+    }
+    this.streetLamps = lamps;
   }
 
   public warmUp(carX: number, carZ: number): void {
@@ -837,11 +973,80 @@ export class ChunkManager {
         disposables.push(wGeo);
         group.add(new THREE.LineSegments(wGeo, this.assets.wireMat));
       }
+
+      // 3b. Roadside Street Lamps, Glowing Lantern Heads & Warm Light Pools
+      const lampsInChunk = this.streetLamps.filter(
+        (lp) => lp.baseX >= minX && lp.baseX < maxX && lp.baseZ >= minZ && lp.baseZ < maxZ
+      );
+      if (lampsInChunk.length > 0) {
+        const postInst = new THREE.InstancedMesh(
+          this.assets.streetPostGeo,
+          this.assets.streetPostMat,
+          lampsInChunk.length
+        );
+        const sArmInst = new THREE.InstancedMesh(
+          this.assets.streetArmGeo,
+          this.assets.streetPostMat,
+          lampsInChunk.length
+        );
+        const headInst = new THREE.InstancedMesh(
+          this.assets.streetHeadGeo,
+          this.assets.streetPostMat,
+          lampsInChunk.length
+        );
+        const bulbInst = new THREE.InstancedMesh(
+          this.assets.streetBulbGeo,
+          this.assets.streetBulbMat,
+          lampsInChunk.length
+        );
+        const poolInst = new THREE.InstancedMesh(
+          this.assets.streetPoolGeo,
+          this.assets.streetPoolMat,
+          lampsInChunk.length
+        );
+
+        lampsInChunk.forEach((lp, idx) => {
+          const postH = Math.max(4.6, lp.headY + 0.18 - lp.baseY);
+          dummy.position.set(lp.baseX, lp.baseY + postH * 0.5, lp.baseZ);
+          dummy.rotation.set(0, lp.yaw, 0);
+          dummy.scale.set(1, postH / 6.4, 1);
+          dummy.updateMatrix();
+          postInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.armX, lp.headY + 0.14, lp.armZ);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          sArmInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.headX, lp.headY + 0.08, lp.headZ);
+          dummy.updateMatrix();
+          headInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.headX, lp.headY - 0.01, lp.headZ);
+          dummy.updateMatrix();
+          bulbInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.poolX, lp.groundY, lp.poolZ);
+          dummy.rotation.order = 'YXZ';
+          dummy.rotation.set(lp.slopePitch, lp.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          dummy.rotation.order = 'XYZ';
+          poolInst.setMatrixAt(idx, dummy.matrix);
+        });
+
+        [postInst, sArmInst, headInst, bulbInst, poolInst].forEach((inst) => {
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingSphere();
+        });
+        poolInst.renderOrder = 2;
+        group.add(postInst, sArmInst, headInst, bulbInst, poolInst);
+      }
     }
 
     // 4. Lush Himalayan Forest Groves, 3-Tiered Pines, Broadleaf & Laligurans Rhododendron Trees
     {
-      const clusterCenters = this.lowQualityMode ? 22 : 34;
+      const clusterCenters = this.lowQualityMode ? 40 : 62;
       const pinePts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
       const broadPts: { x: number; y: number; z: number; s: number; ry: number; color: number; rhodo: boolean }[] = [];
       const scrubPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
@@ -854,9 +1059,9 @@ export class ChunkManager {
 
       const isVegetationBlocked = (wx: number, wz: number): boolean => {
         const riv = sampleRiverDistance(wx, wz);
-        if (riv.dist < riv.halfWidth + 10) return true;
-        // Keep all driving corridors & corner-exit sightlines cleanly clear
-        if (getNearestRoadDistance(wx, wz, 32) < 14.4) return true;
+        if (riv.dist < riv.halfWidth + 9) return true;
+        // Keep all driving corridors & shoulders clear while letting trees line nearby slopes
+        if (getNearestRoadDistance(wx, wz, 32) < 10.9) return true;
         // Preserve Dandagaun plaza & Workshop courtyard + Ridge Hairpin center island
         if (Math.hypot(wx + 2212, wz - 1120) < 28) return true;
         if (Math.hypot(wx + 1020, wz - 876) < 44) return true;
@@ -866,17 +1071,17 @@ export class ChunkManager {
       for (let cIdx = 0; cIdx < clusterCenters; cIdx++) {
         const h1 = Math.abs(Math.sin((cx * 73 + cz * 37 + cIdx * 19) * 12.9898) * 43758.5) % 1;
         const h2 = Math.abs(Math.sin((cx * 41 + cz * 97 + cIdx * 53) * 78.233) * 19341.7) % 1;
-        const anchorX = minX + 14 + h1 * (size - 28);
-        const anchorZ = minZ + 14 + h2 * (size - 28);
+        const anchorX = minX + 12 + h1 * (size - 24);
+        const anchorZ = minZ + 12 + h2 * (size - 24);
         const reg = getRegionalWeights(anchorX, anchorZ);
 
-        const members = reg.mustang > 0.55 ? 2 : reg.rain > 0.4 ? 6 : 5;
+        const members = reg.mustang > 0.55 ? 3 : reg.rain > 0.4 ? 7 : 6;
         for (let m = 0; m < members; m++) {
           const ang = cIdx * 2.1 + m * 1.65;
-          const rad = m === 0 ? 0 : 4.5 + (m % 3) * 3.6;
+          const rad = m === 0 ? 0 : 4.0 + (m % 3) * 3.4;
           const wx = anchorX + Math.cos(ang) * rad;
           const wz = anchorZ + Math.sin(ang) * rad;
-          if (wx < minX + 6 || wx >= maxX - 6 || wz < minZ + 6 || wz >= maxZ - 6) continue;
+          if (wx < minX + 5 || wx >= maxX - 5 || wz < minZ + 5 || wz >= maxZ - 5) continue;
           if (isVegetationBlocked(wx, wz)) continue;
 
           const groundY = sampleChunkTriangleHeightAt(wx, wz, segs);
@@ -891,10 +1096,10 @@ export class ChunkManager {
                 sampleChunkTriangleHeightAt(wx, wz - 1.8, segs)
             ) / 3.6;
           const localSlope = Math.hypot(dxSlope, dzSlope);
-          if (localSlope > 1.3) continue;
+          if (localSlope > 1.48) continue;
 
-          const wy = groundY - 0.22 - Math.min(0.88, localSlope * 0.72);
-          const scale = 0.88 + ((cIdx + m) % 4) * 0.24;
+          const wy = groundY - 0.25 - Math.min(0.95, localSlope * 0.72);
+          const scale = 0.92 + ((cIdx + m) % 4) * 0.26;
           const ry = cIdx * 1.1 + m * 0.8;
 
           if (reg.mustang > 0.55) {
@@ -1150,8 +1355,8 @@ export class ChunkManager {
       group.add(obj);
     };
 
-    // A. Ridge Road Towns: Dandagaun, Kafaldanda, Crest Pass, Hairpin Hamlet & Pulbazaar Bridgehead
-    // 1) Dandagaun Village Start (s=12..215)
+    // A. Ridge Road Towns, Temples, Lookout Towers & Hillside Settlement Belt
+    // 1) Dandagaun Village Start (s=12..255)
     placeOnSeg('ridge_road', () => createWorkshopBuilding(this.textures, this.career), 12, -10.0, 0, 0.02, true);
     placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 46, 10.8, -Math.PI / 2, 0.25, true);
     placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 67, 16.4, -Math.PI / 2, 0.35);
@@ -1159,34 +1364,64 @@ export class ChunkManager {
     placeOnSeg('ridge_road', () => createTeaShop(this.textures), 102, 9.8, 0, 0.15, true);
     placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 128, -12.2, Math.PI / 2 - 0.18, 0.15);
     placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 146, 12.6, -Math.PI / 2 + 0.15, 0.2);
+    placeOnSeg('ridge_road', () => createNepaliPagodaTemple(this.textures, 0), 156, -15.4, Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createChautara(this.textures), 174, -11.4, Math.PI / 2, 0.05);
     placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 0), 198, 11.2, -Math.PI / 2, 0.12);
+    placeOnSeg('ridge_road', () => createVillageHouse(this.textures, 0), 232, 13.6, -Math.PI / 2, 0.14);
+    placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 255, -13.2, Math.PI / 2, 0.16);
 
-    // 2) Kafaldanda Mid-Climb Terrace Bazaar (s=550..720)
+    // 1b) Ridge Lower Climb Residences & Shrines (s=310..520)
+    placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 315, 13.8, -Math.PI / 2, 0.18);
+    placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 2), 392, 11.8, -Math.PI / 2, 0.12);
+    placeOnSeg('ridge_road', () => createVillageHouse(this.textures, 2), 438, -13.2, Math.PI / 2, 0.15);
+    placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 485, 13.4, -Math.PI / 2, 0.16);
+    placeOnSeg('ridge_road', () => createChautara(this.textures), 518, -12.0, Math.PI / 2, 0.08);
+
+    // 2) Kafaldanda Mid-Climb Terrace Bazaar & Pagoda Mandir (s=550..740)
     placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 1), 560, -11.4, Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 595, 12.6, -Math.PI / 2, 0.15);
     placeOnSeg('ridge_road', () => createChautara(this.textures), 630, -11.6, Math.PI / 2, 0.08);
+    placeOnSeg('ridge_road', () => createNepaliPagodaTemple(this.textures, 1), 648, 15.2, -Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 665, 13.0, -Math.PI / 2, 0.2);
     placeOnSeg('ridge_road', () => createTwoStoreyMasonryHome(this.textures, false), 705, -12.8, Math.PI / 2, 0.12);
+    placeOnSeg('ridge_road', () => createVillageHouse(this.textures, 1), 745, 13.4, -Math.PI / 2, 0.14);
 
-    // 3) Ridge Crest Summit Pass (s=1160..1235)
+    // 2b) Upper Pine Ridge Houses (s=820..1120)
+    placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 835, -13.2, Math.PI / 2, 0.15);
+    placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 0), 915, 12.2, -Math.PI / 2, 0.1);
+    placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 1045, 13.5, -Math.PI / 2, 0.15);
+    placeOnSeg('ridge_road', () => createVillageHouse(this.textures, 3), 1105, -13.0, Math.PI / 2, 0.12);
+
+    // 3) Ridge Crest Summit Pass Temple Complex (s=1160..1245)
     placeOnSeg('ridge_road', () => createNepaliStupaChorten(0), 1175, -12.4, Math.PI / 2, 0.1);
+    placeOnSeg('ridge_road', () => createNepaliPagodaTemple(this.textures, 0), 1196, 15.5, -Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createChautara(this.textures), 1210, 12.6, -Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 2), 1235, -11.4, Math.PI / 2, 0.1);
 
-    // 4) Lower Hairpin Overlook Hamlet (s=1470..1905)
+    // 4) Lower Hairpin Overlook Hamlet (s=1330..1920)
+    placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 1345, -13.2, Math.PI / 2, 0.14);
+    placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 1410, 13.6, -Math.PI / 2, 0.14);
     placeOnSeg('ridge_road', () => createChautara(this.textures), 1470, 12.6, -Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 2), 1495, 11.6, -Math.PI / 2, 0.1);
+    placeOnSeg('ridge_road', () => createVillageHouse(this.textures, 0), 1645, 13.4, -Math.PI / 2, 0.14);
     placeOnSeg('ridge_road', () => createTwoStoreyMasonryHome(this.textures, false), 1735, -12.6, Math.PI / 2, 0.15);
     placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 1772, 12.6, -Math.PI / 2, 0.18);
+    placeOnSeg('ridge_road', () => createNepaliPagodaTemple(this.textures, 1), 1796, -15.6, Math.PI / 2, 0.12);
     placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 1815, 13.4, -Math.PI / 2, 0.2);
     placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 0), 1858, -11.4, Math.PI / 2, 0.12);
     placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 1898, 13.8, -Math.PI / 2, 0.15);
 
-    // 5) Pulbazaar Riverfront Bridge Town (West & East Approaches: s=2600..2855 & s=3165..3450)
+    // 4b) Gorge Approach Cottages (s=2010..2520)
+    placeOnSeg('ridge_road', () => createVillageHouse(this.textures, 2), 2030, -13.2, Math.PI / 2, 0.14);
+    placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 1), 2140, 12.0, -Math.PI / 2, 0.12);
+    placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 2260, -13.4, Math.PI / 2, 0.14);
+    placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 2485, -13.2, Math.PI / 2, 0.12);
+
+    // 5) Pulbazaar Riverfront Bridge Town & Pagoda Temple (s=2600..2855 & s=3165..3450)
     placeOnSeg('ridge_road', () => createChautara(this.textures), 2610, -11.8, Math.PI / 2, 0.08);
     placeOnSeg('ridge_road', () => createOchreFarmhouse(this.textures), 2645, 12.8, -Math.PI / 2, 0.12);
     placeOnSeg('ridge_road', () => createRoadsidePasal(this.textures, 1), 2685, -11.4, Math.PI / 2, 0.1);
+    placeOnSeg('ridge_road', () => createNepaliPagodaTemple(this.textures, 0), 2708, -15.4, Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createTwoStoreyMasonryHome(this.textures, true), 2730, 12.4, -Math.PI / 2, 0.1);
     placeOnSeg('ridge_road', () => createTeaShop(this.textures), 2775, -11.2, Math.PI, 0.1);
     placeOnSeg('ridge_road', () => createStoneCottage(this.textures), 2820, 12.8, -Math.PI / 2, 0.15);
@@ -1206,7 +1441,7 @@ export class ChunkManager {
       group.add(hpTree);
     }
 
-    // Distant hillside village clusters perched on opposite gorge terraces & valley spurs
+    // Distant hillside village clusters & scenic towers perched on opposite gorge terraces & valley spurs
     const distantClusters = [
       { x: 375, z: 610, rot: -1.1, seed: 0 },
       { x: 435, z: 685, rot: -1.3, seed: 2 },
@@ -1224,6 +1459,15 @@ export class ChunkManager {
       { x: -1880, z: 1260, rot: -0.6, seed: 2 },
       { x: -840, z: 930, rot: -0.7, seed: 1 },
       { x: -720, z: 740, rot: 0.4, seed: 3 },
+      { x: -2060, z: 960, rot: -0.5, seed: 1 },
+      { x: -1950, z: 1180, rot: 0.8, seed: 3 },
+      { x: -1480, z: 1120, rot: -0.3, seed: 2 },
+      { x: -1150, z: 620, rot: 0.9, seed: 0 },
+      { x: -320, z: 940, rot: -0.8, seed: 1 },
+      { x: 180, z: 1120, rot: 0.4, seed: 2 },
+      { x: 960, z: 1150, rot: -1.2, seed: 0 },
+      { x: 1120, z: 240, rot: 0.6, seed: 3 },
+      { x: 1450, z: -640, rot: -0.4, seed: 1 },
     ];
     for (const dc of distantClusters) {
       if (!inChunk(dc.x, dc.z)) continue;
@@ -1237,6 +1481,8 @@ export class ChunkManager {
       { x: -75, z: 545, rot: 0.6, v: 1 },
       { x: -820, z: 1240, rot: 0.2, v: 0 },
       { x: 920, z: 820, rot: -0.8, v: 2 },
+      { x: -1990, z: 995, rot: 0.5, v: 0 },
+      { x: -1760, z: 890, rot: -0.4, v: 2 },
     ];
     for (const dh of soloDistant) {
       if (!inChunk(dh.x, dh.z)) continue;
@@ -1246,12 +1492,29 @@ export class ChunkManager {
       group.add(obj);
     }
 
+    // Hilltop Pagoda Shrines overlooking valleys and opposite gorge slopes
+    const hilltopLandmarks: { x: number; z: number; rot: number; v: number }[] = [
+      { x: -1690, z: 980, rot: -0.4, v: 0 },
+      { x: -580, z: 980, rot: -0.6, v: 1 },
+      { x: 840, z: 680, rot: 0.4, v: 0 },
+      { x: 1780, z: -420, rot: 0.3, v: 1 },
+    ];
+    for (const hl of hilltopLandmarks) {
+      if (!inChunk(hl.x, hl.z)) continue;
+      const obj = createNepaliPagodaTemple(this.textures, hl.v);
+      obj.position.set(hl.x, sampleChunkTriangleHeightAt(hl.x, hl.z, segs) + 0.08, hl.z);
+      obj.rotation.y = hl.rot;
+      group.add(obj);
+    }
+
     // B. Pakhobari & Eastern Monsoon Ridge Towns (After the Rain)
     const rain = getSegmentData('after_the_rain');
     placeOnSeg('after_the_rain', () => createNepaliStupaChorten(0), 22, 11.4, -Math.PI / 2, 0.08);
     placeOnSeg('after_the_rain', () => createVillageHouse(this.textures, 1), 36, -10.8, Math.PI / 2, 0.08);
     placeOnSeg('after_the_rain', () => createRoadsidePasal(this.textures, 0), 75, 11.2, -Math.PI / 2, 0.08);
     placeOnSeg('after_the_rain', () => createChautara(this.textures), 125, -11.4, Math.PI / 2, 0.06);
+    placeOnSeg('after_the_rain', () => createOchreFarmhouse(this.textures), 245, 13.0, -Math.PI / 2, 0.12);
+    placeOnSeg('after_the_rain', () => createStoneCottage(this.textures), 445, 12.6, -Math.PI / 2, 0.12);
 
     const rainVillageSpots = [
       { s: rain.totalLength * 0.28, lat: -12.0, rot: Math.PI / 2, v: 2 },
@@ -1261,6 +1524,8 @@ export class ChunkManager {
       { s: rain.totalLength * 0.46, lat: 13.5, rot: -Math.PI / 2, v: 0 },
       { s: rain.totalLength * 0.50, lat: -12.4, rot: Math.PI / 2 - 0.12, v: 2 },
       { s: rain.totalLength * 0.54, lat: 12.8, rot: -Math.PI / 2, v: 3 },
+      { s: rain.totalLength * 0.68, lat: -12.6, rot: Math.PI / 2, v: 0 },
+      { s: rain.totalLength * 0.75, lat: 12.4, rot: -Math.PI / 2, v: 2 },
       { s: rain.totalLength * 0.84, lat: -12.4, rot: Math.PI / 2, v: 0 },
       { s: rain.totalLength * 0.89, lat: 12.2, rot: -Math.PI / 2, v: 1 },
       { s: rain.totalLength * 0.94, lat: 11.4, rot: -Math.PI / 2, v: 3 },
@@ -1270,11 +1535,12 @@ export class ChunkManager {
       placeOnSeg('after_the_rain', () => createVillageHouse(this.textures, rv.v), rv.s, rv.lat, rv.rot, 0.08);
     }
     placeOnSeg('after_the_rain', () => createTeaShop(this.textures), rain.totalLength * 0.40, 11.6, 0, 0.1);
+    placeOnSeg('after_the_rain', () => createNepaliPagodaTemple(this.textures, 0), rain.totalLength * 0.43, -15.8, Math.PI / 2, 0.1);
     placeOnSeg('after_the_rain', () => createChautara(this.textures), rain.totalLength * 0.44, -11.8, Math.PI / 2, 0.06);
     placeOnSeg('after_the_rain', () => createRoadsidePasal(this.textures, 2), rain.totalLength * 0.48, 11.4, -Math.PI / 2, 0.08);
     placeOnSeg('after_the_rain', () => createNepaliStupaChorten(1), rain.totalLength * 0.91, -12.0, Math.PI / 2, 0.08);
 
-    // C. Hawakhola & Mustang Valley Towns (Wind Valley)
+    // C. Hawakhola & Mustang Valley Towns & Monasteries (Wind Valley)
     const wind = getSegmentData('wind_valley');
     const mustangSpots = [
       { s: 18, lat: -11.6, rot: Math.PI / 2, v: 0 },
@@ -1283,8 +1549,12 @@ export class ChunkManager {
       { s: 94, lat: 11.6, rot: -Math.PI / 2, v: 0 },
       { s: 122, lat: -12.2, rot: Math.PI / 2, v: 1 },
       { s: 152, lat: 12.4, rot: -Math.PI / 2, v: 2 },
+      { s: 420, lat: -12.6, rot: Math.PI / 2, v: 0 },
+      { s: 780, lat: 12.6, rot: -Math.PI / 2, v: 1 },
       { s: 1135, lat: 12.2, rot: -Math.PI / 2, v: 0 },
       { s: 1190, lat: 13.0, rot: -Math.PI / 2, v: 1 },
+      { s: 1540, lat: -12.6, rot: Math.PI / 2, v: 2 },
+      { s: 1860, lat: 12.4, rot: -Math.PI / 2, v: 0 },
       { s: wind.totalLength - 220, lat: -11.8, rot: Math.PI / 2, v: 2 },
       { s: wind.totalLength - 165, lat: 11.6, rot: -Math.PI / 2, v: 0 },
       { s: wind.totalLength - 115, lat: -11.4, rot: Math.PI / 2, v: 1 },
@@ -1294,15 +1564,18 @@ export class ChunkManager {
     for (const ms of mustangSpots) {
       placeOnSeg('wind_valley', () => createMustangHouse(ms.v), ms.s, ms.lat, ms.rot, 0.06);
     }
+    placeOnSeg('wind_valley', () => createNepaliPagodaTemple(this.textures, 1), 158, -15.6, Math.PI / 2, 0.08);
     placeOnSeg('wind_valley', () => createNepaliStupaChorten(0), 178, -12.2, Math.PI / 2, 0.06);
     placeOnSeg('wind_valley', () => createNepaliStupaChorten(1), 1160, -12.4, Math.PI / 2, 0.06);
+    placeOnSeg('wind_valley', () => createNepaliPagodaTemple(this.textures, 0), 1175, 15.6, -Math.PI / 2, 0.08);
     placeOnSeg('wind_valley', () => createRoadsidePasal(this.textures, 0), 1215, -11.4, Math.PI / 2, 0.08);
     placeOnSeg('wind_valley', () => createNepaliStupaChorten(0), wind.totalLength - 90, 12.2, -Math.PI / 2, 0.06);
 
-    // D. Connector Transfer Roads: Scenic Nepali Roadside Hamlets & Mountain Pass Chorten
+    // D. Connector Transfer Roads: Scenic Nepali Roadside Hamlets, Temples & Mountain Pass Chorten
     const connSouth = getSegmentData('connector_south');
     placeOnSeg('connector_south', () => createRoadsidePasal(this.textures, 1), connSouth.totalLength * 0.25, -11.4, Math.PI / 2, 0.1);
     placeOnSeg('connector_south', () => createStoneCottage(this.textures), connSouth.totalLength * 0.28, 12.4, -Math.PI / 2, 0.12);
+    placeOnSeg('connector_south', () => createNepaliPagodaTemple(this.textures, 0), connSouth.totalLength * 0.49, 15.6, -Math.PI / 2, 0.1);
     placeOnSeg('connector_south', () => createChautara(this.textures), connSouth.totalLength * 0.52, -11.8, Math.PI / 2, 0.06);
     placeOnSeg('connector_south', () => createOchreFarmhouse(this.textures), connSouth.totalLength * 0.55, 12.6, -Math.PI / 2, 0.12);
     placeOnSeg('connector_south', () => createRoadsidePasal(this.textures, 2), connSouth.totalLength * 0.78, -11.4, Math.PI / 2, 0.1);
@@ -1312,6 +1585,7 @@ export class ChunkManager {
     placeOnSeg('connector_north', () => createMustangHouse(1), connNorth.totalLength * 0.22, -12.0, Math.PI / 2, 0.08);
     placeOnSeg('connector_north', () => createNepaliStupaChorten(0), connNorth.totalLength * 0.48, -12.2, Math.PI / 2, 0.08);
     placeOnSeg('connector_north', () => createRoadsidePasal(this.textures, 0), connNorth.totalLength * 0.51, 11.4, -Math.PI / 2, 0.1);
+    placeOnSeg('connector_north', () => createNepaliPagodaTemple(this.textures, 1), connNorth.totalLength * 0.64, 15.4, -Math.PI / 2, 0.1);
     placeOnSeg('connector_north', () => createStoneCottage(this.textures), connNorth.totalLength * 0.78, -12.0, Math.PI / 2, 0.12);
     placeOnSeg('connector_north', () => createChautara(this.textures), connNorth.totalLength * 0.81, 12.2, -Math.PI / 2, 0.08);
   }

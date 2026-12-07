@@ -1,3 +1,5 @@
+import { GLB_CAR_SPEC_BY_ID, isValidGlbCarId } from './glbCarCatalog';
+import { PROGRESSION_CONFIG } from './progressionConfig';
 import type {
   BotDifficulty,
   BotStandingsEntry,
@@ -6,8 +8,22 @@ import type {
   CareerState,
   EventId,
   FinishSummary,
+  GlbCarId,
+  RaceResultRecord,
+  TimeOfDayId,
   UpgradeId,
 } from './types';
+
+export const TIME_OF_DAY_OPTIONS: {
+  id: TimeOfDayId;
+  label: string;
+}[] = [
+  { id: 'auto', label: 'Auto 5m' },
+  { id: 'morning', label: 'Morning' },
+  { id: 'afternoon', label: 'Afternoon' },
+  { id: 'golden_hour', label: 'Golden Hour' },
+  { id: 'night', label: 'Night' },
+];
 
 export interface CarColorOption {
   id: CarColorId;
@@ -194,20 +210,32 @@ export const UPGRADE_OPTIONS: {
 
 export const CAREER_STORAGE_KEY = 'danda_rally_career_v1';
 
+const VALID_EVENTS: EventId[] = ['ridge_road', 'after_the_rain', 'wind_valley'];
+const VALID_DIFFS: BotDifficulty[] = ['easy', 'medium', 'hard'];
+const MAX_RACE_RESULTS = 30;
+const MAX_AWARDED_RUN_IDS = 40;
+
 export function createDefaultCareerState(): CareerState {
   return {
-    unlockedEvents: ['ridge_road'],
+    coins: PROGRESSION_CONFIG.startingCoins,
+    ownedCars: [PROGRESSION_CONFIG.starterCarId],
+    wonEvents: [],
+    unlockedEvents: [PROGRESSION_CONFIG.starterEventId],
     completedEvents: [],
     bestTimes: {},
-    selectedEvent: 'ridge_road',
+    raceResults: [],
+    awardedRunIds: [],
+    selectedEvent: PROGRESSION_CONFIG.starterEventId,
     selectedUpgrade: null,
     unlockedUpgrades: [],
     firstRunCompleted: false,
     muted: false,
     effectsVolume: 0.75,
     botDifficulty: 'medium',
+    timeOfDay: 'morning',
     selectedColor: 'crimson',
     selectedCarModel: 'hatchback',
+    selectedGlbCar: PROGRESSION_CONFIG.starterCarId,
   };
 }
 
@@ -219,30 +247,51 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
   try {
     const raw = targetStorage.getItem(CAREER_STORAGE_KEY);
     if (!raw) return createDefaultCareerState();
-    const parsed = JSON.parse(raw) as Partial<CareerState>;
+    const parsedUnknown: unknown = JSON.parse(raw);
+    if (!parsedUnknown || typeof parsedUnknown !== 'object' || Array.isArray(parsedUnknown)) {
+      return createDefaultCareerState();
+    }
+    const parsed = parsedUnknown as Partial<CareerState>;
     const defaults = createDefaultCareerState();
 
-    const validEvents: EventId[] = ['ridge_road', 'after_the_rain', 'wind_valley'];
-    const unlockedEvents = Array.isArray(parsed.unlockedEvents)
-      ? parsed.unlockedEvents.filter((e): e is EventId => validEvents.includes(e))
-      : defaults.unlockedEvents;
-    if (!unlockedEvents.includes('ridge_road')) {
-      unlockedEvents.unshift('ridge_road');
-    }
+    const coins =
+      typeof parsed.coins === 'number' && Number.isFinite(parsed.coins) && parsed.coins >= 0
+        ? Math.floor(parsed.coins)
+        : defaults.coins;
 
-    const completedEvents = Array.isArray(parsed.completedEvents)
-      ? parsed.completedEvents.filter((e): e is EventId => validEvents.includes(e))
+    const ownedCarsRaw = Array.isArray(parsed.ownedCars)
+      ? parsed.ownedCars.filter((c): c is GlbCarId => isValidGlbCarId(c))
       : [];
+    const ownedCars = Array.from(new Set<GlbCarId>([PROGRESSION_CONFIG.starterCarId, ...ownedCarsRaw]));
+
+    const unlockedEventsRaw = Array.isArray(parsed.unlockedEvents)
+      ? parsed.unlockedEvents.filter((e): e is EventId => VALID_EVENTS.includes(e))
+      : [];
+    const unlockedEvents = Array.from(
+      new Set<EventId>([PROGRESSION_CONFIG.starterEventId, ...unlockedEventsRaw])
+    );
+
+    const completedEventsRaw = Array.isArray(parsed.completedEvents)
+      ? parsed.completedEvents.filter((e): e is EventId => VALID_EVENTS.includes(e))
+      : [];
+    const completedEvents = Array.from(new Set<EventId>(completedEventsRaw));
+
+    const wonEventsRaw = Array.isArray(parsed.wonEvents)
+      ? parsed.wonEvents.filter((e): e is EventId => VALID_EVENTS.includes(e))
+      : completedEvents;
+    const wonEvents = Array.from(new Set<EventId>(wonEventsRaw));
 
     const validUpgrades: UpgradeId[] = ['gravel_tires', 'shorter_gearing'];
     const unlockedUpgrades = Array.isArray(parsed.unlockedUpgrades)
-      ? parsed.unlockedUpgrades.filter((u): u is UpgradeId => validUpgrades.includes(u))
+      ? Array.from(
+          new Set(parsed.unlockedUpgrades.filter((u): u is UpgradeId => validUpgrades.includes(u)))
+        )
       : [];
 
     const selectedEvent =
       parsed.selectedEvent && unlockedEvents.includes(parsed.selectedEvent)
         ? parsed.selectedEvent
-        : 'ridge_road';
+        : PROGRESSION_CONFIG.starterEventId;
 
     const selectedUpgrade =
       parsed.selectedUpgrade && unlockedUpgrades.includes(parsed.selectedUpgrade)
@@ -251,7 +300,7 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
 
     const bestTimes: Partial<Record<EventId, number>> = {};
     if (parsed.bestTimes && typeof parsed.bestTimes === 'object') {
-      for (const ev of validEvents) {
+      for (const ev of VALID_EVENTS) {
         const val = parsed.bestTimes[ev];
         if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
           bestTimes[ev] = val;
@@ -259,11 +308,41 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
       }
     }
 
-    const validDiffs: BotDifficulty[] = ['easy', 'medium', 'hard'];
+    const raceResults: RaceResultRecord[] = Array.isArray(parsed.raceResults)
+      ? parsed.raceResults
+          .filter(
+            (r): r is RaceResultRecord =>
+              Boolean(r) &&
+              typeof r === 'object' &&
+              typeof r.runId === 'string' &&
+              VALID_EVENTS.includes(r.eventId) &&
+              typeof r.stageTime === 'number' &&
+              Number.isFinite(r.stageTime) &&
+              r.stageTime > 0 &&
+              typeof r.racePosition === 'number' &&
+              typeof r.totalRacers === 'number' &&
+              typeof r.wonRace === 'boolean' &&
+              typeof r.coinsAwarded === 'number'
+          )
+          .slice(-MAX_RACE_RESULTS)
+      : [];
+
+    const awardedRunIds: string[] = Array.isArray(parsed.awardedRunIds)
+      ? parsed.awardedRunIds
+          .filter((id): id is string => typeof id === 'string' && id.length > 0)
+          .slice(-MAX_AWARDED_RUN_IDS)
+      : [];
+
     const botDifficulty: BotDifficulty =
-      parsed.botDifficulty && validDiffs.includes(parsed.botDifficulty)
+      parsed.botDifficulty && VALID_DIFFS.includes(parsed.botDifficulty)
         ? parsed.botDifficulty
         : defaults.botDifficulty;
+
+    const validTimes: TimeOfDayId[] = ['auto', 'morning', 'afternoon', 'golden_hour', 'night'];
+    const timeOfDay: TimeOfDayId =
+      parsed.timeOfDay && validTimes.includes(parsed.timeOfDay)
+        ? parsed.timeOfDay
+        : defaults.timeOfDay;
 
     const validColors: CarColorId[] = [
       'crimson',
@@ -291,22 +370,34 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
         ? parsed.selectedCarModel
         : defaults.selectedCarModel;
 
+    const selectedGlbCar: GlbCarId =
+      isValidGlbCarId(parsed.selectedGlbCar) && ownedCars.includes(parsed.selectedGlbCar)
+        ? parsed.selectedGlbCar
+        : PROGRESSION_CONFIG.starterCarId;
+
     return {
+      coins,
+      ownedCars,
+      wonEvents,
       unlockedEvents,
       completedEvents,
       bestTimes,
+      raceResults,
+      awardedRunIds,
       selectedEvent,
       selectedUpgrade,
       unlockedUpgrades,
       firstRunCompleted: Boolean(parsed.firstRunCompleted),
       muted: Boolean(parsed.muted),
       effectsVolume:
-        typeof parsed.effectsVolume === 'number'
+        typeof parsed.effectsVolume === 'number' && Number.isFinite(parsed.effectsVolume)
           ? Math.max(0, Math.min(1, parsed.effectsVolume))
           : defaults.effectsVolume,
       botDifficulty,
+      timeOfDay,
       selectedColor,
       selectedCarModel,
+      selectedGlbCar,
     };
   } catch {
     return createDefaultCareerState();
@@ -328,9 +419,159 @@ export function saveCareerState(
 }
 
 export function getNextEventId(eventId: EventId): EventId | null {
-  if (eventId === 'ridge_road') return 'after_the_rain';
-  if (eventId === 'after_the_rain') return 'wind_valley';
-  return null;
+  const idx = PROGRESSION_CONFIG.locationOrder.indexOf(eventId);
+  if (idx < 0 || idx + 1 >= PROGRESSION_CONFIG.locationOrder.length) return null;
+  return PROGRESSION_CONFIG.locationOrder[idx + 1];
+}
+
+export function getPreviousEventId(eventId: EventId): EventId | null {
+  const idx = PROGRESSION_CONFIG.locationOrder.indexOf(eventId);
+  if (idx <= 0) return null;
+  return PROGRESSION_CONFIG.locationOrder[idx - 1];
+}
+
+export function getLocationUnlockRequirement(eventId: EventId): string | null {
+  const prevId = getPreviousEventId(eventId);
+  if (!prevId) return null;
+  const prevMeta = EVENTS_META.find((e) => e.id === prevId);
+  return prevMeta ? `Win ${prevMeta.name} to unlock` : null;
+}
+
+export function isWinResult(params: {
+  racePosition: number;
+  totalRacers: number;
+  stageTime: number;
+  targetTimeSec: number;
+}): boolean {
+  if (params.totalRacers > 1) {
+    return params.racePosition === 1;
+  }
+  return params.stageTime <= params.targetTimeSec;
+}
+
+export function getCarShortfall(career: CareerState, carId: GlbCarId): number {
+  const spec = GLB_CAR_SPEC_BY_ID[carId];
+  if (!spec) return 0;
+  return Math.max(0, spec.price - career.coins);
+}
+
+export function canAffordCar(career: CareerState, carId: GlbCarId): boolean {
+  return getCarShortfall(career, carId) === 0;
+}
+
+export interface PurchaseCarResult {
+  ok: boolean;
+  reason: 'purchased' | 'already_owned' | 'insufficient_coins' | 'invalid_car';
+  shortfall: number;
+  career: CareerState;
+}
+
+export function purchaseGlbCar(
+  career: CareerState,
+  carId: GlbCarId
+): PurchaseCarResult {
+  if (!isValidGlbCarId(carId)) {
+    return { ok: false, reason: 'invalid_car', shortfall: 0, career };
+  }
+  if (career.ownedCars.includes(carId)) {
+    return { ok: false, reason: 'already_owned', shortfall: 0, career };
+  }
+  const price = GLB_CAR_SPEC_BY_ID[carId].price;
+  if (career.coins < price) {
+    return {
+      ok: false,
+      reason: 'insufficient_coins',
+      shortfall: price - career.coins,
+      career,
+    };
+  }
+  const nextCareer: CareerState = {
+    ...career,
+    coins: career.coins - price,
+    ownedCars: [...career.ownedCars, carId],
+    selectedGlbCar: carId,
+  };
+  return {
+    ok: true,
+    reason: 'purchased',
+    shortfall: 0,
+    career: nextCareer,
+  };
+}
+
+export function selectOwnedGlbCar(
+  career: CareerState,
+  carId: GlbCarId
+): CareerState {
+  if (!isValidGlbCarId(carId) || !career.ownedCars.includes(carId)) {
+    return career;
+  }
+  if (career.selectedGlbCar === carId) return career;
+  return {
+    ...career,
+    selectedGlbCar: carId,
+  };
+}
+
+export function selectUnlockedEvent(
+  career: CareerState,
+  eventId: EventId
+): CareerState {
+  if (!career.unlockedEvents.includes(eventId)) {
+    return career;
+  }
+  if (career.selectedEvent === eventId) return career;
+  return {
+    ...career,
+    selectedEvent: eventId,
+  };
+}
+
+export function resetCareerProgress(preserveAudio?: Pick<CareerState, 'muted' | 'effectsVolume'>): CareerState {
+  const fresh = createDefaultCareerState();
+  if (preserveAudio) {
+    fresh.muted = preserveAudio.muted;
+    fresh.effectsVolume = preserveAudio.effectsVolume;
+  }
+  return fresh;
+}
+
+export function getBaseRewardForDifficulty(difficulty: BotDifficulty): number {
+  const val = PROGRESSION_CONFIG.rewards.baseByDifficulty[difficulty];
+  return typeof val === 'number' && Number.isFinite(val) ? Math.max(0, val) : 0;
+}
+
+export function getPlacementMultiplier(racePosition: number): number {
+  if (!Number.isFinite(racePosition) || racePosition < 1) return 0;
+  const pos = Math.floor(racePosition);
+  const mult = PROGRESSION_CONFIG.rewards.placementMultipliers[pos];
+  return typeof mult === 'number' && Number.isFinite(mult) ? Math.max(0, mult) : 0;
+}
+
+export interface RaceCoinRewardBreakdown {
+  baseRewardCoins: number;
+  placementMultiplier: number;
+  reductionPercent: number;
+  coinsEarned: number;
+}
+
+export function calculateRaceCoinReward(
+  difficulty: BotDifficulty,
+  racePosition: number
+): RaceCoinRewardBreakdown {
+  const baseRewardCoins = getBaseRewardForDifficulty(difficulty);
+  const placementMultiplier = getPlacementMultiplier(racePosition);
+  const reductionPercent = Math.max(0, Math.round((1 - placementMultiplier) * 100));
+  const coinsEarned =
+    placementMultiplier <= 0 || baseRewardCoins <= 0
+      ? 0
+      : Math.max(0, Math.floor(baseRewardCoins * placementMultiplier + 0.5 + 1e-9));
+  return {
+    baseRewardCoins,
+    placementMultiplier,
+    reductionPercent,
+    coinsEarned,
+  };
 }
 
 export function applyStageCompletion(
@@ -338,64 +579,154 @@ export function applyStageCompletion(
   eventId: EventId,
   stageTime: number,
   raceResult?: {
+    runId?: string;
     racePosition: number;
     totalRacers: number;
     standings: BotStandingsEntry[];
     botDifficulty: BotDifficulty;
+    playerCarId?: GlbCarId;
+    playerCarName?: string;
   }
 ): { nextCareer: CareerState; summary: FinishSummary } {
   const meta = EVENTS_META.find((e) => e.id === eventId) ?? EVENTS_META[0];
+  const racePosition = raceResult?.racePosition ?? 1;
+  const totalRacers = raceResult?.totalRacers ?? 1;
+  const standings = raceResult?.standings ?? [];
+  const botDifficulty = raceResult?.botDifficulty ?? career.botDifficulty;
+  const playerCarId =
+    raceResult?.playerCarId && isValidGlbCarId(raceResult.playerCarId)
+      ? raceResult.playerCarId
+      : career.selectedGlbCar;
+  const playerCarName =
+    raceResult?.playerCarName ??
+    GLB_CAR_SPEC_BY_ID[playerCarId]?.label ??
+    GLB_CAR_SPEC_BY_ID[PROGRESSION_CONFIG.starterCarId].label;
+  const runId =
+    raceResult?.runId ??
+    `run_${eventId}_${Math.round(stageTime * 1000)}_${career.raceResults.length + 1}`;
+
+  const beatTarget = stageTime <= meta.targetTimeSec;
+  const wonRace = isWinResult({
+    racePosition,
+    totalRacers,
+    stageTime,
+    targetTimeSec: meta.targetTimeSec,
+  });
+  const reward = calculateRaceCoinReward(botDifficulty, racePosition);
+
+  // Idempotent guard: if this exact runId already finalized rewards, do not double-award
+  if (raceResult?.runId && career.awardedRunIds.includes(raceResult.runId)) {
+    const existingBest = career.bestTimes[eventId] ?? stageTime;
+    return {
+      nextCareer: career,
+      summary: {
+        runId,
+        eventId,
+        eventName: meta.name,
+        stageTime,
+        previousBest: career.bestTimes[eventId] ?? null,
+        newBest: existingBest,
+        isNewBest: false,
+        targetTime: meta.targetTimeSec,
+        beatTarget,
+        newlyUnlockedEvent: null,
+        upgradeEarned: false,
+        botDifficulty,
+        racePosition,
+        totalRacers,
+        wonRace,
+        isFirstWin: false,
+        baseRewardCoins: reward.baseRewardCoins,
+        placementMultiplier: reward.placementMultiplier,
+        reductionPercent: reward.reductionPercent,
+        coinsEarned: 0,
+        totalCoinsAfter: career.coins,
+        alreadyAwarded: true,
+        playerCarId,
+        playerCarName,
+        standings,
+      },
+    };
+  }
+
   const previousBest = career.bestTimes[eventId] ?? null;
   const isNewBest = previousBest === null || stageTime < previousBest;
   const newBest = isNewBest ? stageTime : previousBest;
-  const beatTarget = stageTime <= meta.targetTimeSec;
+
+  const isFirstWin = wonRace && !career.wonEvents.includes(eventId);
+  const coinsEarned = reward.coinsEarned;
+  const totalCoinsAfter = career.coins + coinsEarned;
 
   const unlockedEvents = [...career.unlockedEvents];
   const nextEvent = getNextEventId(eventId);
   let newlyUnlockedEvent: EventId | null = null;
-  if (nextEvent && !unlockedEvents.includes(nextEvent)) {
+  if (wonRace && nextEvent && !unlockedEvents.includes(nextEvent)) {
     unlockedEvents.push(nextEvent);
     newlyUnlockedEvent = nextEvent;
   }
 
-  const completedEvents = career.completedEvents.includes(eventId)
-    ? [...career.completedEvents]
-    : [...career.completedEvents, eventId];
+  const wonEvents =
+    wonRace && !career.wonEvents.includes(eventId)
+      ? [...career.wonEvents, eventId]
+      : [...career.wonEvents];
+
+  const completedEvents =
+    wonRace && !career.completedEvents.includes(eventId)
+      ? [...career.completedEvents, eventId]
+      : [...career.completedEvents];
 
   const unlockedUpgrades = [...career.unlockedUpgrades];
   let upgradeEarned = false;
-  if (beatTarget && unlockedUpgrades.length < UPGRADE_OPTIONS.length) {
-    // Unlock both upgrade options once player beats any target time so they can choose!
+  if (wonRace && beatTarget && unlockedUpgrades.length < UPGRADE_OPTIONS.length) {
     for (const opt of UPGRADE_OPTIONS) {
       if (!unlockedUpgrades.includes(opt.id)) {
         unlockedUpgrades.push(opt.id);
       }
     }
     upgradeEarned = true;
-  } else if (beatTarget) {
+  } else if (wonRace && beatTarget) {
     upgradeEarned = career.selectedUpgrade === null;
   }
 
+  const nextRecord: RaceResultRecord = {
+    runId,
+    eventId,
+    stageTime,
+    racePosition,
+    totalRacers,
+    wonRace,
+    coinsAwarded: coinsEarned,
+    carId: playerCarId,
+    carName: playerCarName,
+    botDifficulty,
+    timestamp: Date.now(),
+  };
+
+  const raceResults = [...career.raceResults, nextRecord].slice(-MAX_RACE_RESULTS);
+  const awardedRunIds = raceResult?.runId
+    ? [...career.awardedRunIds, raceResult.runId].slice(-MAX_AWARDED_RUN_IDS)
+    : [...career.awardedRunIds];
+
   const nextCareer: CareerState = {
     ...career,
+    coins: totalCoinsAfter,
+    wonEvents,
     unlockedEvents,
     completedEvents,
     bestTimes: {
       ...career.bestTimes,
       [eventId]: newBest,
     },
+    raceResults,
+    awardedRunIds,
     unlockedUpgrades,
     firstRunCompleted: true,
   };
 
-  const racePosition = raceResult?.racePosition ?? 1;
-  const totalRacers = raceResult?.totalRacers ?? 1;
-  const standings = raceResult?.standings ?? [];
-  const botDifficulty = raceResult?.botDifficulty ?? career.botDifficulty;
-
   return {
     nextCareer,
     summary: {
+      runId,
       eventId,
       eventName: meta.name,
       stageTime,
@@ -409,7 +740,16 @@ export function applyStageCompletion(
       botDifficulty,
       racePosition,
       totalRacers,
-      wonRace: racePosition === 1,
+      wonRace,
+      isFirstWin,
+      baseRewardCoins: reward.baseRewardCoins,
+      placementMultiplier: reward.placementMultiplier,
+      reductionPercent: reward.reductionPercent,
+      coinsEarned,
+      totalCoinsAfter,
+      alreadyAwarded: false,
+      playerCarId,
+      playerCarName,
       standings,
     },
   };

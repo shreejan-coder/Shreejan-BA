@@ -24,46 +24,50 @@ export const RALLY_TUNING = {
   streamRadiusSoftwareGl: 620,
   preloadLookAheadDist: 260,
 
-  // Powertrain & braking (calibrated for 2.2 - 3.2 km mountain stages)
-  maxForwardSpeed: 39.5, // ~142 km/h
+  // Powertrain & braking (calibrated for smooth weight transfer)
+  maxForwardSpeed: 39.5, // ~142 km/h baseline
   maxReverseSpeed: 11.0, // ~40 km/h
-  engineAccel: 16.5,
-  highSpeedPowerDrop: 0.42,
-  coastDrag: 1.75,
-  brakeDecelBase: 21.5, // noticeably faster than coasting
-  reverseAccel: 9.8,
+  engineAccel: 16.8,
+  highSpeedPowerDrop: 0.38,
+  coastDrag: 1.65,
+  brakeDecelBase: 22.0, // noticeably faster than coasting
+  reverseAccel: 10.4,
   reverseEngageSpeedThreshold: 1.2,
+  throttleRiseRate: 7.5,
+  throttleFallRate: 11.0,
+  brakeRiseRate: 14.5,
+  brakeFallRate: 12.5,
 
-  // Steering response (eased keyboard steering, speed-sensitive lock)
-  steerMaxLowSpeed: 0.80,
-  steerMaxHighSpeed: 0.23,
-  steerSpeedRef: 29.0,
-  steerEaseInRate: 7.4,
-  steerEaseOutRate: 10.8,
-  yawResponseRate: 6.6,
-  countersteerAssist: 0.35,
+  // Steering response (progressive speed-sensitive lock + caster countersteer)
+  steerMaxLowSpeed: 0.78,
+  steerMaxHighSpeed: 0.24,
+  steerSpeedRef: 31.0,
+  steerEaseInRate: 6.4,
+  steerEaseOutRate: 11.6,
+  yawResponseRate: 7.4,
+  countersteerAssist: 0.42,
 
   // Handbrake & progressive rear grip recovery
   handbrakeRearGripMin: 0.24,
-  handbrakeYawBoost: 1.50,
-  handbrakeSpeedScrub: 4.5,
+  handbrakeYawBoost: 1.48,
+  handbrakeSpeedScrub: 4.2,
   handbrakeDropRate: 14.0,
   handbrakeRecoveryRate: 3.1,
 
   // Lateral slip & drift stabilization
-  baseLateralDamping: 6.3,
-  highSlipSlideCarry: 0.56,
+  baseLateralDamping: 6.6,
+  highSlipSlideCarry: 0.52,
   shoulderWidthExtra: 2.3,
-  wallBounceRestitution: 0.22,
-  wallSpeedScrub: 0.74,
+  wallBounceRestitution: 0.18,
+  wallSpeedScrub: 0.78,
 
   // Chassis roll, pitch & suspension
-  rollSensitivity: 0.042,
-  maxRollRad: 0.095,
-  pitchAccelSensitivity: 0.024,
-  pitchBrakeSensitivity: 0.036,
-  suspensionStiffness: 68.0,
-  suspensionDamping: 11.5,
+  rollSensitivity: 0.044,
+  maxRollRad: 0.105,
+  pitchAccelSensitivity: 0.026,
+  pitchBrakeSensitivity: 0.042,
+  suspensionStiffness: 62.0,
+  suspensionDamping: 12.5,
   gravity: 23.0,
 
   // Surface profiles
@@ -127,18 +131,18 @@ export const RALLY_TUNING = {
     },
   },
 
-  // Chase camera tuning
+  // Chase camera tuning (further back & gently elevated so road curves, open sky, clouds, and birds are all visible)
   camera: {
-    distance: 6.5,
-    height: 2.55,
-    lookAheadDist: 10.8,
-    lookHeightOffset: 0.98, // places car in lower third of screen
-    headingVelocityBlend: 0.52,
-    positionLag: 7.5,
-    lookLag: 9.2,
-    crestForwardPitchFactor: 0.48,
-    minTerrainClearance: 1.15,
-    fovBase: 58,
-    fovSpeedBoost: 9,
+    distance: 8.6,
+    height: 4.35,
+    lookAheadDist: 8.8,
+    lookHeightOffset: 0.85,
+    headingVelocityBlend: 0.56,
+    positionLag: 12.5,
+    lookLag: 14.0,
+    crestForwardPitchFactor: 0.28,
+    minTerrainClearance: 1.25,
+    fovBase: 55,
+    fovSpeedBoost: 3.5,
   },
 } as const;

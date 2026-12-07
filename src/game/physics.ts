@@ -109,7 +109,8 @@ export function stepCarPhysics(
   upgrade: UpgradeId | null,
   raceActive: boolean,
   freeRoam = false,
-  botPace?: { accelMult: number; topSpeedMult: number }
+  botPace?: { accelMult: number; topSpeedMult: number; gripMult?: number },
+  carPerf?: { accelMult?: number; topSpeedMult?: number; gripMult?: number }
 ): {
   checkpointCrossed: number | null;
   stageFinished: boolean;
@@ -124,18 +125,30 @@ export function stepCarPhysics(
     car.recoverFlashTimer = Math.max(0, car.recoverFlashTimer - dt);
   }
 
-  // Upgrade modifiers
+  // Upgrade & per-car performance modifiers
   const tireMod =
     upgrade === 'gravel_tires' ? RALLY_TUNING.upgrades.gravel_tires : null;
   const gearMod =
     upgrade === 'shorter_gearing' ? RALLY_TUNING.upgrades.shorter_gearing : null;
 
+  const carAccelMult = carPerf?.accelMult ?? 1.0;
+  const carTopSpeedMult = carPerf?.topSpeedMult ?? 1.0;
+  const carGripMult = carPerf?.gripMult ?? 1.0;
+
   const accelMult =
-    (gearMod ? gearMod.accelMultiplier : 1.0) * (botPace ? botPace.accelMult : 1.0);
+    (gearMod ? gearMod.accelMultiplier : 1.0) *
+    carAccelMult *
+    (botPace ? botPace.accelMult : 1.0);
   const topSpeedMult =
-    (gearMod ? gearMod.topSpeedMultiplier : 1.0) * (botPace ? botPace.topSpeedMult : 1.0);
-  const lateralUpgradeMult = tireMod ? tireMod.lateralGripMultiplier : 1.0;
-  const brakeUpgradeMult = tireMod ? tireMod.gravelBrakingMultiplier : 1.0;
+    (gearMod ? gearMod.topSpeedMultiplier : 1.0) *
+    carTopSpeedMult *
+    (botPace ? botPace.topSpeedMult : 1.0);
+  const lateralUpgradeMult =
+    (tireMod ? tireMod.lateralGripMultiplier : 1.0) *
+    carGripMult *
+    (botPace?.gripMult ?? 1.0);
+  const brakeUpgradeMult =
+    (tireMod ? tireMod.gravelBrakingMultiplier : 1.0) * (0.9 + 0.1 * carGripMult);
 
   // Sample track surface at car position using currentS hint so stacked terraces never cross-snap
   let activeTrack = freeRoam ? getSegmentData(car.activeSegmentId) : track;
@@ -193,25 +206,39 @@ export function stepCarPhysics(
   let forwardSpeed = car.vx * fwdX + car.vz * fwdZ;
   let lateralSpeed = car.vx * rightX + car.vz * rightZ;
 
-  // Smooth steering ease-in / ease-out
+  // Smooth progressive pedal ramp (prevents harsh digital throttle/brake snap)
+  const throttleTarget = input.throttle ? 1 : 0;
+  const brakeTarget = input.brake ? 1 : 0;
+  const throttleRate =
+    throttleTarget > car.throttle
+      ? RALLY_TUNING.throttleRiseRate
+      : RALLY_TUNING.throttleFallRate;
+  const brakeRate =
+    brakeTarget > car.brake
+      ? RALLY_TUNING.brakeRiseRate
+      : RALLY_TUNING.brakeFallRate;
+  car.throttle = lerp(car.throttle, throttleTarget, 1 - Math.exp(-throttleRate * dt));
+  car.brake = lerp(car.brake, brakeTarget, 1 - Math.exp(-brakeRate * dt));
+
+  // Smooth steering ease-in / ease-out + gentle caster self-alignment during slides
   const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
   const absFwd = Math.abs(forwardSpeed);
   const speedRatio = clamp(absFwd / RALLY_TUNING.steerSpeedRef, 0, 1);
   const maxSteer = lerp(
     RALLY_TUNING.steerMaxLowSpeed,
     RALLY_TUNING.steerMaxHighSpeed,
-    Math.pow(speedRatio, 0.8)
+    Math.pow(speedRatio, 0.72)
   );
-  const targetSteer = steerInput * maxSteer;
+  const casterCorrection =
+    absFwd > 4.0 && steerInput === 0
+      ? clamp(-lateralSpeed * 0.032 * RALLY_TUNING.countersteerAssist, -0.18, 0.18)
+      : 0;
+  const targetSteer = clamp(steerInput * maxSteer + casterCorrection, -maxSteer, maxSteer);
   const steerRate =
     Math.abs(targetSteer) > Math.abs(car.steerAngle)
       ? RALLY_TUNING.steerEaseInRate
       : RALLY_TUNING.steerEaseOutRate;
-  if (car.steerAngle < targetSteer) {
-    car.steerAngle = Math.min(targetSteer, car.steerAngle + steerRate * dt);
-  } else {
-    car.steerAngle = Math.max(targetSteer, car.steerAngle - steerRate * dt);
-  }
+  car.steerAngle = lerp(car.steerAngle, targetSteer, 1 - Math.exp(-steerRate * dt));
 
   // Handbrake drops rear grip immediately & recovers progressively on release
   car.handbrake = input.handbrake ? 1 : 0;
@@ -227,43 +254,43 @@ export function stepCarPhysics(
     );
   }
 
-  // Longitudinal throttle / brake / reverse
-  car.throttle = input.throttle ? 1 : 0;
-  car.brake = input.brake ? 1 : 0;
-
   const maxFwd = RALLY_TUNING.maxForwardSpeed * topSpeedMult;
   let longAccel = 0;
 
-  if (input.throttle) {
+  if (car.throttle > 0.01) {
     if (forwardSpeed < -0.5) {
-      longAccel += RALLY_TUNING.brakeDecelBase * 1.1;
+      longAccel += RALLY_TUNING.brakeDecelBase * 1.12 * car.throttle;
     } else {
       const speedNorm = clamp(forwardSpeed / maxFwd, 0, 1);
       const torqueCurve = 1 - RALLY_TUNING.highSpeedPowerDrop * speedNorm * speedNorm;
       longAccel +=
         RALLY_TUNING.engineAccel *
+        car.throttle *
         accelMult *
         torqueCurve *
         surfaceCfg.longitudinalGrip;
     }
   }
 
-  if (input.brake) {
+  if (car.brake > 0.01) {
     if (forwardSpeed > RALLY_TUNING.reverseEngageSpeedThreshold) {
       const brakeMult =
         car.surface === 'gravel' || car.surface === 'wet_pavement'
           ? brakeUpgradeMult
           : 1.0;
       longAccel -=
-        RALLY_TUNING.brakeDecelBase * surfaceCfg.brakeDecel * brakeMult;
+        RALLY_TUNING.brakeDecelBase * car.brake * surfaceCfg.brakeDecel * brakeMult;
     } else if (forwardSpeed > -RALLY_TUNING.maxReverseSpeed) {
-      longAccel -= RALLY_TUNING.reverseAccel * surfaceCfg.longitudinalGrip;
+      longAccel -= RALLY_TUNING.reverseAccel * car.brake * surfaceCfg.longitudinalGrip;
     }
   }
 
   // Rolling drag + aerodynamic resistance + uphill/downhill gravity slope effect
-  const slopeGravity = -sample.slope * RALLY_TUNING.gravity * 0.48;
-  const aeroDrag = 0.008 * forwardSpeed * Math.abs(forwardSpeed);
+  const slopeGravity = -sample.slope * RALLY_TUNING.gravity * 0.44;
+  const aeroDrag =
+    (0.0052 / Math.max(0.45, topSpeedMult * topSpeedMult)) *
+    forwardSpeed *
+    Math.abs(forwardSpeed);
   const rollingSign = forwardSpeed > 0.05 ? 1 : forwardSpeed < -0.05 ? -1 : 0;
   const rollingDrag =
     rollingSign * RALLY_TUNING.coastDrag * surfaceCfg.rollingDrag;
@@ -274,28 +301,30 @@ export function stepCarPhysics(
 
   const absSlip = Math.abs(lateralSpeed) / Math.max(2.0, absFwd);
   const slipScrub =
-    Math.sign(forwardSpeed) * clamp(absSlip, 0, 1.2) * 2.4 * (1 - car.rearGripFactor * 0.4);
+    Math.sign(forwardSpeed) * clamp(absSlip, 0, 1.2) * 1.9 * (1 - car.rearGripFactor * 0.45);
 
   forwardSpeed +=
     (longAccel + slopeGravity - aeroDrag - rollingDrag - handbrakeDrag - slipScrub) *
     dt;
 
-  if (!input.throttle && !input.brake && Math.abs(forwardSpeed) < 0.18) {
+  if (!input.throttle && !input.brake && Math.abs(forwardSpeed) < 0.22) {
     forwardSpeed = 0;
   }
   forwardSpeed = clamp(forwardSpeed, -RALLY_TUNING.maxReverseSpeed, maxFwd);
 
-  // Yaw rotation: front wheels still steer even during handbrake, while rear grip loss boosts rotation
+  // Yaw rotation with realistic weight transfer (trail-braking bites front; throttle widens exits)
   const steerDir = forwardSpeed >= -0.2 ? 1 : -1;
-  const speedSteerAuthority = clamp(absFwd / 3.8, 0, 1);
+  const speedSteerAuthority = clamp(absFwd / 3.2, 0, 1);
   const gripSlipBonus = lerp(RALLY_TUNING.handbrakeYawBoost, 1.0, car.rearGripFactor);
+  const trailBrakeBite = 1 + car.brake * 0.14 - car.throttle * 0.05;
   const targetYawRate =
     car.steerAngle *
     steerDir *
     speedSteerAuthority *
     gripSlipBonus *
-    3.45 *
-    (0.85 + 0.15 * surfaceCfg.lateralGrip);
+    trailBrakeBite *
+    3.55 *
+    (0.84 + 0.16 * surfaceCfg.lateralGrip);
 
   car.angularVelocity = lerp(
     car.angularVelocity,
@@ -304,34 +333,36 @@ export function stepCarPhysics(
   );
   car.yaw += car.angularVelocity * dt;
 
-  // Recompute basis after yaw step so momentum carries outward naturally!
+  // Recompute basis after yaw step so momentum carries outward naturally
   const newFwdX = -Math.sin(car.yaw);
   const newFwdZ = -Math.cos(car.yaw);
   const newRightX = Math.cos(car.yaw);
   const newRightZ = -Math.sin(car.yaw);
 
-  // Project old world velocity onto new heading to preserve outward momentum!
+  // Project old world velocity onto new heading to preserve outward momentum
   const worldVxOld = fwdX * forwardSpeed + rightX * lateralSpeed;
   const worldVzOld = fwdZ * forwardSpeed + rightZ * lateralSpeed;
 
   forwardSpeed = worldVxOld * newFwdX + worldVzOld * newFwdZ;
   lateralSpeed = worldVxOld * newRightX + worldVzOld * newRightZ;
 
-  // Lateral tire grip
+  // Lateral tire grip with progressive slip saturation curve
   const upgradeGrip =
     car.surface === 'gravel' || car.surface === 'wet_pavement' || car.surface === 'mud'
       ? lateralUpgradeMult
-      : 1.0;
+      : 0.94 + 0.06 * carGripMult * (botPace?.gripMult ?? 1.0);
 
-  const speedOverLimit = clamp((absFwd - 15.0) / 16.0, 0, 1);
+  const speedOverLimit = clamp((absFwd - 16.0) / 17.0, 0, 1);
   const speedGripFalloff =
-    1 - speedOverLimit * RALLY_TUNING.highSlipSlideCarry * (1.2 - surfaceCfg.lateralGrip * 0.5);
+    1 - speedOverLimit * RALLY_TUNING.highSlipSlideCarry * (1.18 - surfaceCfg.lateralGrip * 0.5);
+  const tractionSlipPenalty = 1 - clamp((absSlip - surfaceCfg.driftThreshold) * 0.35, 0, 0.35);
   const effectiveLateralGrip =
     RALLY_TUNING.baseLateralDamping *
     surfaceCfg.lateralGrip *
     upgradeGrip *
     car.rearGripFactor *
-    clamp(speedGripFalloff, 0.38, 1.25);
+    tractionSlipPenalty *
+    clamp(speedGripFalloff, 0.42, 1.32);
 
   lateralSpeed *= Math.exp(-effectiveLateralGrip * dt);
 
@@ -406,7 +437,7 @@ export function stepCarPhysics(
       car.y = roadGroundY;
       car.vy = 0;
       car.grounded = true;
-      car.suspensionVel -= impactVy * 0.55;
+      car.suspensionVel -= impactVy * 0.45;
     } else {
       car.grounded = false;
     }
@@ -429,37 +460,40 @@ export function stepCarPhysics(
     -RALLY_TUNING.suspensionStiffness * car.suspensionOffset -
     RALLY_TUNING.suspensionDamping * car.suspensionVel;
   car.suspensionVel += suspForce * dt;
-  car.suspensionOffset = clamp(car.suspensionOffset + car.suspensionVel * dt, -0.22, 0.18);
+  car.suspensionOffset = clamp(car.suspensionOffset + car.suspensionVel * dt, -0.20, 0.16);
 
-  // Body roll & pitch
+  // Body roll & pitch (aligns naturally with road slope + weight transfer)
   const targetRoll = clamp(
-    -car.lateralSpeed * car.speed * 0.0022 - car.angularVelocity * 0.025,
+    -car.lateralSpeed * car.speed * 0.0021 - car.angularVelocity * 0.028,
     -RALLY_TUNING.maxRollRad,
     RALLY_TUNING.maxRollRad
   );
+  const roadSlopePitch = Math.atan(postSample.slope);
+  const weightTransferPitch =
+    car.brake * RALLY_TUNING.pitchBrakeSensitivity -
+    car.throttle * RALLY_TUNING.pitchAccelSensitivity;
   const targetPitch = clamp(
-    (input.brake ? RALLY_TUNING.pitchBrakeSensitivity : 0) -
-      (input.throttle ? RALLY_TUNING.pitchAccelSensitivity : 0) +
-      postSample.slope * 0.65,
-    -0.25,
-    0.25
+    roadSlopePitch + weightTransferPitch,
+    -0.32,
+    0.32
   );
-  car.roll = lerp(car.roll, targetRoll, 1 - Math.exp(-10 * dt));
-  car.pitch = lerp(car.pitch, targetPitch, 1 - Math.exp(-9 * dt));
+  car.roll = lerp(car.roll, targetRoll, 1 - Math.exp(-8.5 * dt));
+  car.pitch = lerp(car.pitch, targetPitch, 1 - Math.exp(-9.0 * dt));
 
   // Wheel spin & simulated 5-speed gearbox RPM
   car.wheelSpinAngle += (car.forwardSpeed / 0.34) * dt;
   const absSpd = Math.abs(car.forwardSpeed);
+  const gearScale = clamp(carTopSpeedMult, 0.7, 1.38);
   const gearThresholds = [0, 9.5, 16.5, 23.5, 30.5, 39.5];
   let gear = 1;
   for (let g = 1; g <= 5; g++) {
-    if (absSpd >= gearThresholds[g - 1]) gear = g;
+    if (absSpd >= gearThresholds[g - 1] * gearScale) gear = g;
   }
   car.gear = gear;
-  const gLow = gearThresholds[gear - 1] * 0.72;
-  const gHigh = gearThresholds[gear] * topSpeedMult;
+  const gLow = gearThresholds[gear - 1] * gearScale * 0.75;
+  const gHigh = gearThresholds[gear] * gearScale;
   const gearFrac = clamp((absSpd - gLow) / Math.max(4, gHigh - gLow), 0.1, 1);
-  const targetRpm = 1450 + gearFrac * 5450 + (input.throttle ? 450 : 0);
+  const targetRpm = 1450 + gearFrac * 5450 + car.throttle * 450;
   car.rpm = lerp(car.rpm, clamp(targetRpm, 1100, 7200), 1 - Math.exp(-11 * dt));
 
   // Safe road recovery anchor

@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createDetailedCar } from './carModels';
+import {
+  createMountedLicensePlates,
+  findCarPlateAnchors,
+  type CarPlateAnchors,
+} from './licensePlate';
 import type { ProceduralTextureSet } from './textures';
 import type { CarColorId, CareerState, CarModelId, UpgradeId } from './types';
 
@@ -77,6 +82,7 @@ export interface RallyCarRig {
   frontRightSteer: THREE.Group;
   wheelSpinGroups: THREE.Group[];
   brakeLightsMat: THREE.MeshStandardMaterial;
+  headlightMats?: THREE.MeshStandardMaterial[];
   shadowDisc: THREE.Mesh;
   boostFlames: THREE.Mesh[];
   customPivot?: THREE.Group;
@@ -107,6 +113,12 @@ export function createCustomRallyCar(
   customPivot.scale.setScalar(adjustments.scale);
   customPivot.position.y = adjustments.yOffset;
   bodyGroup.add(customPivot);
+  bodyGroup.add(
+    createMountedLicensePlates(
+      textures.licensePlate,
+      findCarPlateAnchors(customPivot)
+    )
+  );
 
   const shadowDisc = new THREE.Mesh(
     new THREE.PlaneGeometry(2.8, 4.7),
@@ -145,6 +157,237 @@ export function createCustomRallyCar(
     shadowDisc,
     boostFlames: [flame],
     customPivot,
+  };
+}
+
+interface GlbWheelHub {
+  kind: 'axle' | 'single';
+  x: number;
+  y: number;
+  z: number;
+  diameter: number;
+  meshes: THREE.Mesh[];
+}
+
+export interface GlbWheelRigResult {
+  frontLeftSteer: THREE.Group;
+  frontRightSteer: THREE.Group;
+  wheelSpinGroups: THREE.Group[];
+}
+
+/**
+ * Inspects a normalized GLB car hierarchy (centered around X/Z=0, minY≈0, nose facing -Z)
+ * and reparents tire and rim meshes onto centered spin pivots (plus front-wheel steer pivots
+ * when left/right wheels are separate meshes) without altering static transforms.
+ */
+export function rigGlbCarWheels(bodyGroup: THREE.Group): GlbWheelRigResult {
+  const frontLeftSteer = new THREE.Group();
+  const frontRightSteer = new THREE.Group();
+  const wheelSpinGroups: THREE.Group[] = [];
+
+  bodyGroup.updateMatrixWorld(true);
+  const invBody = new THREE.Matrix4().copy(bodyGroup.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+  const meshBox = new THREE.Box3();
+  const meshSize = new THREE.Vector3();
+  const meshCenter = new THREE.Vector3();
+
+  interface MeshEntry {
+    mesh: THREE.Mesh;
+    minY: number;
+    sizeX: number;
+    sizeY: number;
+    sizeZ: number;
+    cx: number;
+    cy: number;
+    cz: number;
+  }
+
+  const entries: MeshEntry[] = [];
+  bodyGroup.traverse((child) => {
+    if (!(child instanceof THREE.Mesh) || !child.geometry) return;
+    if (!child.geometry.boundingBox) {
+      child.geometry.computeBoundingBox();
+    }
+    const localBox = child.geometry.boundingBox;
+    if (!localBox || localBox.isEmpty()) return;
+
+    relMat.multiplyMatrices(invBody, child.matrixWorld);
+    meshBox.copy(localBox).applyMatrix4(relMat);
+    meshBox.getSize(meshSize);
+    meshBox.getCenter(meshCenter);
+
+    entries.push({
+      mesh: child,
+      minY: meshBox.min.y,
+      sizeX: meshSize.x,
+      sizeY: meshSize.y,
+      sizeZ: meshSize.z,
+      cx: meshCenter.x,
+      cy: meshCenter.y,
+      cz: meshCenter.z,
+    });
+  });
+
+  const hubs: GlbWheelHub[] = [];
+  const claimed = new Set<THREE.Mesh>();
+
+  // Pass 1: Locate primary tire meshes (either full-axle dual tires or single-corner tires).
+  for (const e of entries) {
+    if (e.minY > 0.12) continue;
+    if (e.sizeY < 0.42 || e.sizeY > 1.02 || e.sizeZ < 0.42 || e.sizeZ > 1.02) continue;
+    if (Math.abs(e.sizeY - e.sizeZ) > 0.14) continue;
+    if (Math.abs(e.cz) < 0.5) continue;
+
+    const isAxle = e.sizeX >= 1.25 && Math.abs(e.cx) <= 0.28;
+    const isSingle = e.sizeX >= 0.14 && e.sizeX < 1.15 && Math.abs(e.cx) >= 0.45;
+    if (!isAxle && !isSingle) continue;
+
+    const kind: 'axle' | 'single' = isAxle ? 'axle' : 'single';
+    const hubX = kind === 'axle' ? 0 : e.cx;
+    const diameter = Math.max(e.sizeY, e.sizeZ);
+
+    // Group matching concentric tire parts at the same hub if split across meshes
+    const existing = hubs.find(
+      (h) =>
+        h.kind === kind &&
+        (kind === 'axle' || Math.abs(h.x - hubX) <= 0.2) &&
+        Math.abs(h.y - e.cy) <= 0.08 &&
+        Math.abs(h.z - e.cz) <= 0.08
+    );
+    if (existing) {
+      existing.meshes.push(e.mesh);
+      existing.diameter = Math.max(existing.diameter, diameter);
+    } else {
+      hubs.push({
+        kind,
+        x: hubX,
+        y: e.cy,
+        z: e.cz,
+        diameter,
+        meshes: [e.mesh],
+      });
+    }
+    claimed.add(e.mesh);
+  }
+
+  // Pass 2: Attach concentric wheel rims, hubcaps, and center discs to their matching hub,
+  // while skipping off-center brake calipers and narrow suspension axle rods.
+  for (const e of entries) {
+    if (claimed.has(e.mesh)) continue;
+    if (e.sizeX > e.sizeY * 1.5 && e.sizeY < 0.25) continue;
+    if (Math.abs(e.sizeY - e.sizeZ) > 0.09) continue;
+
+    const match = hubs.find((h) => {
+      if (e.sizeY < 0.12 || e.sizeY > h.diameter * 1.05) return false;
+      if (e.sizeZ < 0.12 || e.sizeZ > h.diameter * 1.05) return false;
+      if (Math.abs(e.cy - h.y) > 0.07 || Math.abs(e.cz - h.z) > 0.08) return false;
+      if (h.kind === 'axle') {
+        return e.sizeX >= 1.1 || Math.abs(e.cx) >= 0.45;
+      }
+      return Math.sign(e.cx) === Math.sign(h.x) && Math.abs(e.cx - h.x) <= 0.28;
+    });
+    if (match) {
+      match.meshes.push(e.mesh);
+      claimed.add(e.mesh);
+    }
+  }
+
+  for (const hub of hubs) {
+    const spinPivot = new THREE.Group();
+    if (hub.kind === 'single' && hub.z < 0) {
+      const steerGroup = hub.x < 0 ? frontLeftSteer : frontRightSteer;
+      // Only populate each front steer pivot once
+      if (!steerGroup.parent) {
+        steerGroup.position.set(hub.x, hub.y, hub.z);
+        bodyGroup.add(steerGroup);
+        spinPivot.position.set(0, 0, 0);
+        steerGroup.add(spinPivot);
+      } else {
+        spinPivot.position.set(hub.x, hub.y, hub.z);
+        bodyGroup.add(spinPivot);
+      }
+    } else {
+      spinPivot.position.set(hub.x, hub.y, hub.z);
+      bodyGroup.add(spinPivot);
+    }
+    bodyGroup.updateMatrixWorld(true);
+    for (const mesh of hub.meshes) {
+      spinPivot.attach(mesh);
+    }
+    wheelSpinGroups.push(spinPivot);
+  }
+
+  return {
+    frontLeftSteer,
+    frontRightSteer,
+    wheelSpinGroups,
+  };
+}
+
+export function createGlbRallyCar(
+  textures: ProceduralTextureSet,
+  template: THREE.Group,
+  scaledWidthX = 1.9,
+  scaledLengthZ = 4.15,
+  plateAnchors?: CarPlateAnchors
+): RallyCarRig {
+  const group = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  group.add(bodyGroup);
+
+  const cloned = template.clone(true);
+  bodyGroup.add(cloned);
+
+  const resolvedAnchors =
+    plateAnchors ??
+    findCarPlateAnchors(cloned, {
+      defaultRearZ: scaledLengthZ * 0.49,
+      defaultFrontZ: -scaledLengthZ * 0.49,
+    });
+  bodyGroup.add(createMountedLicensePlates(textures.licensePlate, resolvedAnchors));
+
+  const wheelRig = rigGlbCarWheels(bodyGroup);
+
+  const shadowDisc = new THREE.Mesh(
+    new THREE.PlaneGeometry(
+      Math.max(2.45, scaledWidthX * 1.46),
+      Math.max(4.65, scaledLengthZ * 1.16)
+    ),
+    new THREE.MeshBasicMaterial({
+      map: textures.contactShadow,
+      transparent: true,
+      opacity: 0.74,
+      depthWrite: false,
+    })
+  );
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.y = 0.025;
+  group.add(shadowDisc);
+
+  const flameGeo = new THREE.ConeGeometry(0.11, 0.72, 8);
+  flameGeo.rotateX(Math.PI / 2);
+  const flame = new THREE.Mesh(
+    flameGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+    })
+  );
+  flame.position.set(-0.38, 0.28, scaledLengthZ * 0.5 + 0.25);
+  flame.visible = false;
+  bodyGroup.add(flame);
+
+  return {
+    group,
+    bodyGroup,
+    frontLeftSteer: wheelRig.frontLeftSteer,
+    frontRightSteer: wheelRig.frontRightSteer,
+    wheelSpinGroups: wheelRig.wheelSpinGroups,
+    brakeLightsMat: new THREE.MeshStandardMaterial({ color: 0xdc2626 }),
+    shadowDisc,
+    boostFlames: [flame],
   };
 }
 
@@ -221,132 +464,470 @@ export function createWorkshopBuilding(
     roughness: 0.88,
   });
   const skirtMat = new THREE.MeshStandardMaterial({
-    color: 0xb85a3a,
-    roughness: 0.85,
+    color: 0xb85233,
+    roughness: 0.84,
+  });
+  const stoneMat = new THREE.MeshStandardMaterial({
+    map: textures.stoneWall,
+    roughness: 0.92,
   });
   const roofMat = new THREE.MeshStandardMaterial({
-    color: 0x64748b,
-    roughness: 0.45,
+    map: textures.slateRoof,
+    roughness: 0.48,
+    metalness: 0.42,
+  });
+  const canopyMetalMat = new THREE.MeshStandardMaterial({
+    map: textures.rustyRoof,
+    color: 0xcbd5e1,
+    roughness: 0.46,
+    metalness: 0.52,
+  });
+  const steelDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.42,
+    metalness: 0.65,
+  });
+  const steelTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.48,
     metalness: 0.55,
   });
   const shutterMat = new THREE.MeshStandardMaterial({
-    color: 0x1d4ed8, // Iconic blue rolling shutter!
-    roughness: 0.42,
-    metalness: 0.48,
+    color: 0x1d4ed8,
+    roughness: 0.38,
+    metalness: 0.52,
+  });
+  const shutterRibMat = new THREE.MeshStandardMaterial({
+    color: 0x1e3a8a,
+    roughness: 0.45,
+    metalness: 0.5,
   });
   const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0x78716c,
-    roughness: 0.92,
+    color: 0x6b6761,
+    roughness: 0.9,
+  });
+  const padTopMat = new THREE.MeshStandardMaterial({
+    color: 0x87837c,
+    roughness: 0.86,
+  });
+  const hazardYellowMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.38,
+    metalness: 0.25,
+  });
+  const blueAccentMat = new THREE.MeshStandardMaterial({
+    color: 0x0284c7,
+    roughness: 0.4,
+    metalness: 0.35,
+  });
+  const windowGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef3c7,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.55,
+    roughness: 0.22,
+    metalness: 0.15,
+  });
+  const ledStripMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xfef08a,
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x784a26,
+    roughness: 0.8,
   });
 
-  // Level foundation apron + deep stone retaining plinth for sloped verges
-  const apron = new THREE.Mesh(
-    new THREE.BoxGeometry(10.5, 6.8, 13.0),
-    concreteMat
-  );
-  apron.position.set(0, -3.35, 0);
-  apron.receiveShadow = true;
-  g.add(apron);
+  // 1. Deep stone retaining plinth + concrete forecourt apron + safety curb & bay stripes
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(10.6, 6.8, 13.2), stoneMat);
+  plinth.position.set(0, -3.42, 0);
+  plinth.receiveShadow = true;
+  g.add(plinth);
 
-  // Main workshop masonry block
-  const body = new THREE.Mesh(new THREE.BoxGeometry(7.6, 3.8, 10.6), plasterMat);
-  body.position.set(-1.1, 1.95, 0);
+  const apronCap = new THREE.Mesh(new THREE.BoxGeometry(10.85, 0.16, 13.45), padTopMat);
+  apronCap.position.set(0, 0.02, 0);
+  apronCap.receiveShadow = true;
+  g.add(apronCap);
+
+  // Roadside curb accent + painted service bay apron guide stripes
+  for (let i = 0; i < 6; i++) {
+    const curbBlock = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.12, 1.9),
+      i % 2 === 0 ? hazardYellowMat : steelDarkMat
+    );
+    curbBlock.position.set(5.32, 0.07, -5.2 + i * 2.08);
+    g.add(curbBlock);
+  }
+  for (const bz of [-2.8, 1.6]) {
+    const guideLine = new THREE.Mesh(
+      new THREE.BoxGeometry(2.35, 0.02, 0.12),
+      hazardYellowMat
+    );
+    guideLine.position.set(3.95, 0.105, bz);
+    g.add(guideLine);
+  }
+
+  // 2. Main masonry workshop block with corner pilasters, dado sill & Himalayan fascia stripe
+  const body = new THREE.Mesh(new THREE.BoxGeometry(7.3, 4.05, 10.6), plasterMat);
+  body.position.set(-1.35, 2.08, 0);
   body.castShadow = true;
   body.receiveShadow = true;
   g.add(body);
 
-  const baseSkirt = new THREE.Mesh(
-    new THREE.BoxGeometry(7.68, 1.05, 10.68),
-    skirtMat
-  );
-  baseSkirt.position.set(-1.1, 0.55, 0);
+  const baseSkirt = new THREE.Mesh(new THREE.BoxGeometry(7.38, 1.05, 10.68), skirtMat);
+  baseSkirt.position.set(-1.35, 0.6, 0);
   g.add(baseSkirt);
 
-  // Corrugated metal sloped roof
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.22, 11.4), roofMat);
-  roof.position.set(-0.9, 4.1, 0);
+  const dadoCap = new THREE.Mesh(new THREE.BoxGeometry(7.46, 0.12, 10.76), concreteMat);
+  dadoCap.position.set(-1.35, 1.16, 0);
+  g.add(dadoCap);
+
+  // Corner masonry pilasters
+  for (const px of [-5.0, 2.3]) {
+    for (const pz of [-5.28, 5.28]) {
+      const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.42, 4.12, 0.42), stoneMat);
+      pilaster.position.set(px, 2.1, pz);
+      pilaster.castShadow = true;
+      g.add(pilaster);
+    }
+  }
+
+  // Upper racing-stripe livery band wrapped around the masonry cornice
+  const stripeBlue = new THREE.Mesh(new THREE.BoxGeometry(7.44, 0.22, 10.72), blueAccentMat);
+  stripeBlue.position.set(-1.35, 3.88, 0);
+  g.add(stripeBlue);
+  const stripeAmber = new THREE.Mesh(new THREE.BoxGeometry(7.46, 0.09, 10.74), hazardYellowMat);
+  stripeAmber.position.set(-1.35, 3.72, 0);
+  g.add(stripeAmber);
+
+  // 3. Framed recessed service bay & ribbed blue rolling shutter facing the road (+X)
+  const bayTopFrame = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 4.75), steelDarkMat);
+  bayTopFrame.position.set(2.34, 2.95, -0.6);
+  g.add(bayTopFrame);
+
+  for (const jz of [-2.86, 1.66]) {
+    const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.86, 0.24), steelDarkMat);
+    jamb.position.set(2.34, 1.5, jz);
+    g.add(jamb);
+  }
+
+  const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.75, 4.28), shutterMat);
+  shutter.position.set(2.3, 1.46, -0.6);
+  g.add(shutter);
+
+  for (let i = 0; i < 8; i++) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.06, 4.24), shutterRibMat);
+    rib.position.set(2.32, 0.34 + i * 0.33, -0.6);
+    g.add(rib);
+  }
+
+  // Safety yellow/black protective bollards flanking the garage bay entrance
+  for (const bz of [-3.12, 1.92]) {
+    const bollardBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.14, 10), steelDarkMat);
+    bollardBase.position.set(2.75, 0.16, bz);
+    g.add(bollardBase);
+    const bollardPost = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.85, 10), hazardYellowMat);
+    bollardPost.position.set(2.75, 0.62, bz);
+    bollardPost.castShadow = true;
+    g.add(bollardPost);
+    const bollardCap = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.12, 10), steelDarkMat);
+    bollardCap.position.set(2.75, 1.04, bz);
+    g.add(bollardCap);
+  }
+
+  // Framed "ग्यारेज" main sign board + twin gooseneck overhead bay lamps
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.18, 4.1), steelDarkMat);
+  signBack.position.set(2.38, 3.55, -0.6);
+  g.add(signBack);
+  const signBoard = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 1.04, 3.92),
+    new THREE.MeshStandardMaterial({ map: textures.garageSign, roughness: 0.45 })
+  );
+  signBoard.position.set(2.44, 3.55, -0.6);
+  g.add(signBoard);
+
+  for (const lz of [-1.95, 0.75]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.07, 0.07), steelDarkMat);
+    arm.position.set(2.68, 4.18, lz);
+    g.add(arm);
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.16, 10), steelDarkMat);
+    shade.position.set(2.94, 4.1, lz);
+    g.add(shade);
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), ledStripMat);
+    bulb.position.set(2.94, 4.02, lz);
+    g.add(bulb);
+  }
+
+  // 4. Front Office Door + Window on +X & Multi-Pane Glowing Windows on Side Walls (-Z / +Z)
+  const addFramedWindow = (
+    cx: number,
+    cy: number,
+    cz: number,
+    width: number,
+    height: number,
+    axis: 'x' | 'z',
+    facingSign: 1 | -1
+  ) => {
+    const frameDepth = 0.2;
+    const fW = axis === 'z' ? width + 0.18 : frameDepth;
+    const fD = axis === 'z' ? frameDepth : width + 0.18;
+    const outer = new THREE.Mesh(new THREE.BoxGeometry(fW, height + 0.18, fD), steelDarkMat);
+    outer.position.set(cx, cy, cz);
+    g.add(outer);
+
+    const gW = axis === 'z' ? width : 0.14;
+    const gD = axis === 'z' ? 0.14 : width;
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(gW, height, gD), windowGlowMat);
+    glass.position.set(
+      cx + (axis === 'x' ? facingSign * 0.04 : 0),
+      cy,
+      cz + (axis === 'z' ? facingSign * 0.04 : 0)
+    );
+    g.add(glass);
+
+    // Horizontal & vertical window mullions
+    const mW = axis === 'z' ? width + 0.04 : 0.18;
+    const mD = axis === 'z' ? 0.18 : width + 0.04;
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(mW, 0.06, mD), steelDarkMat);
+    hBar.position.set(cx, cy, cz);
+    g.add(hBar);
+    const vBar = new THREE.Mesh(
+      new THREE.BoxGeometry(axis === 'z' ? 0.06 : 0.18, height + 0.02, axis === 'z' ? 0.18 : 0.06),
+      steelDarkMat
+    );
+    vBar.position.set(cx, cy, cz);
+    g.add(vBar);
+
+    // Concrete sill ledge below window
+    const sW = axis === 'z' ? width + 0.28 : 0.34;
+    const sD = axis === 'z' ? 0.34 : width + 0.28;
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(sW, 0.1, sD), concreteMat);
+    sill.position.set(
+      cx + (axis === 'x' ? facingSign * 0.08 : 0),
+      cy - height * 0.5 - 0.09,
+      cz + (axis === 'z' ? facingSign * 0.08 : 0)
+    );
+    g.add(sill);
+  };
+
+  // Front office door (x = 2.3, z = 3.25)
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.25, 1.18), steelDarkMat);
+  doorFrame.position.set(2.3, 1.22, 3.25);
+  g.add(doorFrame);
+  const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.1, 0.98), woodMat);
+  doorLeaf.position.set(2.34, 1.18, 3.25);
+  g.add(doorLeaf);
+  const doorWindow = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.65, 0.56), windowGlowMat);
+  doorWindow.position.set(2.35, 1.66, 3.25);
+  g.add(doorWindow);
+  const doorStep = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, 1.35), concreteMat);
+  doorStep.position.set(2.58, 0.12, 3.25);
+  g.add(doorStep);
+
+  // Front office window (x = 2.3, z = -3.9)
+  addFramedWindow(2.3, 2.05, -3.95, 1.35, 1.05, 'x', 1);
+
+  // Twin side windows + louver vents along -Z wall (prominent in showroom & start view!)
+  addFramedWindow(-2.85, 2.2, -5.3, 1.75, 1.12, 'z', -1);
+  addFramedWindow(0.15, 2.2, -5.3, 1.75, 1.12, 'z', -1);
+  const sideVent = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.52, 0.16), steelTrimMat);
+  sideVent.position.set(-4.15, 3.15, -5.32);
+  g.add(sideVent);
+  const downspout = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 3.9, 8), steelTrimMat);
+  downspout.position.set(-4.75, 2.05, -5.36);
+  g.add(downspout);
+
+  // Opposite +Z side window & electrical panel
+  addFramedWindow(-1.35, 2.2, 5.3, 1.9, 1.12, 'z', 1);
+  const elecBox = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.8, 0.2), steelTrimMat);
+  elecBox.position.set(1.2, 1.65, 5.34);
+  g.add(elecBox);
+
+  // 5. Sloped Corrugated Roof, Under-Eave Rafters, Front Steel Service Canopy & Rooftop Tank
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.22, 11.6), roofMat);
+  roof.position.set(-1.15, 4.35, 0);
   roof.rotation.z = -0.11;
   roof.castShadow = true;
   g.add(roof);
 
-  // Blue rolling shutter facing the road (+X side)
-  const shutter = new THREE.Mesh(
-    new THREE.BoxGeometry(0.18, 2.75, 4.2),
-    shutterMat
-  );
-  shutter.position.set(2.74, 1.42, -0.6);
-  g.add(shutter);
+  // Visible steel fascia + gutter edge
+  const gutter = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 11.68), steelDarkMat);
+  gutter.position.set(3.05, 3.88, 0);
+  g.add(gutter);
 
-  // Horizontal ribs on the blue shutter
-  for (let i = 0; i < 8; i++) {
-    const rib = new THREE.Mesh(
-      new THREE.BoxGeometry(0.22, 0.06, 4.16),
-      new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.5 })
-    );
-    rib.position.set(2.75, 0.35 + i * 0.33, -0.6);
-    g.add(rib);
+  // Under-eave timber rafters along -Z and +Z
+  for (let i = -3; i <= 3; i++) {
+    const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.18, 11.45), woodMat);
+    rafter.position.set(-1.15 + i * 1.12, 4.18 - i * 0.123, 0);
+    g.add(rafter);
   }
 
-  // Painted "ग्यारेज" sign mounted above the shutter
-  const signBoard = new THREE.Mesh(
-    new THREE.BoxGeometry(0.16, 1.1, 3.8),
-    new THREE.MeshStandardMaterial({
-      map: textures.garageSign,
-      roughness: 0.5,
-    })
-  );
-  signBoard.position.set(2.8, 3.35, -0.6);
-  g.add(signBoard);
+  // Rooftop black water tank on steel frame + workshop vent chimney
+  const tankStand = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.65, 1.35), steelDarkMat);
+  tankStand.position.set(-3.1, 4.78, 3.1);
+  g.add(tankStand);
+  const tankMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45 });
+  const waterTank = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 1.28, 14), tankMat);
+  waterTank.position.set(-3.1, 5.65, 3.1);
+  waterTank.castShadow = true;
+  g.add(waterTank);
+  const tankLid = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 0.12, 12), hazardYellowMat);
+  tankLid.position.set(-3.1, 6.33, 3.1);
+  g.add(tankLid);
+  const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 1.05, 10), steelTrimMat);
+  chimney.position.set(-2.9, 5.05, -2.6);
+  g.add(chimney);
+  const chimneyCap = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.14, 10), steelDarkMat);
+  chimneyCap.position.set(-2.9, 5.62, -2.6);
+  g.add(chimneyCap);
 
-  // Spare tires stacked by the door
-  const spareTireMat = new THREE.MeshStandardMaterial({
-    color: 0x1c1917,
-    roughness: 0.9,
-  });
-  const tireGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.22, 12);
-  for (let i = 0; i < 3; i++) {
-    const t = new THREE.Mesh(tireGeo, spareTireMat);
-    t.position.set(3.25, 0.16 + i * 0.23, 2.4);
-    t.rotation.y = i * 0.4;
+  // Road-facing steel service canopy overhang supported by 3 I-beam columns
+  const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(2.55, 0.14, 9.8), canopyMetalMat);
+  canopyRoof.position.set(3.52, 3.22, -0.35);
+  canopyRoof.rotation.z = -0.09;
+  canopyRoof.castShadow = true;
+  g.add(canopyRoof);
+
+  const canopyFascia = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 9.86), blueAccentMat);
+  canopyFascia.position.set(4.78, 3.08, -0.35);
+  g.add(canopyFascia);
+  const canopyTrim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 9.88), hazardYellowMat);
+  canopyTrim.position.set(4.79, 2.96, -0.35);
+  g.add(canopyTrim);
+
+  // Under-canopy warm LED strip lights
+  for (const lz of [-2.3, 1.4]) {
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 2.2), ledStripMat);
+    strip.position.set(3.6, 3.12, lz);
+    g.add(strip);
+  }
+
+  for (const cz of [-4.75, 2.15, 4.25]) {
+    const plinthPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.16, 0.42), concreteMat);
+    plinthPad.position.set(4.58, 0.16, cz);
+    g.add(plinthPad);
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.95, 0.18), steelDarkMat);
+    col.position.set(4.58, 1.65, cz);
+    col.castShadow = true;
+    g.add(col);
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 0.1), steelTrimMat);
+    brace.position.set(4.25, 2.86, cz);
+    brace.rotation.z = 0.55;
+    g.add(brace);
+  }
+
+  // 6. Forecourt Service Props: Mechanic Tool Chest, Tire Rack, Fuel/Air Station & Oil Drums
+  const cabinetMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42, metalness: 0.35 });
+  const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.08, 1.05), cabinetMat);
+  cabinet.position.set(2.9, 0.62, 4.35);
+  cabinet.castShadow = true;
+  g.add(cabinet);
+  const cabinetTop = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.06, 1.09), steelDarkMat);
+  cabinetTop.position.set(2.9, 1.19, 4.35);
+  g.add(cabinetTop);
+
+  // Upright Rally Tire Display Rack outside bay
+  const rackFrame = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.14, 1.45), steelDarkMat);
+  rackFrame.position.set(3.0, 0.18, 2.35);
+  g.add(rackFrame);
+  for (const rz of [1.72, 2.98]) {
+    const upright = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, 0.08), steelDarkMat);
+    upright.position.set(3.0, 0.64, rz);
+    g.add(upright);
+  }
+  const spareTireMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.9 });
+  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.22, 12);
+  wheelGeo.rotateZ(Math.PI / 2);
+  for (let i = 0; i < 4; i++) {
+    const t = new THREE.Mesh(wheelGeo, spareTireMat);
+    t.position.set(3.02, 0.52, 1.9 + i * 0.28);
+    t.rotation.y = Math.PI / 2;
     t.castShadow = true;
     g.add(t);
   }
 
-  // Visible workshop career progression props!
+  // Vintage Fuel / Air Service Pump at front -Z corner (x = 4.15, z = -3.95)
+  const pumpBase = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 0.72), concreteMat);
+  pumpBase.position.set(4.15, 0.16, -3.95);
+  g.add(pumpBase);
+  const pumpBody = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.48, 0.54), cabinetMat);
+  pumpBody.position.set(4.15, 0.98, -3.95);
+  pumpBody.castShadow = true;
+  g.add(pumpBody);
+  const pumpDial = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.38, 0.38), windowGlowMat);
+  pumpDial.position.set(4.15, 1.38, -3.95);
+  g.add(pumpDial);
+  const pumpCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.18, 12), hazardYellowMat);
+  pumpCrown.position.set(4.15, 1.8, -3.95);
+  g.add(pumpCrown);
+
+  // Pair of workshop oil drums + orange safety cones
+  for (let d = 0; d < 2; d++) {
+    const drum = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.27, 0.27, 0.86, 12),
+      d === 0 ? blueAccentMat : hazardYellowMat
+    );
+    drum.position.set(2.92, 0.52, -4.95 + d * 0.62);
+    drum.castShadow = true;
+    g.add(drum);
+  }
+  const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
+  for (const cz of [-5.5, 5.1]) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.56, 10), coneMat);
+    cone.position.set(4.85, 0.36, cz);
+    cone.castShadow = true;
+    g.add(cone);
+  }
+
+  // 7. Terracotta planters & alpine shrubs
+  const potMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 });
+  const bushMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 });
+  const bloomMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
+  for (const pz of [-5.8, 5.5]) {
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.38, 8), potMat);
+    pot.position.set(3.2, 0.26, pz);
+    pot.castShadow = true;
+    g.add(pot);
+    const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), bushMat);
+    shrub.position.set(3.2, 0.58, pz);
+    shrub.castShadow = true;
+    g.add(shrub);
+    const bloom = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), bloomMat);
+    bloom.position.set(3.34, 0.68, pz + 0.08);
+    g.add(bloom);
+  }
+
+  // 8. Nepali prayer flags strung cleanly along the front canopy eave
+  const prayerColors = [0x2563eb, 0xf8fafc, 0xdc2626, 0x16a34a, 0xfacc15];
+  for (let i = 0; i < 12; i++) {
+    const flag = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.34, 0.28),
+      new THREE.MeshStandardMaterial({
+        color: prayerColors[i % prayerColors.length],
+        roughness: 0.75,
+        side: THREE.DoubleSide,
+      })
+    );
+    const zPos = -4.9 + i * 0.82;
+    const sag = Math.sin((i / 11) * Math.PI) * 0.16;
+    flag.position.set(4.82, 2.86 - sag, zPos);
+    flag.rotation.y = Math.PI / 2;
+    flag.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.06;
+    g.add(flag);
+  }
+
+  // 9. Career upgrade props when unlocked
   if (career.unlockedUpgrades.length > 0 || career.selectedUpgrade) {
-    // Extra knobby rally tires + red floor jack & fuel can outside
+    const stackGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.24, 12);
     for (let i = 0; i < 2; i++) {
-      const rt = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.39, 0.39, 0.26, 12),
-        spareTireMat
-      );
-      rt.position.set(3.4, 0.18 + i * 0.27, -3.4);
+      const rt = new THREE.Mesh(stackGeo, spareTireMat);
+      rt.position.set(3.6, 0.2 + i * 0.26, -5.2);
       rt.castShadow = true;
       g.add(rt);
     }
-    const jerryCan = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.46, 0.24),
-      new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45 })
-    );
-    jerryCan.position.set(3.2, 0.28, -4.1);
+    const jerryCan = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.46, 0.24), cabinetMat);
+    jerryCan.position.set(3.45, 0.32, -5.75);
     g.add(jerryCan);
-  }
-
-  if (career.completedEvents.length > 0) {
-    // Victory rally banner strip under the eaves!
-    const pennantColors = [0xf59e0b, 0xef4444, 0x2563eb, 0x10b981];
-    for (let i = 0; i < 6; i++) {
-      const pen = new THREE.Mesh(
-        new THREE.ConeGeometry(0.18, 0.38, 4),
-        new THREE.MeshStandardMaterial({
-          color: pennantColors[i % pennantColors.length],
-          roughness: 0.65,
-        })
-      );
-      pen.rotation.x = Math.PI;
-      pen.position.set(3.15, 3.62, -2.5 + i * 0.95);
-      g.add(pen);
-    }
   }
 
   return mergeGroupByMaterial(g);
@@ -1631,6 +2212,195 @@ export function createRallyStartGantry(
   return mergeGroupByMaterial(g);
 }
 
+/**
+ * Festive championship-style rally Finish Line Arch with twin lattice truss towers,
+ * checkered corner flags, glowing gold/emerald beacons, stadium floodlights,
+ * a vibrant double-sided FINISH gantry banner, approach pennants, and painted road line.
+ */
+export function createFinishLineArch(
+  textures: ProceduralTextureSet,
+  roadWidth = 8.4
+): THREE.Group {
+  const g = new THREE.Group();
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.36,
+    metalness: 0.68,
+  });
+  const redMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    roughness: 0.42,
+  });
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.45,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.4,
+    roughness: 0.3,
+    metalness: 0.5,
+  });
+  const darkHousingMat = new THREE.MeshStandardMaterial({
+    color: 0x18181b,
+    roughness: 0.55,
+  });
+  const lightBulbMat = new THREE.MeshStandardMaterial({
+    color: 0xfef9c3,
+    emissive: 0xfde047,
+    emissiveIntensity: 1.45,
+    roughness: 0.2,
+  });
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0x34d399,
+    emissive: 0x10b981,
+    emissiveIntensity: 1.4,
+    roughness: 0.25,
+  });
+  const bannerMat = new THREE.MeshStandardMaterial({
+    map: textures.finishBanner,
+    roughness: 0.42,
+  });
+  const checkerStripMat = new THREE.MeshStandardMaterial({
+    map: textures.finishRoadStrip,
+    roughness: 0.62,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const checkerFlagMat = new THREE.MeshStandardMaterial({
+    map: textures.finishRoadStrip,
+    side: THREE.DoubleSide,
+    roughness: 0.55,
+  });
+
+  const legX = roadWidth * 0.5 + 1.25;
+  const archY = 5.3;
+
+  // 1. Twin checkered & crimson gantry truss towers
+  [-legX, legX].forEach((lx) => {
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.4, 1.15), darkHousingMat);
+    plinth.position.set(lx, 0.2, 0);
+    g.add(plinth);
+
+    // Alternating red & white safety rings on lower pillar
+    for (let r = 0; r < 3; r++) {
+      const band = new THREE.Mesh(
+        new THREE.BoxGeometry(0.76, 0.34, 1.04),
+        r % 2 === 0 ? redMat : whiteMat
+      );
+      band.position.set(lx, 0.9 + r * 0.34, 0);
+      g.add(band);
+    }
+
+    // Twin vertical steel truss masts
+    [-0.3, 0.3].forEach((lz) => {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.11, archY + 1.8, 8),
+        steelMat
+      );
+      post.position.set(lx, (archY + 1.8) * 0.5, lz);
+      post.castShadow = true;
+      g.add(post);
+    });
+
+    // Horizontal tower struts
+    for (let y = 2.4; y <= archY; y += 1.2) {
+      const rung = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.72), redMat);
+      rung.position.set(lx, y, 0);
+      g.add(rung);
+    }
+
+    // Top illuminated emerald/gold beacon pod
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.32, 8), darkHousingMat);
+    pod.position.set(lx, archY + 1.8, 0);
+    g.add(pod);
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), beaconMat);
+    orb.position.set(lx, archY + 2.08, 0);
+    g.add(orb);
+
+    // Angled checkered corner rally flag crowning each tower
+    const flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, 2.1, 6), goldMat);
+    flagPole.position.set(lx * 0.94, archY + 2.25, 0);
+    flagPole.rotation.z = lx > 0 ? -0.35 : 0.35;
+    g.add(flagPole);
+
+    const flagCloth = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 0.88), checkerFlagMat);
+    flagCloth.position.set(
+      lx * 0.94 + (lx > 0 ? 0.65 : -0.65),
+      archY + 2.7,
+      0
+    );
+    flagCloth.rotation.z = lx > 0 ? -0.22 : 0.22;
+    g.add(flagCloth);
+  });
+
+  // 2. Overhead steel truss & vibrant double-sided FINISH signbox
+  const topSpan = legX * 2 + 0.55;
+  const topTruss = new THREE.Mesh(new THREE.BoxGeometry(topSpan, 0.28, 0.78), steelMat);
+  topTruss.position.set(0, archY + 1.38, 0);
+  topTruss.castShadow = true;
+  g.add(topTruss);
+
+  const goldHeader = new THREE.Mesh(new THREE.BoxGeometry(topSpan - 0.15, 0.14, 0.56), goldMat);
+  goldHeader.position.set(0, archY + 1.2, 0);
+  g.add(goldHeader);
+
+  const signBox = new THREE.Mesh(new THREE.BoxGeometry(topSpan - 0.55, 1.38, 0.42), redMat);
+  signBox.position.set(0, archY + 0.46, 0);
+  signBox.castShadow = true;
+  g.add(signBox);
+
+  [0.218, -0.218].forEach((zOff, idx) => {
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(topSpan - 0.7, 1.24), bannerMat);
+    face.position.set(0, archY + 0.46, zOff);
+    if (idx === 1) face.rotation.y = Math.PI;
+    g.add(face);
+  });
+
+  // 3. Four stadium floodlights projecting toward the checkered finish strip
+  [-2.7, -0.9, 0.9, 2.7].forEach((fx) => {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.42), darkHousingMat);
+    arm.position.set(fx, archY + 1.56, 0.36);
+    g.add(arm);
+    const lens = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.08), lightBulbMat);
+    lens.position.set(fx, archY + 1.48, 0.58);
+    lens.rotation.x = 0.45;
+    g.add(lens);
+  });
+
+  // 4. Painted checkered road finish line strip across the carriageway
+  const roadStrip = new THREE.Mesh(
+    new THREE.PlaneGeometry(roadWidth + 0.2, 2.5),
+    checkerStripMat
+  );
+  roadStrip.rotation.x = -Math.PI / 2;
+  roadStrip.position.set(0, 0.072, 0);
+  roadStrip.receiveShadow = true;
+  g.add(roadStrip);
+
+  // 5. Festive colored approach flag poles guiding the driver into the finish gate
+  const pennantMats = [redMat, goldMat, beaconMat];
+  [-7.5, -3.8].forEach((az, rowIdx) => {
+    [-legX + 0.15, legX - 0.15].forEach((px, sideIdx) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.06, 3.2, 6), whiteMat);
+      pole.position.set(px, 1.5, az);
+      g.add(pole);
+
+      const pennant = new THREE.Mesh(
+        new THREE.ConeGeometry(0.28, 0.85, 4),
+        pennantMats[(rowIdx + sideIdx) % pennantMats.length]
+      );
+      pennant.position.set(px + (px > 0 ? -0.35 : 0.35), 2.78, az);
+      pennant.rotation.z = px > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      g.add(pennant);
+    });
+  });
+
+  return mergeGroupByMaterial(g);
+}
+
 export interface AnimatedNepalFlagRig {
   group: THREE.Group;
   clothMesh: THREE.Mesh;
@@ -2092,3 +2862,289 @@ export function createDistantVillageCluster(seed = 0): THREE.Group {
   });
   return mergeGroupByMaterial(g);
 }
+
+/**
+ * Multi-tiered traditional Nepali Pagoda Mandir / Temple with stone plinth,
+ * terracotta brick walls, carved timber struts, layered pitched roofs, and gilded Gajur pinnacle.
+ */
+export function createNepaliPagodaTemple(
+  textures: ProceduralTextureSet,
+  variant = 0
+): THREE.Group {
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({
+    map: textures.stoneWall,
+    color: 0xc2b6a3,
+    roughness: 0.92,
+  });
+  const brickMat = new THREE.MeshStandardMaterial({
+    color: variant % 2 === 0 ? 0xa33b27 : 0xb5442b,
+    roughness: 0.85,
+  });
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x4b2e1b,
+    roughness: 0.82,
+  });
+  const roofMat = new THREE.MeshStandardMaterial({
+    map: textures.slateRoof,
+    color: variant % 2 === 0 ? 0x996528 : 0x6b7280,
+    roughness: 0.52,
+    metalness: 0.25,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0x78350f,
+    emissiveIntensity: 0.25,
+    roughness: 0.28,
+    metalness: 0.72,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.85,
+    roughness: 0.4,
+  });
+
+  // Stepped brick-and-stone foundation plinth (anchors cleanly into slopes)
+  const basePlinth = new THREE.Mesh(new THREE.BoxGeometry(7.2, 6.8, 7.2), stoneMat);
+  basePlinth.position.y = -3.2;
+  basePlinth.receiveShadow = true;
+  g.add(basePlinth);
+
+  const step1 = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.52, 6.4), brickMat);
+  step1.position.y = 0.46;
+  step1.castShadow = true;
+  step1.receiveShadow = true;
+  g.add(step1);
+
+  const step2 = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.42, 5.5), stoneMat);
+  step2.position.y = 0.92;
+  step2.castShadow = true;
+  g.add(step2);
+
+  // Front stone access steps (+Z)
+  for (let s = 0; s < 3; s++) {
+    const st = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.28, 0.55), stoneMat);
+    st.position.set(0, 0.65 - s * 0.25, 3.05 + s * 0.48);
+    g.add(st);
+  }
+
+  // Ground sanctum + carved doorway facing road (+Z)
+  const groundBody = new THREE.Mesh(new THREE.BoxGeometry(3.7, 2.5, 3.7), brickMat);
+  groundBody.position.y = 2.38;
+  groundBody.castShadow = true;
+  groundBody.receiveShadow = true;
+  g.add(groundBody);
+
+  const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.85, 0.24), woodMat);
+  doorFrame.position.set(0, 2.05, 1.86);
+  g.add(doorFrame);
+
+  const doorGlow = new THREE.Mesh(new THREE.BoxGeometry(1.05, 1.48, 0.14), glowMat);
+  doorGlow.position.set(0, 1.98, 1.92);
+  g.add(doorGlow);
+
+  // Carved timber corner colonnade posts
+  [
+    [-2.25, -2.25],
+    [2.25, -2.25],
+    [2.25, 2.25],
+    [-2.25, 2.25],
+  ].forEach(([px, pz]) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.45, 0.24), woodMat);
+    post.position.set(px, 2.35, pz);
+    post.castShadow = true;
+    g.add(post);
+  });
+
+  // Lower Pagoda tier roof
+  const roof1 = new THREE.Mesh(new THREE.ConeGeometry(4.25, 1.45, 4), roofMat);
+  roof1.position.y = 4.18;
+  roof1.rotation.y = Math.PI * 0.25;
+  roof1.castShadow = true;
+  g.add(roof1);
+
+  // Second sanctum tier
+  const upperBody = new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.65, 2.55), brickMat);
+  upperBody.position.y = 5.15;
+  upperBody.castShadow = true;
+  g.add(upperBody);
+
+  const roof2 = new THREE.Mesh(new THREE.ConeGeometry(3.15, 1.25, 4), roofMat);
+  roof2.position.y = 6.32;
+  roof2.rotation.y = Math.PI * 0.25;
+  roof2.castShadow = true;
+  g.add(roof2);
+
+  // Optional 3rd top pagoda roof on tall variant
+  let topY = 6.95;
+  if (variant % 2 === 0) {
+    const tier3 = new THREE.Mesh(new THREE.BoxGeometry(1.55, 1.05, 1.55), woodMat);
+    tier3.position.y = 7.05;
+    tier3.castShadow = true;
+    g.add(tier3);
+
+    const roof3 = new THREE.Mesh(new THREE.ConeGeometry(2.05, 1.1, 4), roofMat);
+    roof3.position.y = 7.95;
+    roof3.rotation.y = Math.PI * 0.25;
+    roof3.castShadow = true;
+    g.add(roof3);
+    topY = 8.48;
+  }
+
+  // Golden Gajur pinnacle spire
+  const gajurBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 0.45, 8), goldMat);
+  gajurBase.position.y = topY + 0.12;
+  g.add(gajurBase);
+
+  const gajurSpire = new THREE.Mesh(new THREE.ConeGeometry(0.24, 1.25, 8), goldMat);
+  gajurSpire.position.y = topY + 0.92;
+  gajurSpire.castShadow = true;
+  g.add(gajurSpire);
+
+  // Twin brass bell posts at front entrance
+  [-1.35, 1.35].forEach((bx) => {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.35, 0.22), stoneMat);
+    pillar.position.set(bx, 1.72, 2.45);
+    g.add(pillar);
+    const bell = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.34, 8), goldMat);
+    bell.position.set(bx, 2.48, 2.45);
+    g.add(bell);
+  });
+
+  return mergeGroupByMaterial(g);
+}
+
+/**
+ * Scenic Himalayan Viewtower / Forestry & Radio Lookout Tower with concrete base,
+ * multi-tier tapered shaft or lattice frame, observation deck, and warning beacon.
+ */
+export function createHillsideWatchTower(variant = 0): THREE.Group {
+  const g = new THREE.Group();
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: 0x78716c,
+    roughness: 0.92,
+  });
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: variant % 2 === 0 ? 0xf1f5f9 : 0x64748b,
+    roughness: 0.62,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: variant % 2 === 0 ? 0xd97706 : 0xdc2626,
+    roughness: 0.55,
+  });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.45,
+    metalness: 0.55,
+  });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.35,
+    roughness: 0.22,
+  });
+  const beaconMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 1.4,
+    roughness: 0.3,
+  });
+
+  const towerH = variant % 2 === 0 ? 13.5 : 17.0;
+
+  // Deep anchor plinth so tower never floats on hillside contours
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(4.8, 7.0, 4.8), stoneMat);
+  plinth.position.y = -3.35;
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  if (variant % 2 === 0) {
+    // White-and-amber hillside Viewtower (Dharahara / Nagarkot style lookout)
+    const lower = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.75, towerH * 0.55, 8), bodyMat);
+    lower.position.y = towerH * 0.275;
+    lower.castShadow = true;
+    g.add(lower);
+
+    const midBand = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.48, 0.45, 8), accentMat);
+    midBand.position.y = towerH * 0.55;
+    g.add(midBand);
+
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.32, towerH * 0.35, 8), bodyMat);
+    upper.position.y = towerH * 0.725;
+    upper.castShadow = true;
+    g.add(upper);
+
+    // Observation balcony deck
+    const balcony = new THREE.Mesh(new THREE.CylinderGeometry(2.25, 1.65, 0.55, 8), accentMat);
+    balcony.position.y = towerH * 0.9;
+    balcony.castShadow = true;
+    g.add(balcony);
+
+    const cab = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 1.35, 8), glassMat);
+    cab.position.y = towerH * 0.9 + 0.95;
+    g.add(cab);
+
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(1.65, 1.45, 8), accentMat);
+    cap.position.y = towerH * 0.9 + 2.3;
+    cap.castShadow = true;
+    g.add(cap);
+
+    const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.1, 2.4, 6), steelMat);
+    spire.position.y = towerH * 0.9 + 3.9;
+    g.add(spire);
+
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), beaconMat);
+    beacon.position.y = towerH * 0.9 + 5.1;
+    g.add(beacon);
+  } else {
+    // Tall 4-leg steel hill radio & fire lookout tower with red-and-white top mast
+    [
+      [-1.3, -1.3],
+      [1.3, -1.3],
+      [1.3, 1.3],
+      [-1.3, 1.3],
+    ].forEach(([lx, lz]) => {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, towerH * 0.85, 6), steelMat);
+      leg.position.set(lx * 0.65, towerH * 0.425, lz * 0.65);
+      leg.rotation.z = lx > 0 ? 0.055 : -0.055;
+      leg.rotation.x = lz > 0 ? -0.055 : 0.055;
+      leg.castShadow = true;
+      g.add(leg);
+    });
+
+    // Cross braces every 3.5m
+    for (let y = 3.2; y < towerH * 0.82; y += 3.6) {
+      const w = 2.6 * (1 - y / (towerH * 1.4));
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, w), bodyMat);
+      brace.position.y = y;
+      g.add(brace);
+    }
+
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.4, 3.2), steelMat);
+    deck.position.y = towerH * 0.85;
+    deck.castShadow = true;
+    g.add(deck);
+
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.9, 2.3), bodyMat);
+    cabin.position.y = towerH * 0.85 + 1.1;
+    cabin.castShadow = true;
+    g.add(cabin);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.05, 1.15, 4), accentMat);
+    roof.position.y = towerH * 0.85 + 2.55;
+    roof.rotation.y = Math.PI * 0.25;
+    g.add(roof);
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 4.2, 6), accentMat);
+    mast.position.y = towerH * 0.85 + 4.8;
+    g.add(mast);
+
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), beaconMat);
+    beacon.position.y = towerH * 0.85 + 6.95;
+    g.add(beacon);
+  }
+
+  return mergeGroupByMaterial(g);
+}
+

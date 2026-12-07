@@ -7,6 +7,7 @@ import { UpcomingRoadMap } from './UpcomingRoadMap';
 
 interface RaceHudProps {
   eventId: EventId;
+  carName: string;
   hud: HudSnapshot;
   muted: boolean;
   showPerf: boolean;
@@ -28,6 +29,7 @@ const SURFACE_LABELS: Record<HudSnapshot['surface'], string> = {
 
 export function RaceHud({
   eventId,
+  carName,
   hud,
   muted,
   showPerf,
@@ -49,7 +51,7 @@ export function RaceHud({
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
       {/* Top Row: Stage/Timer/Gates (left) | Pace Note or Free Roam Prompt (center) | Road Map + Controls (right) */}
       <div className="flex items-start justify-between gap-4">
-        {/* Top-left: Stage name, timer, ordered checkpoint counter or Free Roam segment */}
+        {/* Top-left: Stage name, car name, timer, ordered checkpoint counter or Free Roam segment */}
         <div
           className="rounded-md px-4 py-2.5 border border-stone-700/60"
           style={{
@@ -58,8 +60,12 @@ export function RaceHud({
           }}
         >
           <div className="pl-2">
-            <div className="font-display text-sm font-bold italic uppercase tracking-wider text-stone-200 leading-none">
-              {hud.freeRoam ? `FREE ROAM · ${activeSeg.name}` : meta.name}
+            <div className="flex items-center gap-2 font-display text-sm font-bold italic uppercase tracking-wider text-stone-200 leading-none">
+              <span>{hud.freeRoam ? `FREE ROAM · ${activeSeg.name}` : meta.name}</span>
+              <span className="text-stone-500">·</span>
+              <span data-testid="hud-car-name" className="text-amber-300">
+                {carName}
+              </span>
             </div>
             {hud.freeRoam ? (
               <>
@@ -152,6 +158,8 @@ export function RaceHud({
               carX={hud.carX}
               carZ={hud.carZ}
               carYaw={hud.carYaw}
+              checkpointIndex={hud.checkpointIndex}
+              nearbyStartEvent={hud.nearbyStartEvent}
               raceStandings={hud.raceStandings}
             />
             <div className="pointer-events-auto flex flex-col gap-1.5">

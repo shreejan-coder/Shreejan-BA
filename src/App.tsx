@@ -1,37 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type * as THREE from 'three';
+import { AlertCircle, X } from 'lucide-react';
 import { FinishModal } from './components/FinishModal';
+import { GarageModal } from './components/GarageModal';
 import { PauseModal } from './components/PauseModal';
 import { RaceHud } from './components/RaceHud';
+import { SettingsModal } from './components/SettingsModal';
 import { WorkshopScreen } from './components/WorkshopScreen';
 import {
   applyStageCompletion,
-  CAR_MODEL_OPTIONS,
   EVENTS_META,
   loadCareerState,
+  purchaseGlbCar,
+  resetCareerProgress,
   saveCareerState,
-  selectCareerUpgrade,
+  selectOwnedGlbCar,
+  selectUnlockedEvent,
 } from './game/career';
 import {
-  clearStoredCustomCarRecord,
-  loadStoredCustomCarRecord,
-  parseGlbCarBuffer,
-  saveCustomCarRecord,
-} from './game/customCarStore';
-import { DEFAULT_CUSTOM_CAR_ADJUSTMENTS } from './game/customCarTransform';
+  GLB_CAR_SPEC_BY_ID,
+  GLB_CAR_SPECS,
+  isValidGlbCarId,
+} from './game/glbCarCatalog';
 import { RallyEngine, type StageFinishPayload } from './game/RallyEngine';
 import type {
   BotDifficulty,
-  CarColorId,
   CareerState,
-  CarModelId,
-  CustomCarAdjustments,
-  CustomCarMetadata,
   EventId,
   FinishSummary,
   GameScreenState,
+  GlbCarId,
+  GlbCarLoadInfo,
   HudSnapshot,
-  UpgradeId,
+  TimeOfDayId,
 } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -83,55 +83,62 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
   const [showPerf, setShowPerf] = useState(false);
+  const [garageOpen, setGarageOpen] = useState(false);
+  const [garageFocusCarId, setGarageFocusCarId] = useState<GlbCarId | null>(null);
+  const [focusedCarId, setFocusedCarId] = useState<GlbCarId>(
+    () => loadCareerState().selectedGlbCar
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const [customCarMeta, setCustomCarMeta] = useState<CustomCarMetadata | null>(null);
-  const [previewFileName, setPreviewFileName] = useState<string | null>(null);
-  const [previewAdjustments, setPreviewAdjustments] = useState<CustomCarAdjustments>(() => ({
-    ...DEFAULT_CUSTOM_CAR_ADJUSTMENTS,
-  }));
-  const [hasPendingPreview, setHasPendingPreview] = useState(false);
-  const [isImportingCar, setIsImportingCar] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-
-  const previewModelRef = useRef<THREE.Group | null>(null);
-  const previewBufferRef = useRef<ArrayBuffer | null>(null);
-  const activeModelRef = useRef<THREE.Group | null>(null);
-  const activeBufferRef = useRef<ArrayBuffer | null>(null);
-  const activeFileNameRef = useRef<string | null>(null);
+  const [glbCarStatuses, setGlbCarStatuses] = useState<GlbCarLoadInfo[]>(() =>
+    GLB_CAR_SPECS.map((s) => ({
+      id: s.id,
+      label: s.label,
+      fileName: s.fileName,
+      status: 'loading',
+      error: null,
+    }))
+  );
+  const [carErrorDismissed, setCarErrorDismissed] = useState(false);
 
   const careerRef = useRef(career);
   careerRef.current = career;
+  const overlayOpenRef = useRef(false);
+  overlayOpenRef.current = garageOpen || settingsOpen;
 
   const updateAndSaveCareer = useCallback((updater: (prev: CareerState) => CareerState) => {
     setCareer((prev) => {
       const next = updater(prev);
+      careerRef.current = next;
       saveCareerState(next);
       engineRef.current?.updateCareer(next);
       return next;
     });
   }, []);
 
-  const handleStageFinished = useCallback(
-    (payload: StageFinishPayload) => {
-      setCareer((prev) => {
-        const { nextCareer, summary } = applyStageCompletion(
-          prev,
-          payload.eventId,
-          payload.stageTime,
-          {
-            racePosition: payload.racePosition,
-            totalRacers: payload.totalRacers,
-            standings: payload.standings,
-            botDifficulty: payload.botDifficulty,
-          }
-        );
-        saveCareerState(nextCareer);
-        setFinishSummary(summary);
-        return nextCareer;
-      });
-    },
-    []
-  );
+  const handleStageFinished = useCallback((payload: StageFinishPayload) => {
+    setCareer((prev) => {
+      const { nextCareer, summary } = applyStageCompletion(
+        prev,
+        payload.eventId,
+        payload.stageTime,
+        {
+          runId: payload.runId,
+          racePosition: payload.racePosition,
+          totalRacers: payload.totalRacers,
+          standings: payload.standings,
+          botDifficulty: payload.botDifficulty,
+          playerCarId: payload.playerCarId,
+          playerCarName: payload.playerCarName,
+        }
+      );
+      careerRef.current = nextCareer;
+      saveCareerState(nextCareer);
+      engineRef.current?.updateCareer(nextCareer);
+      setFinishSummary(summary);
+      return nextCareer;
+    });
+  }, []);
 
   const handleTogglePerf = useCallback(() => {
     setShowPerf((v) => !v);
@@ -142,6 +149,12 @@ export default function App() {
     onStageFinished: handleStageFinished,
     onScreenChange: (nextScreen: GameScreenState) => setScreen(nextScreen),
     onTogglePerf: handleTogglePerf,
+    onCarModelsStatusChange: (statuses: GlbCarLoadInfo[]) => {
+      setGlbCarStatuses(statuses);
+      if (statuses.some((s) => s.status === 'error')) {
+        setCarErrorDismissed(false);
+      }
+    },
   });
   callbacksRef.current.onStageFinished = handleStageFinished;
   callbacksRef.current.onTogglePerf = handleTogglePerf;
@@ -153,11 +166,32 @@ export default function App() {
     document.body.dataset.state = 'title';
     const params = new URLSearchParams(window.location.search);
     const diffParam = params.get('difficulty');
+    const carParam = params.get('car');
+    const timeParam = params.get('time');
     let bootCareer = careerRef.current;
     if (diffParam === 'easy' || diffParam === 'medium' || diffParam === 'hard') {
       bootCareer = { ...bootCareer, botDifficulty: diffParam };
+    }
+    if (
+      timeParam === 'auto' ||
+      timeParam === 'morning' ||
+      timeParam === 'afternoon' ||
+      timeParam === 'golden_hour' ||
+      timeParam === 'night'
+    ) {
+      bootCareer = { ...bootCareer, timeOfDay: timeParam };
+    }
+    // Never equip locked/unowned car via URL parameter
+    if (carParam) {
+      const normalized = /^[1-7]$/.test(carParam) ? `car_${carParam}` : carParam;
+      if (isValidGlbCarId(normalized) && bootCareer.ownedCars.includes(normalized)) {
+        bootCareer = { ...bootCareer, selectedGlbCar: normalized };
+      }
+    }
+    if (bootCareer !== careerRef.current) {
       careerRef.current = bootCareer;
       setCareer(bootCareer);
+      setFocusedCarId(bootCareer.selectedGlbCar);
       saveCareerState(bootCareer);
     }
 
@@ -166,108 +200,80 @@ export default function App() {
       onStageFinished: (payload) => callbacksRef.current.onStageFinished(payload),
       onScreenChange: (sc) => callbacksRef.current.onScreenChange(sc),
       onTogglePerf: () => callbacksRef.current.onTogglePerf(),
+      onCarModelsStatusChange: (statuses) =>
+        callbacksRef.current.onCarModelsStatusChange(statuses),
     });
     engineRef.current = engine;
 
-    // Support ?autostart=1 / ?freeroam=1 / ?event=...&s=...&difficulty=... for instant gameplay boot & inspection
+    const autoPhaseParam = params.get('autophase');
+    if (autoPhaseParam !== null) {
+      const sec = Number(autoPhaseParam);
+      if (Number.isFinite(sec)) {
+        engine.setAutoCyclePhaseSeconds(sec);
+      }
+    }
+
+    // Only allow auto-starting unlocked events
     const eventParam = params.get('event');
-    const validEvent: EventId | undefined =
+    const candidateEvent: EventId | undefined =
       eventParam === 'ridge_road' ||
       eventParam === 'after_the_rain' ||
       eventParam === 'wind_valley'
         ? eventParam
         : undefined;
+    const validUnlockedEvent =
+      candidateEvent && careerRef.current.unlockedEvents.includes(candidateEvent)
+        ? candidateEvent
+        : undefined;
+
     if (params.get('freeroam') === '1') {
-      engine.startFreeRoam(validEvent ?? careerRef.current.selectedEvent);
+      engine.startFreeRoam(validUnlockedEvent ?? careerRef.current.selectedEvent);
     } else if (params.get('autostart') === '1') {
-      engine.startStage(validEvent ?? careerRef.current.selectedEvent, true);
+      engine.startStage(validUnlockedEvent ?? careerRef.current.selectedEvent, true);
     }
     const sParam = Number(params.get('s'));
     if (Number.isFinite(sParam) && sParam > 0) {
-      engine.jumpToS(sParam, validEvent);
+      engine.jumpToS(sParam, validUnlockedEvent, params.get('grid') === 'ahead');
     }
 
-    let cancelled = false;
-    (async () => {
-      const record = await loadStoredCustomCarRecord();
-      if (cancelled || !record || !record.active) return;
-      try {
-        const model = await parseGlbCarBuffer(record.buffer.slice(0), record.fileName);
-        if (cancelled) return;
-        activeModelRef.current = model;
-        activeBufferRef.current = record.buffer;
-        activeFileNameRef.current = record.fileName;
-        setCustomCarMeta({
-          fileName: record.fileName,
-          adjustments: record.adjustments,
-          active: true,
-          updatedAt: record.updatedAt,
-        });
-        setPreviewAdjustments(record.adjustments);
-        setPreviewFileName(null);
-        setHasPendingPreview(false);
-        engine.applyCustomCar(model, record.adjustments);
-      } catch (err) {
-        if (!cancelled) {
-          setImportError(
-            err instanceof Error
-              ? err.message
-              : 'Saved custom car could not be loaded.'
-          );
-        }
-      }
-    })();
-
     return () => {
-      cancelled = true;
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
-  const clearUnappliedPreviewState = useCallback(() => {
-    if (!hasPendingPreview) return;
-    previewModelRef.current = null;
-    previewBufferRef.current = null;
-    setPreviewFileName(null);
-    setHasPendingPreview(false);
-    if (customCarMeta?.active) {
-      setPreviewAdjustments(customCarMeta.adjustments);
-    } else {
-      setPreviewAdjustments({ ...DEFAULT_CUSTOM_CAR_ADJUSTMENTS });
-    }
-  }, [hasPendingPreview, customCarMeta]);
-
   const handleStartStage = useCallback(
     (eventId: EventId) => {
+      if (!careerRef.current.unlockedEvents.includes(eventId)) return;
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      clearUnappliedPreviewState();
+      setGarageOpen(false);
+      setSettingsOpen(false);
       setFinishSummary(null);
-      updateAndSaveCareer((prev) => ({
-        ...prev,
-        selectedEvent: eventId,
-      }));
+      setFocusedCarId(careerRef.current.selectedGlbCar);
+      engineRef.current?.setPreviewGlbCar(null);
+      updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startStage(eventId);
     },
-    [clearUnappliedPreviewState, updateAndSaveCareer]
+    [updateAndSaveCareer]
   );
 
   const handleStartFreeRoam = useCallback(
     (eventId: EventId) => {
+      if (!careerRef.current.unlockedEvents.includes(eventId)) return;
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      clearUnappliedPreviewState();
+      setGarageOpen(false);
+      setSettingsOpen(false);
       setFinishSummary(null);
-      updateAndSaveCareer((prev) => ({
-        ...prev,
-        selectedEvent: eventId,
-      }));
+      setFocusedCarId(careerRef.current.selectedGlbCar);
+      engineRef.current?.setPreviewGlbCar(null);
+      updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startFreeRoam(eventId);
     },
-    [clearUnappliedPreviewState, updateAndSaveCareer]
+    [updateAndSaveCareer]
   );
 
   const handleStartNearbyStage = useCallback(() => {
@@ -280,18 +286,9 @@ export default function App() {
 
   const handleSelectEvent = useCallback(
     (eventId: EventId) => {
-      updateAndSaveCareer((prev) => ({
-        ...prev,
-        selectedEvent: eventId,
-      }));
+      if (!careerRef.current.unlockedEvents.includes(eventId)) return;
+      updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.selectEvent(eventId);
-    },
-    [updateAndSaveCareer]
-  );
-
-  const handleSelectUpgrade = useCallback(
-    (upgrade: UpgradeId | null) => {
-      updateAndSaveCareer((prev) => selectCareerUpgrade(prev, upgrade));
     },
     [updateAndSaveCareer]
   );
@@ -306,27 +303,59 @@ export default function App() {
     [updateAndSaveCareer]
   );
 
-  const handleSelectColor = useCallback(
-    (selectedColor: CarColorId) => {
+  const handleSelectTimeOfDay = useCallback(
+    (timeOfDay: TimeOfDayId) => {
       updateAndSaveCareer((prev) => ({
         ...prev,
-        selectedColor,
+        timeOfDay,
       }));
     },
     [updateAndSaveCareer]
   );
 
-  const handleSelectCarModel = useCallback(
-    (selectedCarModel: CarModelId) => {
-      const modelMeta = CAR_MODEL_OPTIONS.find((m) => m.id === selectedCarModel);
-      updateAndSaveCareer((prev) => ({
-        ...prev,
-        selectedCarModel,
-        selectedColor: modelMeta ? modelMeta.defaultColor : prev.selectedColor,
-      }));
+  const handleFocusCar = useCallback((carId: GlbCarId) => {
+    setFocusedCarId(carId);
+    engineRef.current?.setPreviewGlbCar(
+      carId === careerRef.current.selectedGlbCar ? null : carId
+    );
+  }, []);
+
+  const handleSelectGlbCar = useCallback(
+    (selectedGlbCar: GlbCarId) => {
+      if (!careerRef.current.ownedCars.includes(selectedGlbCar)) return;
+      setFocusedCarId(selectedGlbCar);
+      engineRef.current?.setPreviewGlbCar(null);
+      updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, selectedGlbCar));
     },
     [updateAndSaveCareer]
   );
+
+  const handleBuyGlbCar = useCallback(
+    (carId: GlbCarId): { ok: boolean; shortfall: number } => {
+      const result = purchaseGlbCar(careerRef.current, carId);
+      if (result.ok) {
+        careerRef.current = result.career;
+        setCareer(result.career);
+        setFocusedCarId(result.career.selectedGlbCar);
+        saveCareerState(result.career);
+        engineRef.current?.setPreviewGlbCar(null);
+        engineRef.current?.updateCareer(result.career);
+      }
+      return { ok: result.ok, shortfall: result.shortfall };
+    },
+    []
+  );
+
+  const handlePreviewCar = useCallback((carId: GlbCarId | null) => {
+    engineRef.current?.setPreviewGlbCar(carId);
+  }, []);
+
+  const handleResetCareer = useCallback(() => {
+    setFinishSummary(null);
+    setFocusedCarId('car_1');
+    engineRef.current?.setPreviewGlbCar(null);
+    updateAndSaveCareer((prev) => resetCareerProgress(prev));
+  }, [updateAndSaveCareer]);
 
   const handleToggleMute = useCallback(() => {
     updateAndSaveCareer((prev) => ({
@@ -356,112 +385,16 @@ export default function App() {
 
   const handleReturnToWorkshop = useCallback(() => {
     setFinishSummary(null);
+    setFocusedCarId(careerRef.current.selectedGlbCar);
+    engineRef.current?.setPreviewGlbCar(null);
     engineRef.current?.returnToWorkshop();
   }, []);
 
-  const handleImportCarFile = useCallback(async (file: File) => {
-    setImportError(null);
-    setIsImportingCar(true);
-    try {
-      const rawBuffer = await file.arrayBuffer();
-      const model = await parseGlbCarBuffer(rawBuffer.slice(0), file.name);
-      const initialAdj = { ...DEFAULT_CUSTOM_CAR_ADJUSTMENTS };
-      previewModelRef.current = model;
-      previewBufferRef.current = rawBuffer;
-      setPreviewFileName(file.name);
-      setPreviewAdjustments(initialAdj);
-      setHasPendingPreview(true);
-      engineRef.current?.setPreviewCustomCar(model, initialAdj);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : String(err || 'Unable to load the selected .glb file.');
-      setImportError(msg);
-    } finally {
-      setIsImportingCar(false);
-    }
-  }, []);
-
-  const handleUpdateCustomAdjustments = useCallback(
-    (adj: CustomCarAdjustments) => {
-      setPreviewAdjustments(adj);
-      engineRef.current?.updateCustomCarPreviewAdjustments(adj);
-
-      if (
-        !hasPendingPreview &&
-        customCarMeta?.active &&
-        activeBufferRef.current &&
-        activeFileNameRef.current
-      ) {
-        const fileName = activeFileNameRef.current;
-        const buffer = activeBufferRef.current;
-        void saveCustomCarRecord({
-          fileName,
-          buffer,
-          adjustments: adj,
-          active: true,
-        })
-          .then((meta) => setCustomCarMeta(meta))
-          .catch(() => {
-            // Keep live adjustment even if background write fails
-          });
-      }
-    },
-    [hasPendingPreview, customCarMeta]
-  );
-
-  const handleUseCustomCar = useCallback(async () => {
-    const model = previewModelRef.current ?? activeModelRef.current;
-    const buffer = previewBufferRef.current ?? activeBufferRef.current;
-    const fileName = previewFileName ?? activeFileNameRef.current;
-    if (!model || !buffer || !fileName) return;
-
-    try {
-      const meta = await saveCustomCarRecord({
-        fileName,
-        buffer,
-        adjustments: previewAdjustments,
-        active: true,
-      });
-      activeModelRef.current = model;
-      activeBufferRef.current = buffer;
-      activeFileNameRef.current = fileName;
-      previewModelRef.current = null;
-      previewBufferRef.current = null;
-      setPreviewFileName(null);
-      setHasPendingPreview(false);
-      setCustomCarMeta(meta);
-      setImportError(null);
-      engineRef.current?.applyCustomCar(model, previewAdjustments);
-    } catch (err) {
-      setImportError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to save custom car to browser storage.'
-      );
-    }
-  }, [previewFileName, previewAdjustments]);
-
-  const handleResetStockCar = useCallback(async () => {
-    await clearStoredCustomCarRecord();
-    previewModelRef.current = null;
-    previewBufferRef.current = null;
-    activeModelRef.current = null;
-    activeBufferRef.current = null;
-    activeFileNameRef.current = null;
-    setPreviewFileName(null);
-    setHasPendingPreview(false);
-    setCustomCarMeta(null);
-    setPreviewAdjustments({ ...DEFAULT_CUSTOM_CAR_ADJUSTMENTS });
-    setImportError(null);
-    engineRef.current?.clearCustomCar();
-  }, []);
-
-  // Enter / Space on Workshop screen launches selected stage
+  // Enter / Space on Menu screen launches selected stage (disabled when Garage/Settings modal open)
   useEffect(() => {
     if (screen !== 'title') return;
     const onKey = (e: KeyboardEvent) => {
+      if (overlayOpenRef.current) return;
       if (e.code === 'Enter' || e.code === 'Space') {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'BUTTON') return;
@@ -475,6 +408,9 @@ export default function App() {
 
   const activeMeta =
     EVENTS_META.find((e) => e.id === career.selectedEvent) ?? EVENTS_META[0];
+  const activeCarSpec =
+    GLB_CAR_SPEC_BY_ID[career.selectedGlbCar] ?? GLB_CAR_SPECS[0];
+  const carLoadErrors = glbCarStatuses.filter((s) => s.status === 'error');
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-stone-950 select-none">
@@ -485,45 +421,99 @@ export default function App() {
         className="w-full h-full"
       />
 
-      {screen === 'title' && (
+      {screen === 'title' && !garageOpen && (
         <WorkshopScreen
           career={career}
-          customCarMeta={customCarMeta}
-          previewFileName={previewFileName}
-          previewAdjustments={previewAdjustments}
-          hasPendingPreview={hasPendingPreview}
-          isImportingCar={isImportingCar}
-          importError={importError}
+          focusedCarId={focusedCarId}
+          glbCarStatuses={glbCarStatuses}
+          carErrorDismissed={carErrorDismissed}
           onSelectEvent={handleSelectEvent}
-          onSelectUpgrade={handleSelectUpgrade}
           onSelectDifficulty={handleSelectDifficulty}
-          onSelectCarModel={handleSelectCarModel}
-          onSelectColor={handleSelectColor}
+          onFocusCar={handleFocusCar}
+          onSelectGlbCar={handleSelectGlbCar}
+          onBuyGlbCar={handleBuyGlbCar}
+          onOpenGarage={(focusId) => {
+            setGarageFocusCarId(focusId ?? focusedCarId);
+            setGarageOpen(true);
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
           onStartStage={handleStartStage}
           onStartFreeRoam={handleStartFreeRoam}
           onToggleMute={handleToggleMute}
+          onDismissCarErrors={() => setCarErrorDismissed(true)}
+        />
+      )}
+
+      {screen === 'title' && garageOpen && (
+        <GarageModal
+          career={career}
+          initialFocusCarId={garageFocusCarId}
+          glbCarStatuses={glbCarStatuses}
+          onPreviewCar={handlePreviewCar}
+          onSelectOwnedCar={handleSelectGlbCar}
+          onBuyCar={handleBuyGlbCar}
+          onClose={() => {
+            setGarageOpen(false);
+            setGarageFocusCarId(null);
+            setFocusedCarId(careerRef.current.selectedGlbCar);
+          }}
+        />
+      )}
+
+      {screen === 'title' && settingsOpen && (
+        <SettingsModal
+          career={career}
+          onSelectDifficulty={handleSelectDifficulty}
+          onSelectTimeOfDay={handleSelectTimeOfDay}
+          onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
-          onImportCarFile={handleImportCarFile}
-          onUpdateCustomAdjustments={handleUpdateCustomAdjustments}
-          onUseCustomCar={handleUseCustomCar}
-          onResetStockCar={handleResetStockCar}
-          onDismissImportError={() => setImportError(null)}
+          onResetCareer={handleResetCareer}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
 
       {(screen === 'playing' || screen === 'paused') && (
-        <RaceHud
-          eventId={career.selectedEvent}
-          hud={hud}
-          muted={career.muted}
-          showPerf={showPerf}
-          onTogglePerf={handleTogglePerf}
-          onToggleMute={handleToggleMute}
-          onPause={() => engineRef.current?.pause()}
-          onRecover={() => engineRef.current?.triggerRecover()}
-          onTriggerBoost={() => engineRef.current?.triggerBoost()}
-          onStartNearbyStage={handleStartNearbyStage}
-        />
+        <>
+          <RaceHud
+            eventId={career.selectedEvent}
+            carName={activeCarSpec.label}
+            hud={hud}
+            muted={career.muted}
+            showPerf={showPerf}
+            onTogglePerf={handleTogglePerf}
+            onToggleMute={handleToggleMute}
+            onPause={() => engineRef.current?.pause()}
+            onRecover={() => engineRef.current?.triggerRecover()}
+            onTriggerBoost={() => engineRef.current?.triggerBoost()}
+            onStartNearbyStage={handleStartNearbyStage}
+          />
+          {carLoadErrors.length > 0 && !carErrorDismissed && (
+            <div
+              role="alert"
+              data-testid="car-model-error"
+              className="fixed top-20 left-4 md:left-6 z-20 flex items-start gap-2 rounded-lg border border-red-500/70 px-3.5 py-2.5 text-xs text-red-100 max-w-sm"
+              style={{ backgroundColor: 'rgba(55, 16, 16, 0.94)' }}
+            >
+              <AlertCircle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0 leading-snug break-words">
+                <div className="font-semibold text-red-200">
+                  Car model load error (using fallback car)
+                </div>
+                <p className="mt-0.5 text-red-100/95">
+                  {carLoadErrors.map((e) => e.fileName).join(', ')} could not be loaded.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCarErrorDismissed(true)}
+                aria-label="Dismiss car model error"
+                className="p-0.5 rounded hover:bg-red-800/60 text-red-200 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {screen === 'paused' && (
@@ -536,16 +526,15 @@ export default function App() {
           onReturnToWorkshop={handleReturnToWorkshop}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
+          onSelectTimeOfDay={handleSelectTimeOfDay}
         />
       )}
 
       {screen === 'gameover' && finishSummary && (
         <FinishModal
           summary={finishSummary}
-          career={career}
           onRetry={handleRetry}
           onReturnToWorkshop={handleReturnToWorkshop}
-          onSelectUpgrade={handleSelectUpgrade}
           onStartNextEvent={handleStartStage}
         />
       )}

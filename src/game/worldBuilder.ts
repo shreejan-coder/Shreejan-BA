@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ChunkManager } from './ChunkManager';
 import {
   type AnimatedNepalFlagRig,
+  createFinishLineArch,
   createLocationBoard,
   createNepalFlagRig,
   createPrayerFlags,
@@ -34,12 +35,33 @@ import {
 } from './tracks';
 import type { CareerState, EventId, TrackData, TrackSample } from './types';
 
+export interface SkyAnimationOptions {
+  skyTintColor?: THREE.Color;
+  cloudDiffuseColor?: THREE.Color;
+  cloudEmissiveColor?: THREE.Color;
+  cloudEmissiveIntensity?: number;
+  sunDirection?: THREE.Vector3;
+  sunCoreColor?: THREE.Color;
+  sunHaloColor?: THREE.Color;
+  sunHaloOpacity?: number;
+  sunOpacity?: number;
+  moonDirection?: THREE.Vector3;
+  moonOpacity?: number;
+  starOpacity?: number;
+  streetLightLevel?: number;
+}
+
 export interface BuiltWorld {
   root: THREE.Group;
   chunkManager: ChunkManager;
   terrainColliderHeightAt: (x: number, z: number) => number;
   setActiveStageGates: (eventId: EventId | null) => void;
-  updateAnimatedProps: (elapsedSec: number) => void;
+  updateAnimatedProps: (
+    elapsedSec: number,
+    focusX?: number,
+    focusZ?: number,
+    options?: SkyAnimationOptions
+  ) => void;
   dispose: () => void;
 }
 
@@ -70,40 +92,30 @@ export function buildHighlandsWorld(
 
   const allSegments = getAllSegments();
 
-  // 1. Continuous Road Ribbons & Gravel/Mud Shoulders across all 5 connected segments (5 draw calls total!)
+  // 1. Continuous Road Ribbons & Gravel/Mud Shoulders across all 5 connected segments (matte Lambert shading: zero road reflections)
   const roadMaterials: Record<
     'dry_pavement' | 'wet_pavement' | 'gravel' | 'mustang_gravel' | 'bridge',
-    THREE.MeshStandardMaterial
+    THREE.MeshLambertMaterial
   > = {
-    dry_pavement: new THREE.MeshStandardMaterial({
+    dry_pavement: new THREE.MeshLambertMaterial({
       map: textures.dryPavement,
       color: 0xffffff,
-      roughness: 0.78,
-      metalness: 0.04,
     }),
-    wet_pavement: new THREE.MeshStandardMaterial({
+    wet_pavement: new THREE.MeshLambertMaterial({
       map: textures.wetPavement,
       color: 0xffffff,
-      roughness: 0.17,
-      metalness: 0.18,
     }),
-    gravel: new THREE.MeshStandardMaterial({
+    gravel: new THREE.MeshLambertMaterial({
       map: textures.gravelRoad,
       color: 0xffffff,
-      roughness: 0.94,
-      metalness: 0.0,
     }),
-    mustang_gravel: new THREE.MeshStandardMaterial({
+    mustang_gravel: new THREE.MeshLambertMaterial({
       map: textures.gravelRoad,
       color: 0xebd9be,
-      roughness: 0.94,
-      metalness: 0.0,
     }),
-    bridge: new THREE.MeshStandardMaterial({
+    bridge: new THREE.MeshLambertMaterial({
       map: textures.bridgeDeck,
       color: 0xffffff,
-      roughness: 0.64,
-      metalness: 0.25,
     }),
   };
   Object.values(roadMaterials).forEach((m) => disposables.push(m));
@@ -277,10 +289,9 @@ export function buildHighlandsWorld(
   });
 
   if (shoulderPos.length > 0) {
-    const shMat = new THREE.MeshStandardMaterial({
+    const shMat = new THREE.MeshLambertMaterial({
       map: textures.gravelRoad,
       color: 0xc5ae89,
-      roughness: 0.95,
     });
     const shGeo = new THREE.BufferGeometry();
     shGeo.setAttribute('position', new THREE.Float32BufferAttribute(shoulderPos, 3));
@@ -448,8 +459,11 @@ export function buildHighlandsWorld(
       root.add(flags);
     };
 
+    addPrayerSpan(ridge, 46, 12);
+    addPrayerSpan(ridge, 330, 12);
     addPrayerSpan(ridge, 610, 12);
     addPrayerSpan(ridge, ridge.totalLength * 0.39, 13);
+    addPrayerSpan(ridge, 1795, 12);
     addPrayerSpan(ridge, 2690, 12);
 
     const rain = getSegmentData('after_the_rain');
@@ -496,7 +510,7 @@ export function buildHighlandsWorld(
     placeOnSample(dandagaunGate, getSampleAtS(ridge, 54), 0, -0.08);
     root.add(dandagaunGate);
 
-    // Authentic Animated Nepal National Flags at Workshop, Dandagaun Gate, Pulbazaar Bridge Town & Pakhobari
+    // Authentic Animated Nepal National Flags at Workshop, Dandagaun Gate, Temples, Pulbazaar & Pakhobari
     const addNepalFlagAt = (seg: TrackData, s: number, lat: number, h: number, scale: number, rotOff: number) => {
       const rig = createNepalFlagRig(textures, h, scale);
       placeOnSample(rig.group, getSampleAtS(seg, s), lat, -0.05);
@@ -504,61 +518,70 @@ export function buildHighlandsWorld(
       root.add(rig.group);
       animatedFlags.push(rig);
     };
+    addNepalFlagAt(ridge, 4, -8.8, 5.9, 1.0, -0.24);
     addNepalFlagAt(ridge, 28, -7.2, 6.2, 1.05, -0.32);
     addNepalFlagAt(ridge, 54, -7.1, 6.8, 1.0, -0.45);
+    addNepalFlagAt(ridge, 162, -7.5, 6.4, 0.95, -0.35);
+    addNepalFlagAt(ridge, 646, 7.6, 6.4, 0.95, 0.35);
+    addNepalFlagAt(ridge, 1185, -7.4, 6.5, 1.0, -0.35);
     addNepalFlagAt(ridge, 2720, 6.9, 6.4, 1.0, 0.35);
     addNepalFlagAt(rain, rain.totalLength * 0.44, -6.8, 6.2, 0.95, -0.3);
     addNepalFlagAt(wind, wind.totalLength - 48, 7.2, 6.2, 0.95, 0.3);
 
-    // Two Tall Galvanized Lattice Transmission Towers on opposite gorge ridges with high-voltage span wires
+    // Tall Galvanized Lattice Transmission Towers on opposite gorge & ridge crests with high-voltage span wires
     const towerPositions = [
       { x: -460, z: 390, h: 42 },
       { x: 390, z: 620, h: 40 },
+      { x: -1580, z: 920, h: 38 },
+      { x: -1020, z: 540, h: 40 },
     ];
     const towers: { pos: THREE.Vector3; h: number; yaw: number }[] = [];
     const wireYaw = Math.atan2(390 - -460, 620 - 390) + Math.PI * 0.5;
-    for (const tp of towerPositions) {
+    for (let ti = 0; ti < towerPositions.length; ti++) {
+      const tp = towerPositions[ti];
       const ty = terrainHeightAt(tp.x, tp.z) - 0.6;
       const tower = createTransmissionTower(tp.h);
       tower.position.set(tp.x, ty, tp.z);
-      tower.rotation.y = wireYaw;
+      tower.rotation.y = ti < 2 ? wireYaw : Math.atan2(-1020 - -1580, 540 - 920) + Math.PI * 0.5;
       root.add(tower);
-      towers.push({ pos: new THREE.Vector3(tp.x, ty, tp.z), h: tp.h, yaw: wireYaw });
+      towers.push({ pos: new THREE.Vector3(tp.x, ty, tp.z), h: tp.h, yaw: tower.rotation.y });
     }
 
-    // Catenary high-voltage span conductors between transmission towers across the gorge
+    // Catenary high-voltage span conductors between transmission tower pairs
     const hvPoints: number[] = [];
-    const tA = towers[0];
-    const tB = towers[1];
     const armDefs = [
       { yFrac: 0.74, span: 6.2 },
       { yFrac: 0.89, span: 4.6 },
     ];
-    const rightVec = new THREE.Vector3(Math.cos(wireYaw), 0, -Math.sin(wireYaw));
-    for (const arm of armDefs) {
-      for (const side of [-1, 1]) {
-        const p1 = tA.pos
-          .clone()
-          .addScaledVector(rightVec, arm.span * side)
-          .add(new THREE.Vector3(0, tA.h * arm.yFrac - 1.3, 0));
-        const p2 = tB.pos
-          .clone()
-          .addScaledVector(rightVec, arm.span * side)
-          .add(new THREE.Vector3(0, tB.h * arm.yFrac - 1.3, 0));
-        const segs = 12;
-        for (let i = 0; i < segs; i++) {
-          const u0 = i / segs;
-          const u1 = (i + 1) / segs;
-          const sag0 = Math.sin(u0 * Math.PI) * 26;
-          const sag1 = Math.sin(u1 * Math.PI) * 26;
-          hvPoints.push(
-            THREE.MathUtils.lerp(p1.x, p2.x, u0),
-            THREE.MathUtils.lerp(p1.y, p2.y, u0) - sag0,
-            THREE.MathUtils.lerp(p1.z, p2.z, u0),
-            THREE.MathUtils.lerp(p1.x, p2.x, u1),
-            THREE.MathUtils.lerp(p1.y, p2.y, u1) - sag1,
-            THREE.MathUtils.lerp(p1.z, p2.z, u1)
-          );
+    for (const [idxA, idxB] of [[0, 1], [2, 3]]) {
+      const tA = towers[idxA];
+      const tB = towers[idxB];
+      const rightVec = new THREE.Vector3(Math.cos(tA.yaw), 0, -Math.sin(tA.yaw));
+      for (const arm of armDefs) {
+        for (const side of [-1, 1]) {
+          const p1 = tA.pos
+            .clone()
+            .addScaledVector(rightVec, arm.span * side)
+            .add(new THREE.Vector3(0, tA.h * arm.yFrac - 1.3, 0));
+          const p2 = tB.pos
+            .clone()
+            .addScaledVector(rightVec, arm.span * side)
+            .add(new THREE.Vector3(0, tB.h * arm.yFrac - 1.3, 0));
+          const segs = 12;
+          for (let i = 0; i < segs; i++) {
+            const u0 = i / segs;
+            const u1 = (i + 1) / segs;
+            const sag0 = Math.sin(u0 * Math.PI) * 24;
+            const sag1 = Math.sin(u1 * Math.PI) * 24;
+            hvPoints.push(
+              THREE.MathUtils.lerp(p1.x, p2.x, u0),
+              THREE.MathUtils.lerp(p1.y, p2.y, u0) - sag0,
+              THREE.MathUtils.lerp(p1.z, p2.z, u0),
+              THREE.MathUtils.lerp(p1.x, p2.x, u1),
+              THREE.MathUtils.lerp(p1.y, p2.y, u1) - sag1,
+              THREE.MathUtils.lerp(p1.z, p2.z, u1)
+            );
+          }
         }
       }
     }
@@ -673,6 +696,359 @@ export function buildHighlandsWorld(
     }
   }
 
+  // 5b. Moving Himalayan Sky Dome, Sun Disc & Halo, and Stylized Drifting 3D Clouds
+  const skyDomeGeo = new THREE.SphereGeometry(4950, 28, 16);
+  const skyDomeMat = new THREE.MeshBasicMaterial({
+    map: textures.skyCloudLayer,
+    color: 0xffffff,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  disposables.push(skyDomeGeo, skyDomeMat);
+  const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+  skyDome.renderOrder = -10;
+  root.add(skyDome);
+
+  // Visible cinematic sun disc & soft outer atmospheric glow anchored to sky dome
+  const sunGroup = new THREE.Group();
+  const sunCoreGeo = new THREE.CircleGeometry(145, 24);
+  const sunCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xfff3d1,
+    transparent: true,
+    opacity: 1,
+    fog: false,
+    depthWrite: false,
+  });
+  const sunCoreMesh = new THREE.Mesh(sunCoreGeo, sunCoreMat);
+  sunGroup.add(sunCoreMesh);
+
+  const sunHaloGeo = new THREE.CircleGeometry(420, 24);
+  const sunHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xffd194,
+    transparent: true,
+    opacity: 0.34,
+    fog: false,
+    depthWrite: false,
+  });
+  const sunHaloMesh = new THREE.Mesh(sunHaloGeo, sunHaloMat);
+  sunHaloMesh.position.z = -12;
+  sunGroup.add(sunHaloMesh);
+  sunGroup.renderOrder = -9;
+  disposables.push(sunCoreGeo, sunCoreMat, sunHaloGeo, sunHaloMat);
+  root.add(sunGroup);
+
+  // Textured Lunar Disc & Soft Cool Glow for Twilight/Night Skies
+  const moonGroup = new THREE.Group();
+  const moonDiscGeo = new THREE.CircleGeometry(210, 32);
+  const moonDiscMat = new THREE.MeshBasicMaterial({
+    map: textures.moonSurface,
+    color: 0xf8fafc,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonDiscMesh = new THREE.Mesh(moonDiscGeo, moonDiscMat);
+  moonGroup.add(moonDiscMesh);
+
+  const moonInnerGlowGeo = new THREE.CircleGeometry(305, 28);
+  const moonInnerGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xbfdbfe,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonInnerGlow = new THREE.Mesh(moonInnerGlowGeo, moonInnerGlowMat);
+  moonInnerGlow.position.z = -10;
+  moonGroup.add(moonInnerGlow);
+
+  const moonOuterGlowGeo = new THREE.CircleGeometry(470, 28);
+  const moonOuterGlowMat = new THREE.MeshBasicMaterial({
+    color: 0x60a5fa,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonOuterGlow = new THREE.Mesh(moonOuterGlowGeo, moonOuterGlowMat);
+  moonOuterGlow.position.z = -20;
+  moonGroup.add(moonOuterGlow);
+  moonGroup.renderOrder = -8;
+  moonGroup.visible = false;
+  disposables.push(
+    moonDiscGeo,
+    moonDiscMat,
+    moonInnerGlowGeo,
+    moonInnerGlowMat,
+    moonOuterGlowGeo,
+    moonOuterGlowMat
+  );
+  root.add(moonGroup);
+
+  // Night Starfield Dome
+  const starCount = 420;
+  const starPos = new Float32Array(starCount * 3);
+  const starCol = new Float32Array(starCount * 3);
+  const sColor = new THREE.Color();
+  for (let i = 0; i < starCount; i++) {
+    const theta = ((i * 2.399963) % (Math.PI * 2));
+    const u = 0.08 + ((i * 0.6180339) % 0.88); // elevation sin(phi) from 5° to 75°
+    const r = 4560;
+    const horiz = Math.sqrt(Math.max(0, 1 - u * u)) * r;
+    starPos[i * 3] = Math.cos(theta) * horiz;
+    starPos[i * 3 + 1] = u * r;
+    starPos[i * 3 + 2] = Math.sin(theta) * horiz;
+    const tint = i % 5 === 0 ? 0xfef3c7 : i % 3 === 0 ? 0xbfdbfe : 0xf8fafc;
+    sColor.setHex(tint);
+    starCol[i * 3] = sColor.r;
+    starCol[i * 3 + 1] = sColor.g;
+    starCol[i * 3 + 2] = sColor.b;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+  const starMat = new THREE.PointsMaterial({
+    size: 28,
+    sizeAttenuation: true,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const starPoints = new THREE.Points(starGeo, starMat);
+  starPoints.renderOrder = -9;
+  starPoints.visible = false;
+  disposables.push(starGeo, starMat);
+  root.add(starPoints);
+
+  interface DriftingCloud {
+    group: THREE.Group;
+    offsetX: number;
+    baseY: number;
+    offsetZ: number;
+    speedX: number;
+    speedZ: number;
+    bobPhase: number;
+  }
+  const driftingClouds: DriftingCloud[] = [];
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fbff,
+    emissive: 0xdbeafe,
+    emissiveIntensity: 0.38,
+    roughness: 0.88,
+    flatShading: true,
+    fog: false,
+    transparent: true,
+    opacity: 0.92,
+  });
+  {
+    const puffGeo = new THREE.DodecahedronGeometry(1, 0);
+    disposables.push(cloudMat, puffGeo);
+
+    for (let i = 0; i < 36; i++) {
+      const cg = new THREE.Group();
+      const puffCount = 3 + (i % 3);
+      for (let p = 0; p < puffCount; p++) {
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
+        const rx = 26 + ((i * 11 + p * 7) % 24);
+        const ry = 10 + ((i + p) % 3) * 4.5;
+        const rz = 19 + ((i * 5 + p * 9) % 16);
+        puff.scale.set(rx, ry, rz);
+        puff.position.set(
+          (p - (puffCount - 1) * 0.5) * 28,
+          p === 1 ? 6.0 : ((p % 2) - 0.5) * 3.5,
+          ((p % 2) - 0.5) * 11
+        );
+        cg.add(puff);
+      }
+
+      const ox = -2400 + ((i * 613) % 4800);
+      const oz = -2400 + ((i * 467) % 4800);
+      const by = 148 + ((i * 47) % 185);
+      const scaleMult = 0.85 + (i % 4) * 0.24;
+      cg.scale.setScalar(scaleMult);
+      cg.position.set(ox, by, oz);
+      cg.rotation.y = (i * 0.7) % Math.PI;
+      root.add(cg);
+
+      driftingClouds.push({
+        group: cg,
+        offsetX: ox,
+        baseY: by,
+        offsetZ: oz,
+        speedX: 16 + (i % 5) * 3.8,
+        speedZ: -3.2 + (i % 4) * 1.4,
+        bobPhase: i * 0.85,
+      });
+    }
+  }
+
+  // 5c. Birds Flying Across the Sky (periodic valley-corridor flocks visible near driver & garage skyline)
+  interface BirdMember {
+    pivot: THREE.Group;
+    leftWing: THREE.Mesh;
+    rightWing: THREE.Mesh;
+    localX: number;
+    localY: number;
+    localZ: number;
+    flapPhase: number;
+  }
+  interface SkyFlockPass {
+    flockGroup: THREE.Group;
+    birds: BirdMember[];
+    anchorX: number;
+    anchorZ: number;
+    lastCycleIdx: number;
+    relStartX: number;
+    startY: number;
+    relStartZ: number;
+    relEndX: number;
+    endY: number;
+    relEndZ: number;
+    arcLateral: number;
+    cycleSec: number;
+    activeSec: number;
+    phaseOffset: number;
+  }
+  const skyFlocks: SkyFlockPass[] = [];
+  {
+    const birdMat = new THREE.MeshStandardMaterial({
+      color: 0x171a21,
+      roughness: 0.75,
+      flatShading: true,
+    });
+    const wingGeo = new THREE.BoxGeometry(1.45, 0.08, 0.42);
+    const bodyGeo = new THREE.ConeGeometry(0.18, 0.96, 5);
+    bodyGeo.rotateX(Math.PI / 2);
+    disposables.push(birdMat, wingGeo, bodyGeo);
+
+    const flockDefs = [
+      {
+        relStartX: -260,
+        startY: 126,
+        relStartZ: 110,
+        relEndX: 280,
+        endY: 152,
+        relEndZ: -260,
+        arcLateral: 65,
+        cycleSec: 22,
+        activeSec: 16,
+        phaseOffset: 2,
+        count: 5,
+      },
+      {
+        relStartX: 290,
+        startY: 142,
+        relStartZ: 60,
+        relEndX: -250,
+        endY: 168,
+        relEndZ: -290,
+        arcLateral: -75,
+        cycleSec: 25,
+        activeSec: 17,
+        phaseOffset: 10,
+        count: 4,
+      },
+      {
+        relStartX: -190,
+        startY: 134,
+        relStartZ: -310,
+        relEndX: 310,
+        endY: 160,
+        relEndZ: -80,
+        arcLateral: 55,
+        cycleSec: 28,
+        activeSec: 18,
+        phaseOffset: 16,
+        count: 6,
+      },
+      {
+        relStartX: -320,
+        startY: 154,
+        relStartZ: -120,
+        relEndX: 190,
+        endY: 180,
+        relEndZ: -360,
+        arcLateral: -85,
+        cycleSec: 30,
+        activeSec: 19,
+        phaseOffset: 21,
+        count: 4,
+      },
+      {
+        relStartX: 160,
+        startY: 128,
+        relStartZ: -220,
+        relEndX: -290,
+        endY: 158,
+        relEndZ: -95,
+        arcLateral: 70,
+        cycleSec: 26,
+        activeSec: 17,
+        phaseOffset: 6,
+        count: 5,
+      },
+    ];
+
+    flockDefs.forEach((def, fi) => {
+      const flockGroup = new THREE.Group();
+      const birds: BirdMember[] = [];
+      for (let i = 0; i < def.count; i++) {
+        const pivot = new THREE.Group();
+        const body = new THREE.Mesh(bodyGeo, birdMat);
+        pivot.add(body);
+        const leftWing = new THREE.Mesh(wingGeo, birdMat);
+        leftWing.position.x = -0.72;
+        pivot.add(leftWing);
+        const rightWing = new THREE.Mesh(wingGeo, birdMat);
+        rightWing.position.x = 0.72;
+        pivot.add(rightWing);
+        pivot.scale.setScalar(1.45 + (i === 0 ? 0.16 : 0));
+
+        // Natural V-formation offsets
+        const side = i === 0 ? 0 : i % 2 === 1 ? -1 : 1;
+        const rank = Math.ceil(i / 2);
+        const localX = side * rank * 5.8;
+        const localY = (i % 2) * 1.4 - rank * 0.4;
+        const localZ = -rank * 4.8;
+        pivot.position.set(localX, localY, localZ);
+        flockGroup.add(pivot);
+        birds.push({
+          pivot,
+          leftWing,
+          rightWing,
+          localX,
+          localY,
+          localZ,
+          flapPhase: fi * 1.9 + i * 0.85,
+        });
+      }
+      root.add(flockGroup);
+      skyFlocks.push({
+        flockGroup,
+        birds,
+        anchorX: -2220,
+        anchorZ: 1120,
+        lastCycleIdx: -1,
+        relStartX: def.relStartX,
+        startY: def.startY,
+        relStartZ: def.relStartZ,
+        relEndX: def.relEndX,
+        endY: def.endY,
+        relEndZ: def.relEndZ,
+        arcLateral: def.arcLateral,
+        cycleSec: def.cycleSec,
+        activeSec: def.activeSec,
+        phaseOffset: def.phaseOffset,
+      });
+    });
+  }
+
   // 6. Permanent Stage Start Markers (visible in Free Roam so driver can spot stage entrances)
   const startBeaconGroup = new THREE.Group();
   root.add(startBeaconGroup);
@@ -695,13 +1071,17 @@ export function buildHighlandsWorld(
     startBeaconGroup.add(g);
   }
 
-  // 7. Dynamic Checkpoint Gates & Finish Arch for Active Timed Stage
+  // 7. Dynamic Checkpoint Gates & Championship Finish Line Arch for Active Timed Stage
   const activeGatesGroup = new THREE.Group();
   root.add(activeGatesGroup);
-  const gatePostMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.5 });
-  const finishArchMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
-  const bannerMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.6 });
-  disposables.push(gatePostMat, finishArchMat, bannerMat);
+  const gatePostMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+  const gatePostCapMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.7,
+    roughness: 0.3,
+  });
+  disposables.push(gatePostMat, gatePostCapMat);
 
   const setActiveStageGates = (eventId: EventId | null) => {
     while (activeGatesGroup.children.length > 0) {
@@ -714,34 +1094,29 @@ export function buildHighlandsWorld(
     track.checkpoints.forEach((cp, idx) => {
       const samp = getSampleAtS(track, cp.s);
       const isFinish = idx === track.checkpoints.length - 1;
+      if (isFinish) {
+        const finishArch = createFinishLineArch(textures, samp.width);
+        placeOnSample(finishArch, samp, 0, -0.02);
+        activeGatesGroup.add(finishArch);
+        return;
+      }
+
       const halfW = samp.width * 0.5 + 0.55;
       const gate = new THREE.Group();
       placeOnSample(gate, samp, 0, 0);
 
       [-halfW, halfW].forEach((gx) => {
         const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.11, 0.14, isFinish ? 4.6 : 2.6, 8),
-          isFinish ? finishArchMat : gatePostMat
-        );
-        pole.position.set(gx, isFinish ? 2.3 : 1.3, 0);
-        gate.add(pole);
-      });
-
-      if (isFinish) {
-        const crossbar = new THREE.Mesh(
-          new THREE.BoxGeometry(halfW * 2 + 0.7, 0.95, 0.36),
-          bannerMat
-        );
-        crossbar.position.set(0, 4.3, 0);
-        gate.add(crossbar);
-
-        const stripe = new THREE.Mesh(
-          new THREE.BoxGeometry(halfW * 2 + 0.72, 0.24, 0.38),
+          new THREE.CylinderGeometry(0.11, 0.14, 2.7, 8),
           gatePostMat
         );
-        stripe.position.set(0, 3.98, 0);
-        gate.add(stripe);
-      }
+        pole.position.set(gx, 1.35, 0);
+        gate.add(pole);
+
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), gatePostCapMat);
+        cap.position.set(gx, 2.78, 0);
+        gate.add(cap);
+      });
 
       activeGatesGroup.add(gate);
     });
@@ -749,7 +1124,99 @@ export function buildHighlandsWorld(
 
   setActiveStageGates(career.selectedEvent);
 
-  const updateAnimatedProps = (elapsedSec: number) => {
+  const _cloudSpan = 4800;
+  const _cloudHalf = 2400;
+  const _sunDirNorm = new THREE.Vector3(0.7, 0.35, -0.3).normalize();
+  const _moonDirNorm = new THREE.Vector3(-0.35, 0.32, -0.88).normalize();
+
+  const updateAnimatedProps = (
+    elapsedSec: number,
+    focusX = 0,
+    focusZ = 0,
+    options?: SkyAnimationOptions
+  ) => {
+    // Move sky dome & drift sky clouds noticeably across the sky
+    skyDome.position.set(focusX, 0, focusZ);
+    skyDome.rotation.y = elapsedSec * 0.008;
+    textures.skyCloudLayer.offset.x = (elapsedSec * 0.011) % 1;
+    if (options?.skyTintColor) {
+      skyDomeMat.color.copy(options.skyTintColor);
+    }
+
+    // Update visible sun disc & sunset/morning atmospheric halo
+    if (options?.sunDirection) {
+      _sunDirNorm.copy(options.sunDirection).normalize();
+    }
+    const sunOpacity = options?.sunOpacity ?? 1;
+    sunGroup.visible = sunOpacity > 0.02;
+    if (sunGroup.visible) {
+      sunGroup.position.set(
+        focusX + _sunDirNorm.x * 4300,
+        _sunDirNorm.y * 4300,
+        focusZ + _sunDirNorm.z * 4300
+      );
+      sunGroup.lookAt(focusX, 80, focusZ);
+      if (options?.sunCoreColor) sunCoreMat.color.copy(options.sunCoreColor);
+      if (options?.sunHaloColor) sunHaloMat.color.copy(options.sunHaloColor);
+      sunCoreMat.opacity = sunOpacity;
+      if (typeof options?.sunHaloOpacity === 'number') {
+        sunHaloMat.opacity = options.sunHaloOpacity * sunOpacity;
+      }
+    }
+
+    // Update textured Moon & glow halo
+    if (options?.moonDirection) {
+      _moonDirNorm.copy(options.moonDirection).normalize();
+    }
+    const moonOpacity = options?.moonOpacity ?? 0;
+    moonGroup.visible = moonOpacity > 0.02;
+    if (moonGroup.visible) {
+      moonGroup.position.set(
+        focusX + _moonDirNorm.x * 4100,
+        _moonDirNorm.y * 4100,
+        focusZ + _moonDirNorm.z * 4100
+      );
+      moonGroup.lookAt(focusX, 60, focusZ);
+      moonDiscMat.opacity = moonOpacity;
+      moonInnerGlowMat.opacity = moonOpacity * 0.16;
+      moonOuterGlowMat.opacity = moonOpacity * 0.08;
+    }
+
+    // Update Night Starfield
+    const starOpacity = options?.starOpacity ?? 0;
+    starPoints.visible = starOpacity > 0.02;
+    if (starPoints.visible) {
+      starPoints.position.set(focusX, 0, focusZ);
+      starPoints.rotation.y = elapsedSec * 0.002;
+      starMat.opacity = starOpacity * 0.92;
+    }
+
+    if (typeof options?.streetLightLevel === 'number') {
+      chunkManager.setStreetLightLevel(options.streetLightLevel);
+    }
+
+    if (options?.cloudDiffuseColor) cloudMat.color.copy(options.cloudDiffuseColor);
+    if (options?.cloudEmissiveColor) cloudMat.emissive.copy(options.cloudEmissiveColor);
+    if (typeof options?.cloudEmissiveIntensity === 'number') {
+      cloudMat.emissiveIntensity = options.cloudEmissiveIntensity;
+    }
+
+    // Drift 3D clouds cleanly within visible valley ring around driver
+    for (let c = 0; c < driftingClouds.length; c++) {
+      const cl = driftingClouds[c];
+      const lx =
+        ((((cl.offsetX + elapsedSec * cl.speedX + _cloudHalf) % _cloudSpan) + _cloudSpan) %
+          _cloudSpan) -
+        _cloudHalf;
+      const lz =
+        ((((cl.offsetZ + elapsedSec * cl.speedZ + _cloudHalf) % _cloudSpan) + _cloudSpan) %
+          _cloudSpan) -
+        _cloudHalf;
+      const wy = cl.baseY + Math.sin(elapsedSec * 0.35 + cl.bobPhase) * 4.2;
+      cl.group.position.set(focusX + lx, wy, focusZ + lz);
+    }
+
+    // Animate waving Nepal flags
     for (let f = 0; f < animatedFlags.length; f++) {
       const rig = animatedFlags[f];
       const pos = rig.clothMesh.geometry.attributes.position;
@@ -767,6 +1234,61 @@ export function buildHighlandsWorld(
           by + Math.cos(bx * 3.0 - elapsedSec * 3.8 + f) * 0.03 * hoistWeight;
       }
       pos.needsUpdate = true;
+    }
+
+    // Birds flying across valley sky — each flock latches onto local valley origin when its pass begins
+    for (let fi = 0; fi < skyFlocks.length; fi++) {
+      const fl = skyFlocks[fi];
+      const totalElapsed = elapsedSec + fl.phaseOffset;
+      const cycleIdx = Math.floor(totalElapsed / fl.cycleSec);
+      const cyclePos = totalElapsed - cycleIdx * fl.cycleSec;
+      if (cycleIdx !== fl.lastCycleIdx) {
+        fl.lastCycleIdx = cycleIdx;
+        fl.anchorX = focusX;
+        fl.anchorZ = focusZ;
+      }
+      if (cyclePos > fl.activeSec) {
+        fl.flockGroup.visible = false;
+        continue;
+      }
+      fl.flockGroup.visible = true;
+      const u = cyclePos / fl.activeSec;
+      const du = 0.01;
+      const sx = fl.anchorX + fl.relStartX;
+      const sz = fl.anchorZ + fl.relStartZ;
+      const ex = fl.anchorX + fl.relEndX;
+      const ez = fl.anchorZ + fl.relEndZ;
+      const evalPos = (t: number) => {
+        const dx = ex - sx;
+        const dz = ez - sz;
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = -dz / len;
+        const nz = dx / len;
+        const arc = Math.sin(t * Math.PI) * fl.arcLateral;
+        return {
+          x: sx + dx * t + nx * arc,
+          y: fl.startY + (fl.endY - fl.startY) * t + Math.sin(t * Math.PI) * 16,
+          z: sz + dz * t + nz * arc,
+        };
+      };
+      const p0 = evalPos(u);
+      const p1 = evalPos(Math.min(1, u + du));
+      fl.flockGroup.position.set(p0.x, p0.y, p0.z);
+      fl.flockGroup.rotation.y = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+
+      for (let bi = 0; bi < fl.birds.length; bi++) {
+        const bird = fl.birds[bi];
+        const glideEnvelope = Math.max(
+          0.18,
+          Math.sin(elapsedSec * 0.75 + bird.flapPhase) * 0.55 + 0.55
+        );
+        const flap =
+          Math.sin(elapsedSec * 5.6 + bird.flapPhase) * 0.48 * glideEnvelope;
+        bird.leftWing.rotation.z = flap;
+        bird.rightWing.rotation.z = -flap;
+        bird.pivot.position.y =
+          bird.localY + Math.sin(elapsedSec * 1.5 + bird.flapPhase) * 0.45;
+      }
     }
   };
 

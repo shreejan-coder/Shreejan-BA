@@ -38,6 +38,11 @@ function makeStubTextures(): ProceduralTextureSet {
     terrainGround: stub,
     riverWater: stub,
     truenoBadge: stub,
+    skyCloudLayer: stub,
+    moonSurface: stub,
+    streetLightPool: stub,
+    finishBanner: stub,
+    finishRoadStrip: stub,
     dispose: () => {},
   };
 }

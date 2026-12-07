@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CAR_COLOR_OPTIONS } from './career';
+import { createMountedLicensePlates, findCarPlateAnchors } from './licensePlate';
 import type { RallyCarRig } from './models';
 import type { ProceduralTextureSet } from './textures';
 import type { CarColorId, CarModelId, UpgradeId } from './types';
@@ -116,24 +117,24 @@ function createMaterialPalette(
   });
 
   const headlightWhite = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
+    color: 0xf1f5f9,
     emissive: 0xeef6ff,
-    emissiveIntensity: 0.85,
-    roughness: 0.12,
+    emissiveIntensity: 0,
+    roughness: 0.14,
   });
 
   const headlightWarm = new THREE.MeshStandardMaterial({
     color: 0xfef9c3,
     emissive: 0xfde047,
-    emissiveIntensity: 0.45,
-    roughness: 0.14,
+    emissiveIntensity: 0,
+    roughness: 0.16,
   });
 
   const headlightYellow = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0xeab308,
-    emissiveIntensity: 0.55,
-    roughness: 0.16,
+    emissiveIntensity: 0,
+    roughness: 0.18,
   });
 
   const amber = new THREE.MeshStandardMaterial({
@@ -619,13 +620,6 @@ function buildHatchbackBody(
     amb.position.set(tx + (tx > 0 ? 0.16 : -0.16), 0.68, 1.92);
     bodyGroup.add(amb);
   });
-
-  const plate = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.56, 0.14),
-    new THREE.MeshStandardMaterial({ map: textures.licensePlate, roughness: 0.45 })
-  );
-  plate.position.set(0, 0.66, 1.945);
-  bodyGroup.add(plate);
 
   const doorMat = new THREE.MeshStandardMaterial({ map: textures.doorNumber, roughness: 0.5 });
   [-0.84, 0.84].forEach((dx) => {
@@ -1546,6 +1540,20 @@ export function createDetailedCar(
       break;
   }
 
+  bodyGroup.add(
+    createMountedLicensePlates(
+      textures.licensePlate,
+      findCarPlateAnchors(bodyGroup, {
+        preferredRearY: 0.52,
+        preferredFrontY: 0.42,
+        defaultRearZ: 1.95,
+        defaultFrontZ: -1.98,
+      }),
+      0.5,
+      0.125
+    )
+  );
+
   const { frontLeftSteer, frontRightSteer, wheelSpinGroups } = buildWheelSet(
     group,
     buildResult.wheelStyle,
@@ -1572,6 +1580,7 @@ export function createDetailedCar(
     frontRightSteer,
     wheelSpinGroups,
     brakeLightsMat: mats.brakeLightsMat,
+    headlightMats: [mats.headlightWhite, mats.headlightWarm, mats.headlightYellow],
     shadowDisc,
     boostFlames: buildResult.boostFlames,
   };
