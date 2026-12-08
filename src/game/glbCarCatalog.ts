@@ -41,6 +41,8 @@ export interface GlbCarSpec {
     rear: number;
     front: number;
   };
+  /** Unique Nepal STATE-1 registration code (e.g. "B AA 0101"). */
+  plateCode: string;
   performance: CarPerformanceProfile;
 }
 
@@ -56,6 +58,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     targetLengthMeters: 4.15,
     groundYOffset: 0,
     plateTargetY: { rear: 0.49, front: 0.4 },
+    plateCode: 'B AA 0101',
     performance: {
       topSpeedMult: 0.7032,
       accelMult: 0.88,
@@ -79,6 +82,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     targetLengthMeters: 4.15,
     groundYOffset: 0,
     plateTargetY: { rear: 0.48, front: 0.46 },
+    plateCode: 'B AB 0214',
     performance: {
       topSpeedMult: 0.8439,
       accelMult: 0.95,
@@ -102,6 +106,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     targetLengthMeters: 4.15,
     groundYOffset: 0,
     plateTargetY: { rear: 0.48, front: 0.43 },
+    plateCode: 'B AC 0308',
     performance: {
       topSpeedMult: 0.9142,
       accelMult: 1.0,
@@ -125,6 +130,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     targetLengthMeters: 4.1,
     groundYOffset: 0,
     plateTargetY: { rear: 0.48, front: 0.58 },
+    plateCode: 'B AD 0486',
     performance: {
       topSpeedMult: 1.0549,
       accelMult: 1.08,
@@ -148,6 +154,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     targetLengthMeters: 4.2,
     groundYOffset: 0,
     plateTargetY: { rear: 0.48, front: 0.43 },
+    plateCode: 'B AE 0525',
     performance: {
       topSpeedMult: 1.1252,
       accelMult: 1.14,
@@ -171,6 +178,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     targetLengthMeters: 4.2,
     groundYOffset: 0,
     plateTargetY: { rear: 0.48, front: 0.35 },
+    plateCode: 'B AF 0660',
     performance: {
       topSpeedMult: 1.2658,
       accelMult: 1.22,
@@ -194,6 +202,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     targetLengthMeters: 4.15,
     groundYOffset: 0,
     plateTargetY: { rear: 0.48, front: 0.4 },
+    plateCode: 'B AG 0777',
     performance: {
       topSpeedMult: 1.4065,
       accelMult: 1.32,

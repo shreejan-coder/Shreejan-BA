@@ -80,20 +80,11 @@ test('all 6 car models build valid grounded 4-wheel rigs with steering, flames, 
     assert.ok(rig.frontLeftSteer.position.x < 0, `${modelOpt.id} fl steer x < 0`);
     assert.ok(rig.frontRightSteer.position.x > 0, `${modelOpt.id} fr steer x > 0`);
     assert.ok(rig.frontLeftSteer.position.z < 0, `${modelOpt.id} front wheels face -Z`);
-    assert.ok(rig.boostFlames.length >= 1, `${modelOpt.id} should have boost flames`);
-    for (const f of rig.boostFlames) {
-      assert.equal(f.visible, false, `${modelOpt.id} flames hidden by default`);
-    }
 
     rig.group.updateMatrixWorld(true);
     const box = new THREE.Box3();
-    const flameSet = new Set<THREE.Object3D>(rig.boostFlames);
     rig.group.traverse((obj) => {
-      if (
-        obj instanceof THREE.Mesh &&
-        obj !== rig.shadowDisc &&
-        !flameSet.has(obj)
-      ) {
+      if (obj instanceof THREE.Mesh && obj !== rig.shadowDisc) {
         box.expandByObject(obj);
       }
     });

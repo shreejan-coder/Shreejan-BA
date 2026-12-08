@@ -2,7 +2,7 @@
  * Procedural Web Audio synthesizer for Danda Rally:
  * - RPM-tracked multi-harmonic engine tone
  * - Speed- and slip-tracked gravel / wet tire surface noise
- * - Countdown tones, checkpoint chime, wall thud, finish fanfare, and pace-note cue
+ * - Countdown tones, checkpoint chime, wall thud, and finish fanfare
  */
 export class RallyAudio {
   private ctx: AudioContext | null = null;
@@ -121,6 +121,7 @@ export class RallyAudio {
     slipRatio: number;
     surface: string;
     grounded: boolean;
+    nitroActive?: boolean;
   }): void {
     if (!this.ctx || !this.engineGain || !this.engineOsc1 || !this.engineOsc2 || !this.engineFilter || !this.gravelGain || !this.gravelFilter) {
       return;
@@ -133,16 +134,17 @@ export class RallyAudio {
     }
 
     const rpmNorm = Math.max(0, Math.min(1, (params.rpm - 1000) / 6200));
-    const baseFreq = 38 + rpmNorm * 128;
+    const nitroLift = params.nitroActive ? 1.24 : 1.0;
+    const baseFreq = (38 + rpmNorm * 128) * nitroLift;
     this.engineOsc1.frequency.setTargetAtTime(baseFreq, t, 0.03);
     this.engineOsc2.frequency.setTargetAtTime(baseFreq * 1.98, t, 0.03);
     this.engineFilter.frequency.setTargetAtTime(
-      240 + rpmNorm * 900 + params.throttle * 340,
+      240 + rpmNorm * 900 + params.throttle * 340 + (params.nitroActive ? 520 : 0),
       t,
       0.04
     );
     this.engineGain.gain.setTargetAtTime(
-      0.09 + params.throttle * 0.11 + rpmNorm * 0.06,
+      0.09 + params.throttle * 0.11 + rpmNorm * 0.06 + (params.nitroActive ? 0.05 : 0),
       t,
       0.04
     );
@@ -188,56 +190,9 @@ export class RallyAudio {
     setTimeout(() => this.playTone(880, 0.16, 'sine', 0.18), 70);
   }
 
-  public playPaceNoteCue(text: string): void {
-    // Crisp co-driver radio double-chirp
-    this.playTone(740, 0.06, 'sine', 0.12);
-    setTimeout(() => this.playTone(987.77, 0.08, 'sine', 0.13), 65);
-
-    // Optional clean Web Speech co-driver voice if supported and not muted
-    if (
-      !this.muted &&
-      typeof window !== 'undefined' &&
-      'speechSynthesis' in window &&
-      typeof SpeechSynthesisUtterance !== 'undefined'
-    ) {
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        utter.rate = 1.16;
-        utter.pitch = 1.02;
-        utter.volume = Math.min(1, this.volume * 0.85);
-        window.speechSynthesis.speak(utter);
-      } catch {
-        // Ignore speech synthesis failures in headless environments
-      }
-    }
-  }
-
   public playWallImpact(strength: number): void {
     if (!this.ctx || !this.masterGain || this.muted || strength < 0.08) return;
     this.playTone(95, 0.14, 'sawtooth', Math.min(0.28, strength * 0.25));
-  }
-
-  public playBoostClaim(): void {
-    this.playTone(659.25, 0.09, 'sine', 0.18);
-    setTimeout(() => this.playTone(987.77, 0.11, 'sine', 0.18), 55);
-    setTimeout(() => this.playTone(1318.5, 0.15, 'triangle', 0.2), 115);
-  }
-
-  public playBoostActivate(): void {
-    if (!this.ctx || !this.masterGain || this.muted) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(460, now + 0.32);
-    g.gain.setValueAtTime(0.22, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-    osc.connect(g);
-    g.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + 0.45);
   }
 
   public playFinishFanfare(): void {
@@ -245,6 +200,17 @@ export class RallyAudio {
     notes.forEach((f, i) => {
       setTimeout(() => this.playTone(f, 0.24, 'triangle', 0.2), i * 85);
     });
+  }
+
+  public playNitroActivate(stage: 1 | 2 | 3): void {
+    const base = stage === 3 ? 620 : stage === 2 ? 480 : 340;
+    this.playTone(base, 0.16, 'sawtooth', 0.16);
+    setTimeout(() => this.playTone(base * 1.45, 0.22, 'triangle', 0.14), 45);
+  }
+
+  public playNitroPickup(): void {
+    this.playTone(698.46, 0.09, 'sine', 0.15);
+    setTimeout(() => this.playTone(1046.5, 0.14, 'sine', 0.17), 55);
   }
 
   public silence(): void {

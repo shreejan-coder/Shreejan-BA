@@ -5,6 +5,7 @@ import {
   createMountedLicensePlates,
   findCarPlateAnchors,
   type CarPlateAnchors,
+  type LicensePlateTextureInput,
 } from './licensePlate';
 import type { ProceduralTextureSet } from './textures';
 import type { CarColorId, CareerState, CarModelId, UpgradeId } from './types';
@@ -82,9 +83,10 @@ export interface RallyCarRig {
   frontRightSteer: THREE.Group;
   wheelSpinGroups: THREE.Group[];
   brakeLightsMat: THREE.MeshStandardMaterial;
+  brakeLightMats?: THREE.MeshStandardMaterial[];
+  brakeGlowGroup?: THREE.Group;
   headlightMats?: THREE.MeshStandardMaterial[];
   shadowDisc: THREE.Mesh;
-  boostFlames: THREE.Mesh[];
   customPivot?: THREE.Group;
 }
 
@@ -92,15 +94,17 @@ export function createRallyCar(
   textures: ProceduralTextureSet,
   upgrade: UpgradeId | null,
   colorId: CarColorId = 'crimson',
-  modelId: CarModelId = 'hatchback'
+  modelId: CarModelId = 'hatchback',
+  plateTextures: LicensePlateTextureInput = textures.licensePlate
 ): RallyCarRig {
-  return createDetailedCar(modelId, textures, upgrade, colorId);
+  return createDetailedCar(modelId, textures, upgrade, colorId, plateTextures);
 }
 
 export function createCustomRallyCar(
   textures: ProceduralTextureSet,
   modelTemplate: THREE.Group,
-  adjustments: { rotationQuarterTurns: number; scale: number; yOffset: number }
+  adjustments: { rotationQuarterTurns: number; scale: number; yOffset: number },
+  plateTextures: LicensePlateTextureInput = textures.licensePlate
 ): RallyCarRig {
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -115,37 +119,37 @@ export function createCustomRallyCar(
   bodyGroup.add(customPivot);
   bodyGroup.add(
     createMountedLicensePlates(
-      textures.licensePlate,
+      plateTextures,
       findCarPlateAnchors(customPivot)
     )
   );
 
   const shadowDisc = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.8, 4.7),
+    new THREE.PlaneGeometry(2.6, 4.55),
     new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.88,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.03;
+  shadowDisc.position.y = 0.018;
+  shadowDisc.renderOrder = 3;
   group.add(shadowDisc);
 
-  const flameGeo = new THREE.ConeGeometry(0.12, 0.75, 8);
-  flameGeo.rotateX(Math.PI / 2);
-  const flame = new THREE.Mesh(
-    flameGeo,
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.9,
-    })
-  );
-  flame.position.set(-0.42, 0.28, 2.25);
-  flame.visible = false;
-  bodyGroup.add(flame);
+  const brakeLightsMat = new THREE.MeshStandardMaterial({
+    color: 0x450000,
+    emissive: 0xff0000,
+    emissiveIntensity: 0.14,
+    roughness: 0.34,
+    metalness: 0.05,
+    envMapIntensity: 0.18,
+    toneMapped: false,
+  });
 
   return {
     group,
@@ -153,9 +157,9 @@ export function createCustomRallyCar(
     frontLeftSteer: new THREE.Group(),
     frontRightSteer: new THREE.Group(),
     wheelSpinGroups: [],
-    brakeLightsMat: new THREE.MeshStandardMaterial({ color: 0xdc2626 }),
+    brakeLightsMat,
+    brakeLightMats: [brakeLightsMat],
     shadowDisc,
-    boostFlames: [flame],
     customPivot,
   };
 }
@@ -325,12 +329,269 @@ export function rigGlbCarWheels(bodyGroup: THREE.Group): GlbWheelRigResult {
   };
 }
 
+let cachedBrakeGlowTex: THREE.DataTexture | null = null;
+
+function getBrakeGlowTexture(): THREE.DataTexture {
+  if (cachedBrakeGlowTex) return cachedBrakeGlowTex;
+  const size = 32;
+  const data = new Uint8Array(size * size * 4);
+  const half = (size - 1) * 0.5;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const r = Math.hypot((x - half) / half, (y - half) / half);
+      const t = Math.max(0, 1 - r);
+      const falloff = t * t;
+      const idx = (y * size + x) * 4;
+      data[idx] = 255;
+      data[idx + 1] = 16;
+      data[idx + 2] = 16;
+      data[idx + 3] = Math.round(255 * falloff);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  cachedBrakeGlowTex = tex;
+  return tex;
+}
+
+function isRearBrakeMaterial(
+  mat: THREE.Material,
+  meshName: string
+): mat is THREE.MeshStandardMaterial {
+  if (!(mat instanceof THREE.MeshStandardMaterial)) return false;
+  const mn = (mat.name || '').toLowerCase();
+  const objName = meshName.toLowerCase();
+  if (
+    mn.includes('bright') ||
+    mn.includes('tail') ||
+    mn.includes('brake') ||
+    objName.includes('tail') ||
+    objName.includes('brake') ||
+    objName.includes('bright')
+  ) {
+    return true;
+  }
+  if (
+    mat.emissive &&
+    mat.emissive.r > 0.35 &&
+    mat.emissive.g < 0.28 &&
+    mat.emissive.b < 0.28
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function extractBrakeGlowPositions(
+  mesh: THREE.Mesh,
+  relMat: THREE.Matrix4,
+  fallbackCenter: THREE.Vector3,
+  box: THREE.Box3
+): THREE.Vector3[] {
+  const posAttr = mesh.geometry.getAttribute('position');
+  if (!posAttr || posAttr.count === 0) {
+    return [new THREE.Vector3(fallbackCenter.x, fallbackCenter.y, box.max.z)];
+  }
+  const v = new THREE.Vector3();
+  let lCount = 0;
+  let lSumX = 0;
+  let lSumY = 0;
+  let lMaxZ = -Infinity;
+  let rCount = 0;
+  let rSumX = 0;
+  let rSumY = 0;
+  let rMaxZ = -Infinity;
+
+  for (let i = 0; i < posAttr.count; i++) {
+    v.fromBufferAttribute(posAttr, i).applyMatrix4(relMat);
+    if (v.x < -0.15) {
+      lCount++;
+      lSumX += v.x;
+      lSumY += v.y;
+      if (v.z > lMaxZ) lMaxZ = v.z;
+    } else if (v.x > 0.15) {
+      rCount++;
+      rSumX += v.x;
+      rSumY += v.y;
+      if (v.z > rMaxZ) rMaxZ = v.z;
+    }
+  }
+
+  const out: THREE.Vector3[] = [];
+  if (lCount > 0) {
+    out.push(new THREE.Vector3(lSumX / lCount, lSumY / lCount, lMaxZ));
+  }
+  if (rCount > 0) {
+    out.push(new THREE.Vector3(rSumX / rCount, rSumY / rCount, rMaxZ));
+  }
+  if (out.length === 0) {
+    out.push(new THREE.Vector3(fallbackCenter.x, fallbackCenter.y, box.max.z));
+  }
+  return out;
+}
+
+function setupGlbBrakeLights(
+  bodyGroup: THREE.Group,
+  brakeLightsMat: THREE.MeshStandardMaterial,
+  scaledLengthZ: number
+): {
+  brakeLightMats: THREE.MeshStandardMaterial[];
+  brakeGlowGroup: THREE.Group;
+} {
+  bodyGroup.updateMatrixWorld(true);
+  const invBody = new THREE.Matrix4().copy(bodyGroup.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+  const box = new THREE.Box3();
+  const center = new THREE.Vector3();
+
+  const clonedBySource = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  const brakeLightMats: THREE.MeshStandardMaterial[] = [];
+  const glowTargets: THREE.Vector3[] = [];
+
+  bodyGroup.traverse((child) => {
+    if (!(child instanceof THREE.Mesh) || !child.geometry) return;
+    if (!child.geometry.boundingBox) {
+      child.geometry.computeBoundingBox();
+    }
+    const localBox = child.geometry.boundingBox;
+    if (!localBox || localBox.isEmpty()) return;
+
+    relMat.multiplyMatrices(invBody, child.matrixWorld);
+    box.copy(localBox).applyMatrix4(relMat);
+    box.getCenter(center);
+
+    // Strictly target rear-half meshes only (never touch front headlights at z < 0)
+    if (center.z <= 0.9) return;
+
+    const handleMaterial = (mat: THREE.Material): THREE.MeshStandardMaterial | null => {
+      if (!isRearBrakeMaterial(mat, child.name)) return null;
+      let cloned = clonedBySource.get(mat);
+      if (!cloned) {
+        cloned = mat.clone();
+        cloned.color.setHex(0x450000);
+        cloned.emissive.setHex(0xff0000);
+        cloned.emissiveIntensity = 0.14;
+        cloned.roughness = 0.34;
+        cloned.metalness = 0.05;
+        cloned.envMapIntensity = 0.18;
+        cloned.toneMapped = false;
+        cloned.needsUpdate = true;
+        clonedBySource.set(mat, cloned);
+        brakeLightMats.push(cloned);
+      }
+      return cloned;
+    };
+
+    let matchedMesh = false;
+    if (Array.isArray(child.material)) {
+      const updated = child.material.map((m) => {
+        const replacement = handleMaterial(m);
+        if (replacement) {
+          matchedMesh = true;
+          return replacement;
+        }
+        return m;
+      });
+      if (matchedMesh) {
+        child.material = updated;
+      }
+    } else if (child.material) {
+      const replacement = handleMaterial(child.material);
+      if (replacement) {
+        child.material = replacement;
+        matchedMesh = true;
+      }
+    }
+
+    if (matchedMesh) {
+      glowTargets.push(...extractBrakeGlowPositions(child, relMat, center, box));
+    }
+  });
+
+  // Fallback sleek LED rear brake light bars for GLB cars without separate rear lamp meshes
+  if (brakeLightMats.length === 0) {
+    const raycaster = new THREE.Raycaster();
+    const origin = new THREE.Vector3();
+    const dir = new THREE.Vector3(0, 0, -1);
+    const housingMat = new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const lensGeo = new THREE.BoxGeometry(0.24, 0.044, 0.022);
+    const housingGeo = new THREE.BoxGeometry(0.27, 0.064, 0.02);
+
+    const mountGroup = new THREE.Group();
+    mountGroup.name = 'fallback-rear-brake-lights';
+
+    for (const side of [-1, 1] as const) {
+      const sx = side * 0.56;
+      let hitY = 0.65;
+      let hitZ = scaledLengthZ * 0.465;
+
+      for (const candidateY of [0.66, 0.62, 0.7, 0.56]) {
+        origin.set(sx, candidateY, 3.2);
+        raycaster.set(origin, dir);
+        const hits = raycaster.intersectObject(bodyGroup, true);
+        const rearHit = hits.find((h) => h.point.z > 1.2 && h.point.z < 2.6);
+        if (rearHit) {
+          hitY = candidateY;
+          hitZ = rearHit.point.z;
+          break;
+        }
+      }
+
+      const unit = new THREE.Group();
+      unit.position.set(sx, hitY, hitZ + 0.012);
+      unit.rotation.y = side * 0.12;
+
+      const housing = new THREE.Mesh(housingGeo, housingMat);
+      const lens = new THREE.Mesh(lensGeo, brakeLightsMat);
+      lens.position.z = 0.008;
+      unit.add(housing, lens);
+      mountGroup.add(unit);
+
+      glowTargets.push(new THREE.Vector3(sx, hitY, hitZ + 0.035));
+    }
+
+    bodyGroup.add(mountGroup);
+    brakeLightMats.push(brakeLightsMat);
+  }
+
+  const brakeGlowGroup = new THREE.Group();
+  brakeGlowGroup.name = 'rear-brake-glow';
+  brakeGlowGroup.visible = false;
+
+  const spriteMat = new THREE.SpriteMaterial({
+    map: getBrakeGlowTexture(),
+    color: 0xff1010,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+
+  for (const pt of glowTargets) {
+    const halo = new THREE.Sprite(spriteMat);
+    halo.position.set(pt.x, pt.y, pt.z + 0.04);
+    halo.scale.set(0.68, 0.36, 1);
+    brakeGlowGroup.add(halo);
+  }
+  bodyGroup.add(brakeGlowGroup);
+
+  return { brakeLightMats, brakeGlowGroup };
+}
+
 export function createGlbRallyCar(
   textures: ProceduralTextureSet,
   template: THREE.Group,
   scaledWidthX = 1.9,
   scaledLengthZ = 4.15,
-  plateAnchors?: CarPlateAnchors
+  plateAnchors?: CarPlateAnchors,
+  plateTextures: LicensePlateTextureInput = textures.licensePlate
 ): RallyCarRig {
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -345,39 +606,44 @@ export function createGlbRallyCar(
       defaultRearZ: scaledLengthZ * 0.49,
       defaultFrontZ: -scaledLengthZ * 0.49,
     });
-  bodyGroup.add(createMountedLicensePlates(textures.licensePlate, resolvedAnchors));
+  bodyGroup.add(createMountedLicensePlates(plateTextures, resolvedAnchors));
+
+  const brakeLightsMat = new THREE.MeshStandardMaterial({
+    color: 0x450000,
+    emissive: 0xff0000,
+    emissiveIntensity: 0.14,
+    roughness: 0.34,
+    metalness: 0.05,
+    envMapIntensity: 0.18,
+    toneMapped: false,
+  });
+  const { brakeLightMats, brakeGlowGroup } = setupGlbBrakeLights(
+    bodyGroup,
+    brakeLightsMat,
+    scaledLengthZ
+  );
 
   const wheelRig = rigGlbCarWheels(bodyGroup);
 
   const shadowDisc = new THREE.Mesh(
     new THREE.PlaneGeometry(
-      Math.max(2.45, scaledWidthX * 1.46),
-      Math.max(4.65, scaledLengthZ * 1.16)
+      Math.max(2.15, scaledWidthX * 1.18),
+      Math.max(4.25, scaledLengthZ * 1.07)
     ),
     new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
-      opacity: 0.74,
+      opacity: 0.9,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.025;
+  shadowDisc.position.y = 0.016;
+  shadowDisc.renderOrder = 3;
   group.add(shadowDisc);
-
-  const flameGeo = new THREE.ConeGeometry(0.11, 0.72, 8);
-  flameGeo.rotateX(Math.PI / 2);
-  const flame = new THREE.Mesh(
-    flameGeo,
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.9,
-    })
-  );
-  flame.position.set(-0.38, 0.28, scaledLengthZ * 0.5 + 0.25);
-  flame.visible = false;
-  bodyGroup.add(flame);
 
   return {
     group,
@@ -385,72 +651,11 @@ export function createGlbRallyCar(
     frontLeftSteer: wheelRig.frontLeftSteer,
     frontRightSteer: wheelRig.frontRightSteer,
     wheelSpinGroups: wheelRig.wheelSpinGroups,
-    brakeLightsMat: new THREE.MeshStandardMaterial({ color: 0xdc2626 }),
+    brakeLightsMat,
+    brakeLightMats,
+    brakeGlowGroup,
     shadowDisc,
-    boostFlames: [flame],
   };
-}
-
-export function createBoostPickupMesh(): THREE.Group {
-  const g = new THREE.Group();
-
-  const bottleMat = new THREE.MeshStandardMaterial({
-    color: 0x0284c7,
-    emissive: 0x0ea5e9,
-    emissiveIntensity: 0.55,
-    roughness: 0.22,
-    metalness: 0.35,
-  });
-  const capMat = new THREE.MeshStandardMaterial({
-    color: 0xfacc15,
-    emissive: 0xf59e0b,
-    emissiveIntensity: 0.45,
-    roughness: 0.35,
-    metalness: 0.25,
-  });
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.85,
-  });
-
-  const spinner = new THREE.Group();
-  spinner.name = 'spinner';
-  spinner.position.y = 0.92;
-
-  const tank = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.28, 0.28, 0.88, 12),
-    bottleMat
-  );
-  tank.rotation.z = 0.35;
-  spinner.add(tank);
-
-  const topCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.24, 0.2, 10),
-    capMat
-  );
-  topCap.position.set(-0.17, 0.48, 0);
-  topCap.rotation.z = 0.35;
-  spinner.add(topCap);
-
-  const orbitRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.58, 0.055, 8, 20),
-    capMat
-  );
-  orbitRing.rotation.x = Math.PI * 0.36;
-  spinner.add(orbitRing);
-
-  g.add(spinner);
-
-  const groundRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.62, 0.86, 20),
-    ringMat
-  );
-  groundRing.rotation.x = -Math.PI / 2;
-  groundRing.position.y = 0.04;
-  g.add(groundRing);
-
-  return g;
 }
 
 export function createWorkshopBuilding(

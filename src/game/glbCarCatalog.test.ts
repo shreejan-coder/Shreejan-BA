@@ -40,10 +40,12 @@ test('GLB_CAR_SPECS defines all 7 models in exact speed/price/file order with di
     assert.equal(spec.price, expectedPrice);
     assert.equal(spec.url, `/models/cars/${encodeURIComponent(expectedFile)}`);
     assert.ok(spec.label.length >= 4 && !/^Car \d$/.test(spec.label));
+    assert.ok(/^B\s+[A-Z]{2}\s+\d{4}$/.test(spec.plateCode));
     uniqueNames.add(spec.label);
     assert.ok(isValidGlbCarId(spec.id));
   });
   assert.equal(uniqueNames.size, 7);
+  assert.equal(new Set(GLB_CAR_SPECS.map((s) => s.plateCode)).size, 7);
   assert.equal(isValidGlbCarId('car_8'), false);
   assert.equal(isValidGlbCarId(null), false);
 });

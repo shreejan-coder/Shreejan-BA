@@ -43,35 +43,35 @@ export const DIFFICULTY_PROFILES: Record<BotDifficulty, DifficultyProfile> = {
   easy: {
     id: 'easy',
     label: 'Easy',
-    subtitle: 'Relaxed local pace',
-    maxSpeedScale: 0.72,
-    cornerSpeedScale: 0.76,
-    accelScale: 0.76,
-    lookAheadBase: 11.5,
-    lookAheadSpeedGain: 0.45,
-    overtakeStrength: 0.65,
+    subtitle: 'Competitive local pace',
+    maxSpeedScale: 0.9,
+    cornerSpeedScale: 0.94,
+    accelScale: 0.96,
+    lookAheadBase: 11.2,
+    lookAheadSpeedGain: 0.46,
+    overtakeStrength: 0.88,
   },
   medium: {
     id: 'medium',
     label: 'Medium',
-    subtitle: 'Competitive club rally',
-    maxSpeedScale: 0.88,
-    cornerSpeedScale: 0.91,
-    accelScale: 0.93,
-    lookAheadBase: 10.5,
-    lookAheadSpeedGain: 0.5,
-    overtakeStrength: 0.9,
+    subtitle: 'Aggressive rally pace',
+    maxSpeedScale: 1.24,
+    cornerSpeedScale: 1.26,
+    accelScale: 1.3,
+    lookAheadBase: 10.4,
+    lookAheadSpeedGain: 0.52,
+    overtakeStrength: 1.28,
   },
   hard: {
     id: 'hard',
     label: 'Hard',
     subtitle: 'Relentless pro attack',
-    maxSpeedScale: 1.22,
-    cornerSpeedScale: 1.28,
-    accelScale: 1.28,
+    maxSpeedScale: 1.7,
+    cornerSpeedScale: 1.78,
+    accelScale: 1.85,
     lookAheadBase: 10.6,
-    lookAheadSpeedGain: 0.58,
-    overtakeStrength: 1.38,
+    lookAheadSpeedGain: 0.6,
+    overtakeStrength: 1.95,
   },
 };
 
@@ -172,10 +172,10 @@ export function computeBotDriverInput(
 
   const maxTopSpeed = RALLY_TUNING.maxForwardSpeed * diff.maxSpeedScale * profile.skillBias;
   // Curvature ~ 0.005 gentle sweeper, ~ 0.04+ sharp hairpin
-  const curvDivisor = difficulty === 'hard' ? 28 : difficulty === 'medium' ? 39 : 46;
+  const curvDivisor = difficulty === 'hard' ? 22 : difficulty === 'medium' ? 30 : 38;
   const cornerMaxSpeed = clamp(
-    (29.5 / (1 + maxCurv * curvDivisor)) * diff.cornerSpeedScale * profile.skillBias,
-    difficulty === 'hard' ? 12.5 : 10.0,
+    (31.0 / (1 + maxCurv * curvDivisor)) * diff.cornerSpeedScale * profile.skillBias,
+    difficulty === 'hard' ? 14.5 : difficulty === 'medium' ? 12.0 : 10.5,
     maxTopSpeed
   );
   const targetSpeed = Math.min(maxTopSpeed, cornerMaxSpeed);

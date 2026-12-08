@@ -108,8 +108,8 @@ export function GarageModal({
       data-testid="garage-modal"
     >
       {/* Top Bar: Garage Header + Coin Balance + Close */}
-      <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-700/90 px-4 py-3"
-        style={{ backgroundColor: 'rgba(15, 16, 19, 0.94)' }}
+      <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-700/90 px-4 py-3"
+        style={{ backgroundColor: 'rgba(16, 18, 24, 0.94)' }}
       >
         <div className="flex items-center gap-3">
           <h2 className="font-display text-2xl sm:text-3xl font-extrabold italic tracking-wide text-amber-400 leading-none">
@@ -144,8 +144,8 @@ export function GarageModal({
       <div className="flex-1 flex flex-col md:flex-row md:items-center md:justify-between gap-4 my-3 min-h-0">
         {/* Left List: All 7 Cars */}
         <div
-          className="pointer-events-auto w-full md:w-[272px] lg:w-[320px] rounded-lg border border-stone-700/90 p-3 text-stone-100 max-h-[420px] md:max-h-[460px] lg:max-h-[540px] overflow-y-auto"
-          style={{ backgroundColor: 'rgba(15, 16, 19, 0.92)' }}
+          className="pointer-events-auto w-full md:w-[272px] lg:w-[320px] rounded-lg border border-zinc-700/90 p-3 text-zinc-100 max-h-[420px] md:max-h-[460px] lg:max-h-[540px] overflow-y-auto"
+          style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
         >
           <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2 px-1">
             All Rally Vehicles
@@ -218,8 +218,8 @@ export function GarageModal({
 
         {/* Right Panel: Selected Car Specs & Ownership / Purchase Flow */}
         <div
-          className="pointer-events-auto w-full md:w-[288px] lg:w-[336px] rounded-lg border border-stone-700/90 p-4 text-stone-100"
-          style={{ backgroundColor: 'rgba(15, 16, 19, 0.94)' }}
+          className="pointer-events-auto w-full md:w-[288px] lg:w-[336px] rounded-lg border border-zinc-700/90 p-4 text-zinc-100"
+          style={{ backgroundColor: 'rgba(16, 18, 24, 0.94)' }}
         >
           <div className="pb-3 border-b border-stone-800">
             <div className="flex items-center justify-between gap-2">
@@ -420,7 +420,7 @@ export function GarageModal({
           <div
             data-testid="garage-preview-lock-badge"
             className="pointer-events-auto inline-flex items-center gap-2 rounded-md border border-amber-400/60 px-3 py-1.5 text-xs font-bold text-amber-300"
-            style={{ backgroundColor: 'rgba(15, 16, 19, 0.9)' }}
+            style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
           >
             <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span>Locked · {focusedSpec.price} Coins to Unlock</span>

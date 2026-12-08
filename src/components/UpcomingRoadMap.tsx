@@ -129,13 +129,13 @@ export function UpcomingRoadMap({
       })
     : null;
 
-  // In Free Roam, pick the nearby stage or closest stage start beacon for optional rim guidance
+  // In timed mode show stage leg or distance to Finish (never GATE); in Free Roam show road/nearby start
   const activeStageSeg = getSegmentData(activeSegmentId);
   let targetLabel = activeStageSeg.name.toUpperCase();
   if (!freeRoam && nextTargetProjected && nextCheckpoint) {
     targetLabel = nextCheckpoint.isFinish
       ? `FINISH · ${formatRadarDistance(nextTargetProjected.distMeters)}`
-      : `GATE ${nextCheckpointIdx + 1} · ${formatRadarDistance(nextTargetProjected.distMeters)}`;
+      : `${activeStageSeg.name.toUpperCase()} · ${formatRadarDistance(nextTargetProjected.distMeters)}`;
   } else if (freeRoam && nearbyStartEvent) {
     const nearMeta = EVENTS_META.find((e) => e.id === nearbyStartEvent);
     if (nearMeta) {
@@ -425,7 +425,7 @@ export function UpcomingRoadMap({
               fill="#ffffff"
               fontSize="8.5"
               fontWeight="800"
-              fontFamily="sans-serif"
+              fontFamily="Futura, 'Century Gothic', 'Avenir Next', sans-serif"
             >
               N
             </text>

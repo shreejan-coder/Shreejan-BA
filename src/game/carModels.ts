@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { CAR_COLOR_OPTIONS } from './career';
-import { createMountedLicensePlates, findCarPlateAnchors } from './licensePlate';
+import {
+  createMountedLicensePlates,
+  findCarPlateAnchors,
+  type LicensePlateTextureInput,
+} from './licensePlate';
 import type { RallyCarRig } from './models';
 import type { ProceduralTextureSet } from './textures';
 import type { CarColorId, CarModelId, UpgradeId } from './types';
@@ -145,10 +149,13 @@ function createMaterialPalette(
   });
 
   const brakeLightsMat = new THREE.MeshStandardMaterial({
-    color: 0xef4444,
-    emissive: 0x660a0a,
-    emissiveIntensity: 0.65,
-    roughness: 0.22,
+    color: 0x450000,
+    emissive: 0xff0000,
+    emissiveIntensity: 0.14,
+    roughness: 0.34,
+    metalness: 0.05,
+    envMapIntensity: 0.18,
+    toneMapped: false,
   });
 
   const rollCage = new THREE.MeshStandardMaterial({
@@ -395,46 +402,20 @@ function addSideMirrors(
   }
 }
 
-function addExhaustTipsAndFlames(
+function addExhaustTips(
   bodyGroup: THREE.Group,
   chromeMat: THREE.Material,
-  positions: { x: number; y: number; z: number; rotY?: number }[],
-  flameScale = 1
-): THREE.Mesh[] {
+  positions: { x: number; y: number; z: number; rotY?: number }[]
+): void {
   const pipeGeo = new THREE.CylinderGeometry(0.045, 0.048, 0.24, 8);
   pipeGeo.rotateX(Math.PI / 2);
 
-  const flameGeo = new THREE.ConeGeometry(0.11 * flameScale, 0.78 * flameScale, 8);
-  flameGeo.rotateX(Math.PI / 2);
-  const flameMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
-    transparent: true,
-    opacity: 0.9,
-  });
-
-  const boostFlames: THREE.Mesh[] = [];
   for (const p of positions) {
     const pipe = new THREE.Mesh(pipeGeo, chromeMat);
     pipe.position.set(p.x, p.y, p.z);
     if (p.rotY) pipe.rotation.y = p.rotY;
     bodyGroup.add(pipe);
-
-    const flame = new THREE.Mesh(flameGeo, flameMat);
-    if (p.rotY) {
-      flame.rotation.y = p.rotY;
-      flame.position.set(
-        p.x + Math.sin(p.rotY) * 0.42,
-        p.y,
-        p.z + Math.cos(p.rotY) * 0.42
-      );
-    } else {
-      flame.position.set(p.x, p.y, p.z + 0.42);
-    }
-    flame.visible = false;
-    bodyGroup.add(flame);
-    boostFlames.push(flame);
   }
-  return boostFlames;
 }
 
 function buildHatchbackBody(
@@ -442,7 +423,7 @@ function buildHatchbackBody(
   mats: CarMaterialPalette,
   textures: ProceduralTextureSet,
   upgrade: UpgradeId | null
-): { wheelStyle: WheelStyle; boostFlames: THREE.Mesh[] } {
+): { wheelStyle: WheelStyle } {
   const isGravel = upgrade === 'gravel_tires';
   const isShortGear = upgrade === 'shorter_gearing';
 
@@ -642,7 +623,7 @@ function buildHatchbackBody(
     bodyGroup.add(scoop);
   }
 
-  const boostFlames = addExhaustTipsAndFlames(
+  addExhaustTips(
     bodyGroup,
     mats.rollCage,
     isShortGear
@@ -669,7 +650,6 @@ function buildHatchbackBody(
       zFront: -1.18,
       zRear: 1.16,
     },
-    boostFlames,
   };
 }
 
@@ -678,7 +658,7 @@ function buildAe86Body(
   mats: CarMaterialPalette,
   textures: ProceduralTextureSet,
   upgrade: UpgradeId | null
-): { wheelStyle: WheelStyle; boostFlames: THREE.Mesh[] } {
+): { wheelStyle: WheelStyle } {
   const isGravel = upgrade === 'gravel_tires';
 
   // Sleek 80s wedge hatchback side profile
@@ -818,7 +798,7 @@ function buildAe86Body(
     bodyGroup.add(amb);
   });
 
-  const boostFlames = addExhaustTipsAndFlames(bodyGroup, mats.chrome, [
+  addExhaustTips(bodyGroup, mats.chrome, [
     { x: -0.45, y: 0.25, z: 1.96 },
   ]);
 
@@ -838,7 +818,6 @@ function buildAe86Body(
       zFront: -1.18,
       zRear: 1.16,
     },
-    boostFlames,
   };
 }
 
@@ -846,7 +825,7 @@ function buildHakosukaBody(
   bodyGroup: THREE.Group,
   mats: CarMaterialPalette,
   upgrade: UpgradeId | null
-): { wheelStyle: WheelStyle; boostFlames: THREE.Mesh[] } {
+): { wheelStyle: WheelStyle } {
   const isGravel = upgrade === 'gravel_tires';
 
   // Boxy upright classic JDM skyline coupe hull
@@ -965,7 +944,7 @@ function buildHakosukaBody(
     bodyGroup.add(tl);
   });
 
-  const boostFlames = addExhaustTipsAndFlames(bodyGroup, mats.chrome, [
+  addExhaustTips(bodyGroup, mats.chrome, [
     { x: -0.48, y: 0.26, z: 1.96 },
     { x: -0.36, y: 0.26, z: 1.96 },
   ]);
@@ -986,7 +965,6 @@ function buildHakosukaBody(
       zFront: -1.18,
       zRear: 1.16,
     },
-    boostFlames,
   };
 }
 
@@ -994,7 +972,7 @@ function buildEvoRallyBody(
   bodyGroup: THREE.Group,
   mats: CarMaterialPalette,
   upgrade: UpgradeId | null
-): { wheelStyle: WheelStyle; boostFlames: THREE.Mesh[] } {
+): { wheelStyle: WheelStyle } {
   const isGravel = upgrade === 'gravel_tires';
 
   // Muscular 4-door WRC rally sedan hull
@@ -1138,7 +1116,7 @@ function buildEvoRallyBody(
     });
   });
 
-  const boostFlames = addExhaustTipsAndFlames(bodyGroup, mats.chrome, [
+  addExhaustTips(bodyGroup, mats.chrome, [
     { x: -0.48, y: 0.25, z: 1.98 },
   ]);
 
@@ -1158,7 +1136,6 @@ function buildEvoRallyBody(
       zFront: -1.18,
       zRear: 1.16,
     },
-    boostFlames,
   };
 }
 
@@ -1166,7 +1143,7 @@ function buildMuscleBlowerBody(
   bodyGroup: THREE.Group,
   mats: CarMaterialPalette,
   upgrade: UpgradeId | null
-): { wheelStyle: WheelStyle; boostFlames: THREE.Mesh[] } {
+): { wheelStyle: WheelStyle } {
   const isGravel = upgrade === 'gravel_tires';
 
   // Sculpted wide classic muscle coupe body
@@ -1309,14 +1286,13 @@ function buildMuscleBlowerBody(
     bodyGroup.add(tl);
   });
 
-  const boostFlames = addExhaustTipsAndFlames(
+  addExhaustTips(
     bodyGroup,
     mats.chrome,
     [
       { x: -0.93, y: 0.35, z: 0.56, rotY: -Math.PI * 0.14 },
       { x: 0.93, y: 0.35, z: 0.56, rotY: Math.PI * 0.14 },
-    ],
-    0.72
+    ]
   );
 
   return {
@@ -1335,7 +1311,6 @@ function buildMuscleBlowerBody(
       zFront: -1.18,
       zRear: 1.16,
     },
-    boostFlames,
   };
 }
 
@@ -1343,7 +1318,7 @@ function buildGtWidebodyBody(
   bodyGroup: THREE.Group,
   mats: CarMaterialPalette,
   upgrade: UpgradeId | null
-): { wheelStyle: WheelStyle; boostFlames: THREE.Mesh[] } {
+): { wheelStyle: WheelStyle } {
   const isGravel = upgrade === 'gravel_tires';
 
   // Sleek sloped GT wedge hull
@@ -1472,7 +1447,7 @@ function buildGtWidebodyBody(
   diffuser.position.set(0, 0.34, 1.91);
   bodyGroup.add(diffuser);
 
-  const boostFlames = addExhaustTipsAndFlames(bodyGroup, mats.chrome, [
+  addExhaustTips(bodyGroup, mats.chrome, [
     { x: -0.14, y: 0.28, z: 1.98 },
     { x: 0.14, y: 0.28, z: 1.98 },
   ]);
@@ -1493,7 +1468,6 @@ function buildGtWidebodyBody(
       zFront: -1.18,
       zRear: 1.14,
     },
-    boostFlames,
   };
 }
 
@@ -1501,7 +1475,8 @@ export function createDetailedCar(
   modelId: CarModelId,
   textures: ProceduralTextureSet,
   upgrade: UpgradeId | null,
-  colorId: CarColorId = 'crimson'
+  colorId: CarColorId = 'crimson',
+  plateTextures: LicensePlateTextureInput = textures.licensePlate
 ): RallyCarRig {
   const group = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -1517,7 +1492,7 @@ export function createDetailedCar(
     metalness: 0.04,
   });
 
-  let buildResult: { wheelStyle: WheelStyle; boostFlames: THREE.Mesh[] };
+  let buildResult: { wheelStyle: WheelStyle };
   switch (modelId) {
     case 'ae86':
       buildResult = buildAe86Body(bodyGroup, mats, textures, upgrade);
@@ -1542,7 +1517,7 @@ export function createDetailedCar(
 
   bodyGroup.add(
     createMountedLicensePlates(
-      textures.licensePlate,
+      plateTextures,
       findCarPlateAnchors(bodyGroup, {
         preferredRearY: 0.52,
         preferredFrontY: 0.42,
@@ -1561,16 +1536,20 @@ export function createDetailedCar(
   );
 
   const shadowDisc = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.85, 4.75),
+    new THREE.PlaneGeometry(2.45, 4.45),
     new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.88,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     })
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.03;
+  shadowDisc.position.y = 0.018;
+  shadowDisc.renderOrder = 3;
   group.add(shadowDisc);
 
   return {
@@ -1580,8 +1559,8 @@ export function createDetailedCar(
     frontRightSteer,
     wheelSpinGroups,
     brakeLightsMat: mats.brakeLightsMat,
+    brakeLightMats: [mats.brakeLightsMat],
     headlightMats: [mats.headlightWhite, mats.headlightWarm, mats.headlightYellow],
     shadowDisc,
-    boostFlames: buildResult.boostFlames,
   };
 }

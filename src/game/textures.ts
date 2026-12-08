@@ -25,6 +25,217 @@ function finalizeTexture(
   return tex;
 }
 
+const FUTURA_STACK = 'Futura, "Century Gothic", "Avenir Next", sans-serif';
+
+export interface NepalPlateTexturePair {
+  front: THREE.CanvasTexture;
+  rear: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+function drawSmallNepalFlag(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  const star = (cx: number, cy: number, outerR: number, innerR: number, rays: number) => {
+    ctx.beginPath();
+    for (let i = 0; i < rays * 2; i++) {
+      const ang = (i * Math.PI) / rays - Math.PI / 2;
+      const r = i % 2 === 0 ? outerR : innerR;
+      const px = cx + Math.cos(ang) * r;
+      const py = cy + Math.sin(ang) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  // Blue outer pennant border
+  ctx.fillStyle = '#003893';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y + h * 0.46);
+  ctx.lineTo(x + w * 0.42, y + h * 0.46);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crimson inner pennant field
+  ctx.fillStyle = '#dc143c';
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.12, y + h * 0.12);
+  ctx.lineTo(x + w * 0.78, y + h * 0.41);
+  ctx.lineTo(x + w * 0.28, y + h * 0.41);
+  ctx.lineTo(x + w * 0.82, y + h * 0.92);
+  ctx.lineTo(x + w * 0.12, y + h * 0.92);
+  ctx.closePath();
+  ctx.fill();
+
+  // Upper moon & lower sun
+  ctx.fillStyle = '#ffffff';
+  star(x + w * 0.34, y + h * 0.33, w * 0.14, w * 0.06, 8);
+  star(x + w * 0.35, y + h * 0.72, w * 0.18, w * 0.1, 12);
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function renderNepalPlateCanvas(
+  plateCode: string,
+  layout: 'front' | 'rear'
+): HTMLCanvasElement {
+  const isRear = layout === 'rear';
+  const w = isRear ? 400 : 512;
+  const h = isRear ? 150 : 128;
+  const [c, ctx] = makeCanvas(w, h);
+
+  // Dark outer backing + metallic silver-white face
+  ctx.fillStyle = '#18181b';
+  ctx.fillRect(0, 0, w, h);
+
+  drawRoundedRectPath(ctx, 4, 4, w - 8, h - 8, isRear ? 10 : 10);
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#eef2f7');
+  bg.addColorStop(0.45, '#f8fafc');
+  bg.addColorStop(1, '#dce3ee');
+  ctx.fillStyle = bg;
+  ctx.fill();
+
+  // Crimson red embossed outer border
+  drawRoundedRectPath(ctx, 7, 7, w - 14, h - 14, isRear ? 8 : 8);
+  ctx.strokeStyle = '#e60012';
+  ctx.lineWidth = isRear ? 5 : 5;
+  ctx.stroke();
+
+  // Subtle holographic tick dashes along red border (matches Nepal embossed plates)
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 10]);
+  drawRoundedRectPath(ctx, 7, 7, w - 14, h - 14, isRear ? 8 : 8);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Left vertical security strip: Nepal Flag -> "NEP" -> small blue hologram square
+  const stripX = isRear ? 22 : 20;
+  const flagW = isRear ? 28 : 28;
+  const flagH = isRear ? 36 : 38;
+  const flagY = isRear ? 18 : 16;
+  drawSmallNepalFlag(ctx, stripX, flagY, flagW, flagH);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `900 ${isRear ? 14 : 14}px ${FUTURA_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('NEP', stripX + flagW * 0.5, flagY + flagH + (isRear ? 14 : 14));
+
+  const holoSize = isRear ? 22 : 22;
+  const holoX = stripX + (flagW - holoSize) * 0.5;
+  const holoY = flagY + flagH + (isRear ? 27 : 26);
+  const holoGrad = ctx.createLinearGradient(holoX, holoY, holoX + holoSize, holoY + holoSize);
+  holoGrad.addColorStop(0, '#38bdf8');
+  holoGrad.addColorStop(0.5, '#1d4ed8');
+  holoGrad.addColorStop(1, '#60a5fa');
+  ctx.fillStyle = holoGrad;
+  ctx.fillRect(holoX, holoY, holoSize, holoSize);
+  ctx.strokeStyle = '#1e3a8a';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(holoX, holoY, holoSize, holoSize);
+
+  // Split registration code cleanly into letter block + digits block
+  const parts = plateCode.trim().split(/\s+/);
+  const topCode = parts.length >= 2 ? parts.slice(0, parts.length - 1).join(' ') : plateCode;
+  const numCode = parts.length >= 2 ? parts[parts.length - 1] : '';
+
+  // Top-center vivid red "STATE-1"
+  const regCenterX = (w + stripX + flagW) * 0.52;
+  ctx.fillStyle = '#e60012';
+  ctx.font = `900 ${isRear ? 18 : 20}px ${FUTURA_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('STATE-1', regCenterX, isRear ? 24 : 24);
+
+  // Bold embossed vivid red registration letters/digits with deep crimson stroke so numbers pop red
+  ctx.shadowColor = 'rgba(80, 0, 8, 0.28)';
+  ctx.shadowBlur = 1.5;
+  ctx.shadowOffsetX = 1;
+  ctx.shadowOffsetY = 1.5;
+  ctx.fillStyle = '#f00014';
+  ctx.strokeStyle = '#a8000c';
+  ctx.lineWidth = isRear ? 2.4 : 2.6;
+  ctx.lineJoin = 'round';
+
+  if (isRear) {
+    ctx.font = `900 46px ${FUTURA_STACK}`;
+    ctx.strokeText(topCode, regCenterX, 62, w - 102);
+    ctx.fillText(topCode, regCenterX, 62, w - 102);
+    if (numCode) {
+      ctx.font = `900 50px ${FUTURA_STACK}`;
+      ctx.strokeText(numCode, regCenterX, 112, w - 102);
+      ctx.fillText(numCode, regCenterX, 112, w - 102);
+    }
+  } else {
+    const singleLine = numCode ? `${topCode} ${numCode}` : topCode;
+    ctx.font = `900 66px ${FUTURA_STACK}`;
+    ctx.strokeText(singleLine, regCenterX, 80, w - 88);
+    ctx.fillText(singleLine, regCenterX, 80, w - 88);
+  }
+  ctx.shadowColor = 'transparent';
+
+  // Micro serial tag bottom-right
+  ctx.fillStyle = '#475569';
+  ctx.font = `700 8px ${FUTURA_STACK}`;
+  ctx.textAlign = 'right';
+  ctx.fillText('0021402', w - 16, h - 14);
+
+  return c;
+}
+
+export function createNepalPlateTextures(
+  plateCode: string,
+  maxAnisotropy = 4
+): NepalPlateTexturePair {
+  const ani = Math.max(1, Math.min(8, maxAnisotropy));
+  const front = finalizeTexture(renderNepalPlateCanvas(plateCode, 'front'), ani, 1, 1);
+  front.wrapS = THREE.ClampToEdgeWrapping;
+  front.wrapT = THREE.ClampToEdgeWrapping;
+
+  const rear = finalizeTexture(renderNepalPlateCanvas(plateCode, 'rear'), ani, 1, 1);
+  rear.wrapS = THREE.ClampToEdgeWrapping;
+  rear.wrapT = THREE.ClampToEdgeWrapping;
+
+  return {
+    front,
+    rear,
+    dispose: () => {
+      front.dispose();
+      rear.dispose();
+    },
+  };
+}
+
 export interface ProceduralTextureSet {
   dryPavement: THREE.CanvasTexture;
   wetPavement: THREE.CanvasTexture;
@@ -249,7 +460,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   gCtx.textBaseline = 'middle';
   gCtx.fillText('ग्यारेज', 256, 72);
   gCtx.fillStyle = '#e2e8f0';
-  gCtx.font = 'bold 24px "Barlow Condensed", sans-serif';
+  gCtx.font = `bold 24px ${FUTURA_STACK}`;
   gCtx.fillText('FAMILY WORKSHOP · EST. 1994', 256, 126);
   const garageSign = finalizeTexture(gC, ani, 1, 1);
   garageSign.wrapS = THREE.ClampToEdgeWrapping;
@@ -268,28 +479,19 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   tCtx.textBaseline = 'middle';
   tCtx.fillText('चिया पसल', 256, 74);
   tCtx.fillStyle = '#fed7aa';
-  tCtx.font = 'bold 24px "Barlow Condensed", sans-serif';
+  tCtx.font = `bold 24px ${FUTURA_STACK}`;
   tCtx.fillText('HIGHWAY TEA & SNACKS', 256, 126);
   const teaShopSign = finalizeTexture(tC, ani, 1, 1);
   teaShopSign.wrapS = THREE.ClampToEdgeWrapping;
   teaShopSign.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 9. License Plate ("SHREEJAN")
-  const [pC, pCtx] = makeCanvas(320, 80);
-  pCtx.fillStyle = '#111318';
-  pCtx.fillRect(0, 0, 320, 80);
-  pCtx.strokeStyle = '#f4f4f5';
-  pCtx.lineWidth = 5;
-  pCtx.strokeRect(4, 4, 312, 72);
-  pCtx.fillStyle = '#f59e0b';
-  pCtx.fillRect(10, 10, 300, 4);
-  pCtx.fillRect(10, 66, 300, 4);
-  pCtx.fillStyle = '#ffffff';
-  pCtx.font = '900 48px "Barlow Condensed", "Arial Narrow", sans-serif';
-  pCtx.textAlign = 'center';
-  pCtx.textBaseline = 'middle';
-  pCtx.fillText('SHREEJAN', 160, 42, 286);
-  const licensePlate = finalizeTexture(pC, ani, 1, 1);
+  // 9. Default Nepal Embossed License Plate ("B AA 0101")
+  const licensePlate = finalizeTexture(
+    renderNepalPlateCanvas('B AA 0101', 'rear'),
+    ani,
+    1,
+    1
+  );
   licensePlate.wrapS = THREE.ClampToEdgeWrapping;
   licensePlate.wrapT = THREE.ClampToEdgeWrapping;
 
@@ -301,7 +503,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   dCtx.lineWidth = 6;
   dCtx.strokeRect(4, 4, 120, 120);
   dCtx.fillStyle = '#1c1917';
-  dCtx.font = 'bold 88px "Barlow Condensed", sans-serif';
+  dCtx.font = `bold 88px ${FUTURA_STACK}`;
   dCtx.textAlign = 'center';
   dCtx.textBaseline = 'middle';
   dCtx.fillText('7', 64, 68);
@@ -315,14 +517,24 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   bCtx.fillRect(0, 26, 64, 34);
   const bollardStripe = finalizeTexture(bC, ani, 1, 1);
 
-  // 12. Soft Contact Shadow
-  const [csC, csCtx] = makeCanvas(128, 128);
-  const csGrad = csCtx.createRadialGradient(64, 64, 12, 64, 64, 62);
-  csGrad.addColorStop(0, 'rgba(12,10,8,0.68)');
-  csGrad.addColorStop(0.55, 'rgba(12,10,8,0.32)');
-  csGrad.addColorStop(1, 'rgba(12,10,8,0)');
-  csCtx.fillStyle = csGrad;
-  csCtx.fillRect(0, 0, 128, 128);
+  // 12. Crisp Grounded Car Underbody Contact Shadow (dark chassis umbra + soft penumbra)
+  const [csC, csCtx] = makeCanvas(256, 256);
+  csCtx.clearRect(0, 0, 256, 256);
+  // Outer soft ambient shadow falloff
+  const outerGrad = csCtx.createRadialGradient(128, 128, 36, 128, 128, 124);
+  outerGrad.addColorStop(0, 'rgba(2, 4, 9, 0.78)');
+  outerGrad.addColorStop(0.55, 'rgba(2, 4, 9, 0.44)');
+  outerGrad.addColorStop(0.84, 'rgba(2, 4, 9, 0.12)');
+  outerGrad.addColorStop(1, 'rgba(2, 4, 9, 0)');
+  csCtx.fillStyle = outerGrad;
+  csCtx.fillRect(0, 0, 256, 256);
+  // Crisp inner chassis footprint shadow so wheels and underbody look planted
+  csCtx.save();
+  csCtx.filter = 'blur(12px)';
+  csCtx.fillStyle = 'rgba(2, 4, 9, 0.92)';
+  drawRoundedRectPath(csCtx, 42, 26, 172, 204, 34);
+  csCtx.fill();
+  csCtx.restore();
   const contactShadow = finalizeTexture(csC, 1, 1, 1);
 
   // 13. Gravel Dust Puff
@@ -366,7 +578,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     ctx.textBaseline = 'middle';
     ctx.fillText(nepali, 256, 108);
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 34px "Barlow Condensed", sans-serif';
+    ctx.font = `bold 34px ${FUTURA_STACK}`;
     ctx.fillText(`${english}  ·  ${elev}`, 256, 186);
     const tex = finalizeTexture(c, ani, 1, 1);
     tex.wrapS = THREE.ClampToEdgeWrapping;
@@ -412,7 +624,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   gbCtx.textBaseline = 'middle';
   gbCtx.fillText('स्वागतम् · डाँडागाउँ', 384, 62);
   gbCtx.fillStyle = '#1c1917';
-  gbCtx.font = 'bold 28px "Barlow Condensed", sans-serif';
+  gbCtx.font = `bold 28px ${FUTURA_STACK}`;
   gbCtx.fillText('WELCOME TO DANDAGAUN  ·  DRIVE SAFELY', 384, 114);
   const dandagaunGateBanner = finalizeTexture(gbC, ani, 1, 1);
   dandagaunGateBanner.wrapS = THREE.ClampToEdgeWrapping;
@@ -433,13 +645,13 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   rsCtx.fillStyle = '#f59e0b';
   rsCtx.fillRect(116, 12, 536, 10);
   rsCtx.fillRect(116, 138, 536, 10);
-  rsCtx.font = 'bold 42px "Barlow Condensed", sans-serif';
+  rsCtx.font = `bold 40px ${FUTURA_STACK}`;
   rsCtx.textAlign = 'center';
   rsCtx.textBaseline = 'middle';
-  rsCtx.fillText('DANDA RALLY  ·  STAGE START', 384, 66, 510);
+  rsCtx.fillText('DRIFT RACE NEPAL  ·  STAGE START', 384, 66, 510);
   rsCtx.fillStyle = '#e4e4e7';
-  rsCtx.font = 'bold 23px "Barlow Condensed", sans-serif';
-  rsCtx.fillText('TIMED HILL CLIMB & DOWNHILL SPECIAL', 384, 114, 510);
+  rsCtx.font = `bold 23px ${FUTURA_STACK}`;
+  rsCtx.fillText('TIMED HILL DRIFT & RALLY SPECIAL', 384, 114, 510);
   const rallyStartBanner = finalizeTexture(rsC, ani, 1, 1);
   rallyStartBanner.wrapS = THREE.ClampToEdgeWrapping;
   rallyStartBanner.wrapT = THREE.ClampToEdgeWrapping;
@@ -570,7 +782,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   tbCtx.lineWidth = 2;
   tbCtx.strokeRect(2, 2, 124, 28);
   tbCtx.fillStyle = '#f4f4f5';
-  tbCtx.font = 'bold 19px "Barlow Condensed", sans-serif';
+  tbCtx.font = `bold 19px ${FUTURA_STACK}`;
   tbCtx.textAlign = 'center';
   tbCtx.textBaseline = 'middle';
   tbCtx.fillText('TRUENO', 64, 17);
@@ -718,14 +930,14 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   fnCtx.fillRect(140, 170, 488, 6);
 
   fnCtx.fillStyle = '#fef08a';
-  fnCtx.font = 'italic 900 78px "Barlow Condensed", sans-serif';
+  fnCtx.font = `italic 900 78px ${FUTURA_STACK}`;
   fnCtx.textAlign = 'center';
   fnCtx.textBaseline = 'middle';
   fnCtx.fillText('FINISH', 384, 84, 450);
 
   fnCtx.fillStyle = '#f8fafc';
-  fnCtx.font = 'bold 24px "Barlow Condensed", sans-serif';
-  fnCtx.fillText('DANDA RALLY  ·  CHECKERED LINE', 384, 144, 460);
+  fnCtx.font = `bold 24px ${FUTURA_STACK}`;
+  fnCtx.fillText('DRIFT RACE NEPAL  ·  CHECKERED LINE', 384, 144, 460);
 
   const finishBanner = finalizeTexture(fnC, ani, 1, 1);
   finishBanner.wrapS = THREE.ClampToEdgeWrapping;

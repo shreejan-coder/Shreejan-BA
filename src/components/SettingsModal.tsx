@@ -62,15 +62,15 @@ export function SettingsModal({
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(12, 10, 9, 0.76)' }}
+      style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
       data-testid="settings-modal"
     >
       <div
-        className="w-full max-w-md rounded-lg border border-stone-700 p-5 text-stone-100 max-h-[90vh] overflow-y-auto"
-        style={{ backgroundColor: 'rgba(20, 19, 17, 0.97)' }}
+        className="w-full max-w-md rounded-lg border border-zinc-700 p-5 text-zinc-100 max-h-[90vh] overflow-y-auto"
+        style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
       >
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-stone-800">
           <h2 className="font-display text-2xl font-extrabold italic tracking-wide text-amber-400">
@@ -125,7 +125,7 @@ export function SettingsModal({
           <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
             Time of Day
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Time of Day">
             {TIME_OF_DAY_OPTIONS.map((tod) => {
               const active = career.timeOfDay === tod.id;
               const Icon =
@@ -142,6 +142,8 @@ export function SettingsModal({
                 <button
                   key={tod.id}
                   type="button"
+                  data-testid={`btn-time-${tod.id}`}
+                  aria-pressed={active}
                   onClick={() => onSelectTimeOfDay(tod.id)}
                   className={`flex-1 min-w-[92px] inline-flex items-center justify-center gap-1.5 rounded border py-1.5 px-2 text-xs font-semibold cursor-pointer ${
                     active
@@ -206,6 +208,19 @@ export function SettingsModal({
               className="w-24 accent-amber-400 cursor-pointer"
             />
           </label>
+        </div>
+
+        {/* Keyboard & Gamepad Controls */}
+        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3 text-[11px] leading-relaxed text-stone-300 space-y-1">
+          <div className="font-semibold uppercase tracking-wider text-stone-400 mb-1">
+            Controls & Gamepad
+          </div>
+          <div>
+            <span className="text-amber-300 font-semibold">Keyboard:</span> WASD / Arrows Drive · Space Drift · Shift Nitro · R Recover · Esc Pause
+          </div>
+          <div>
+            <span className="text-amber-300 font-semibold">Controller:</span> Stick Steer · RT/LT Throttle & Brake · A Drift · B/RB Nitro · Y Recover · Start Pause
+          </div>
         </div>
 
         {/* Reset Career */}

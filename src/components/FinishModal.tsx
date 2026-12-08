@@ -32,15 +32,15 @@ export function FinishModal({
   return (
     <div
       className="fixed inset-0 z-20 flex items-center justify-center p-3 sm:p-4"
-      style={{ backgroundColor: 'rgba(12, 10, 9, 0.76)' }}
+      style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Race Results"
       data-testid="finish-modal"
     >
       <div
-        className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-lg border border-stone-700 p-5 sm:p-6 text-stone-100"
-        style={{ backgroundColor: 'rgba(22, 20, 18, 0.97)' }}
+        className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-lg border border-zinc-700 p-5 sm:p-6 text-zinc-100"
+        style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
       >
         {/* Top Meta + Coin Balance */}
         <div className="flex flex-wrap items-center justify-between gap-2">

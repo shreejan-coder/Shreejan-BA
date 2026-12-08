@@ -40,6 +40,8 @@ export type TimeOfDayId = 'auto' | 'morning' | 'afternoon' | 'golden_hour' | 'ni
 
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 
+export type NitroStage = 0 | 1 | 2 | 3;
+
 export type PaceSignType =
   | 'hairpin_left'
   | 'hairpin_right'
@@ -157,6 +159,9 @@ export interface CarState {
   elapsedTime: number;
   finished: boolean;
   recoverFlashTimer: number;
+  nitro: number; // 0..1 Asphalt-style nitro tank
+  nitroActive: boolean;
+  nitroStage: NitroStage;
 }
 
 export interface InputState {
@@ -165,6 +170,10 @@ export interface InputState {
   left: boolean;
   right: boolean;
   handbrake: boolean;
+  nitro?: boolean;
+  steerAmount?: number; // -1 (right) .. +1 (left), analog controller override when defined
+  throttleAmount?: number; // 0..1 analog trigger
+  brakeAmount?: number; // 0..1 analog trigger
 }
 
 export interface RaceResultRecord {
@@ -246,7 +255,6 @@ export interface HudSnapshot {
   totalCheckpoints: number;
   progress: number; // 0..1
   surface: SurfaceType;
-  activePaceNote: { text: string; sign: PaceSignType } | null;
   activeSegmentId: SegmentId;
   carProgressS: number;
   carX: number;
@@ -259,10 +267,10 @@ export interface HudSnapshot {
   totalRacers: number;
   botDifficulty: BotDifficulty;
   raceStandings: BotStandingsEntry[];
-  boostCharges: number;
-  maxBoostCharges: number;
-  boostActive: boolean;
-  boostProgress: number; // 0..1 remaining active boost bar
+  nitro: number; // 0..1
+  nitroActive: boolean;
+  nitroStage: NitroStage;
+  gamepadConnected: boolean;
   perf: PerfStats;
 }
 

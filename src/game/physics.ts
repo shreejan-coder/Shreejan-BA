@@ -1,3 +1,4 @@
+import { NITRO_TIERS } from './nitro';
 import { getRoadSurfaceY } from './terrainHeight';
 import {
   getSampleAtS,
@@ -65,6 +66,9 @@ export function createInitialCarState(track: TrackData, startS = 14.0): CarState
     elapsedTime: 0,
     finished: false,
     recoverFlashTimer: 0,
+    nitro: 0.5,
+    nitroActive: false,
+    nitroStage: 0,
   };
 }
 
@@ -99,6 +103,8 @@ export function recoverCarToSafeRoad(car: CarState, track?: TrackData): void {
   car.surface = safeSample.surface;
   car.offRoadFactor = 0;
   car.recoverFlashTimer = 0.65;
+  car.nitroActive = false;
+  car.nitroStage = 0;
 }
 
 export function stepCarPhysics(
@@ -134,14 +140,17 @@ export function stepCarPhysics(
   const carAccelMult = carPerf?.accelMult ?? 1.0;
   const carTopSpeedMult = carPerf?.topSpeedMult ?? 1.0;
   const carGripMult = carPerf?.gripMult ?? 1.0;
+  const nitroTier = car.nitroActive ? NITRO_TIERS[car.nitroStage] : NITRO_TIERS[0];
 
   const accelMult =
     (gearMod ? gearMod.accelMultiplier : 1.0) *
     carAccelMult *
+    nitroTier.accelMult *
     (botPace ? botPace.accelMult : 1.0);
   const topSpeedMult =
     (gearMod ? gearMod.topSpeedMultiplier : 1.0) *
     carTopSpeedMult *
+    nitroTier.speedMult *
     (botPace ? botPace.topSpeedMult : 1.0);
   const lateralUpgradeMult =
     (tireMod ? tireMod.lateralGripMultiplier : 1.0) *
@@ -206,9 +215,21 @@ export function stepCarPhysics(
   let forwardSpeed = car.vx * fwdX + car.vz * fwdZ;
   let lateralSpeed = car.vx * rightX + car.vz * rightZ;
 
-  // Smooth progressive pedal ramp (prevents harsh digital throttle/brake snap)
-  const throttleTarget = input.throttle ? 1 : 0;
-  const brakeTarget = input.brake ? 1 : 0;
+  // Smooth progressive pedal ramp (supports both digital keys and analog controller triggers)
+  const rawThrottle =
+    input.throttleAmount !== undefined
+      ? clamp(input.throttleAmount, 0, 1)
+      : input.throttle
+        ? 1
+        : 0;
+  const rawBrake =
+    input.brakeAmount !== undefined
+      ? clamp(input.brakeAmount, 0, 1)
+      : input.brake
+        ? 1
+        : 0;
+  const throttleTarget = car.nitroActive ? Math.max(rawThrottle, 0.92) : rawThrottle;
+  const brakeTarget = rawBrake;
   const throttleRate =
     throttleTarget > car.throttle
       ? RALLY_TUNING.throttleRiseRate
@@ -221,7 +242,11 @@ export function stepCarPhysics(
   car.brake = lerp(car.brake, brakeTarget, 1 - Math.exp(-brakeRate * dt));
 
   // Smooth steering ease-in / ease-out + gentle caster self-alignment during slides
-  const steerInput = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+  const digitalSteer = (input.left ? 1 : 0) - (input.right ? 1 : 0);
+  const steerInput =
+    input.steerAmount !== undefined && Math.abs(input.steerAmount) > 0.01
+      ? clamp(input.steerAmount, -1, 1)
+      : digitalSteer;
   const absFwd = Math.abs(forwardSpeed);
   const speedRatio = clamp(absFwd / RALLY_TUNING.steerSpeedRef, 0, 1);
   const maxSteer = lerp(

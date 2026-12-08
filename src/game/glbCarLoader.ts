@@ -182,9 +182,12 @@ export class GlbCarLibrary {
     const orientRoot = new THREE.Group();
     orientRoot.rotation.y = placement.yawOffsetRad;
     orientRoot.add(scalePivot);
-    orientRoot.updateMatrixWorld(true);
 
-    const plateAnchors = findCarPlateAnchors(orientRoot, {
+    const templateRoot = new THREE.Group();
+    templateRoot.add(orientRoot);
+    templateRoot.updateMatrixWorld(true);
+
+    const plateAnchors = findCarPlateAnchors(templateRoot, {
       preferredRearY: spec.plateTargetY.rear,
       preferredFrontY: spec.plateTargetY.front,
       defaultRearZ: placement.scaledLengthZ * 0.49,
@@ -193,7 +196,7 @@ export class GlbCarLibrary {
 
     return {
       spec,
-      template: orientRoot,
+      template: templateRoot,
       scaledLengthZ: placement.scaledLengthZ,
       scaledWidthX: placement.scaledWidthX,
       plateAnchors,

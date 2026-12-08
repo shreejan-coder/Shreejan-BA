@@ -49,7 +49,6 @@ const INITIAL_HUD: HudSnapshot = {
   totalCheckpoints: 7,
   progress: 0,
   surface: 'dry_pavement',
-  activePaceNote: null,
   carProgressS: 14,
   carX: -2220,
   carZ: 1120,
@@ -61,10 +60,10 @@ const INITIAL_HUD: HudSnapshot = {
   totalRacers: 7,
   botDifficulty: 'medium',
   raceStandings: [],
-  boostCharges: 0,
-  maxBoostCharges: 3,
-  boostActive: false,
-  boostProgress: 0,
+  nitro: 0.5,
+  nitroActive: false,
+  nitroStage: 0,
+  gamepadConnected: false,
   perf: {
     fps: 60,
     frameTimeMs: 16.6,
@@ -103,6 +102,10 @@ export default function App() {
 
   const careerRef = useRef(career);
   careerRef.current = career;
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  const focusedCarIdRef = useRef(focusedCarId);
+  focusedCarIdRef.current = focusedCarId;
   const overlayOpenRef = useRef(false);
   overlayOpenRef.current = garageOpen || settingsOpen;
 
@@ -144,11 +147,48 @@ export default function App() {
     setShowPerf((v) => !v);
   }, []);
 
+  const handleGamepadMenuAction = useCallback(
+    (action: 'prev_car' | 'next_car' | 'confirm') => {
+      if (screenRef.current !== 'title' || overlayOpenRef.current) return;
+      if (action === 'confirm') {
+        const eventId = careerRef.current.selectedEvent;
+        if (!careerRef.current.unlockedEvents.includes(eventId)) return;
+        setGarageOpen(false);
+        setSettingsOpen(false);
+        setFinishSummary(null);
+        setFocusedCarId(careerRef.current.selectedGlbCar);
+        engineRef.current?.setPreviewGlbCar(null);
+        updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
+        engineRef.current?.startStage(eventId);
+        return;
+      }
+      const delta = action === 'prev_car' ? -1 : 1;
+      const curIdx = Math.max(
+        0,
+        GLB_CAR_SPECS.findIndex((s) => s.id === focusedCarIdRef.current)
+      );
+      const nextIdx =
+        (curIdx + delta + GLB_CAR_SPECS.length) % GLB_CAR_SPECS.length;
+      const nextSpec = GLB_CAR_SPECS[nextIdx];
+      if (!nextSpec) return;
+      setFocusedCarId(nextSpec.id);
+      focusedCarIdRef.current = nextSpec.id;
+      if (careerRef.current.ownedCars.includes(nextSpec.id)) {
+        engineRef.current?.setPreviewGlbCar(null);
+        updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, nextSpec.id));
+      } else {
+        engineRef.current?.setPreviewGlbCar(nextSpec.id);
+      }
+    },
+    [updateAndSaveCareer]
+  );
+
   const callbacksRef = useRef({
     onHudUpdate: (snapshot: HudSnapshot) => setHud(snapshot),
     onStageFinished: handleStageFinished,
     onScreenChange: (nextScreen: GameScreenState) => setScreen(nextScreen),
     onTogglePerf: handleTogglePerf,
+    onGamepadMenuAction: handleGamepadMenuAction,
     onCarModelsStatusChange: (statuses: GlbCarLoadInfo[]) => {
       setGlbCarStatuses(statuses);
       if (statuses.some((s) => s.status === 'error')) {
@@ -158,6 +198,7 @@ export default function App() {
   });
   callbacksRef.current.onStageFinished = handleStageFinished;
   callbacksRef.current.onTogglePerf = handleTogglePerf;
+  callbacksRef.current.onGamepadMenuAction = handleGamepadMenuAction;
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -200,6 +241,7 @@ export default function App() {
       onStageFinished: (payload) => callbacksRef.current.onStageFinished(payload),
       onScreenChange: (sc) => callbacksRef.current.onScreenChange(sc),
       onTogglePerf: () => callbacksRef.current.onTogglePerf(),
+      onGamepadMenuAction: (act) => callbacksRef.current.onGamepadMenuAction(act),
       onCarModelsStatusChange: (statuses) =>
         callbacksRef.current.onCarModelsStatusChange(statuses),
     });
@@ -478,14 +520,10 @@ export default function App() {
             eventId={career.selectedEvent}
             carName={activeCarSpec.label}
             hud={hud}
-            muted={career.muted}
             showPerf={showPerf}
-            onTogglePerf={handleTogglePerf}
-            onToggleMute={handleToggleMute}
             onPause={() => engineRef.current?.pause()}
-            onRecover={() => engineRef.current?.triggerRecover()}
-            onTriggerBoost={() => engineRef.current?.triggerBoost()}
             onStartNearbyStage={handleStartNearbyStage}
+            onTouchNitro={(active) => engineRef.current?.setTouchNitro(active)}
           />
           {carLoadErrors.length > 0 && !carErrorDismissed && (
             <div
