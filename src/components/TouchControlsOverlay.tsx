@@ -172,30 +172,8 @@ export function TouchControlsOverlay({
           bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
         }}
       >
-        {/* Secondary Action Row: Drift Badge + Nitro Boost */}
-        <div className="flex items-center justify-end gap-3 sm:gap-3.5">
-          <button
-            type="button"
-            tabIndex={-1}
-            data-testid="touch-btn-handbrake"
-            aria-label="Handbrake Drift"
-            onPointerDown={handleActionDown('handbrake')}
-            onPointerUp={handlePointerRelease}
-            onPointerCancel={handlePointerRelease}
-            onContextMenu={(e) => e.preventDefault()}
-            className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
-              activeButtons.handbrake ? 'scale-90 brightness-90' : 'scale-100'
-            }`}
-            style={{ touchAction: 'none' }}
-          >
-            <img
-              src="/assets/controls/btn_drift.png"
-              alt=""
-              draggable={false}
-              className="w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] object-contain pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)]"
-            />
-          </button>
-
+        {/* Secondary Action Row: Nitro Boost (left) + Drift (right) */}
+        <div className="flex items-center justify-end gap-4 sm:gap-5">
           <button
             type="button"
             tabIndex={-1}
@@ -223,10 +201,32 @@ export function TouchControlsOverlay({
             <Flame className="w-4 h-4 shrink-0" />
             <span className="leading-none mt-0.5">NITRO</span>
           </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="touch-btn-handbrake"
+            aria-label="Handbrake Drift"
+            onPointerDown={handleActionDown('handbrake')}
+            onPointerUp={handlePointerRelease}
+            onPointerCancel={handlePointerRelease}
+            onContextMenu={(e) => e.preventDefault()}
+            className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
+              activeButtons.handbrake ? 'scale-90 brightness-90' : 'scale-100'
+            }`}
+            style={{ touchAction: 'none' }}
+          >
+            <img
+              src="/assets/controls/btn_drift.png"
+              alt=""
+              draggable={false}
+              className="w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] object-contain pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)]"
+            />
+          </button>
         </div>
 
-        {/* Primary Pedal Row: Transparent Brake (left of Gas) & Transparent Gas (right) */}
-        <div className="flex items-end justify-end gap-3 sm:gap-4">
+        {/* Primary Pedal Row: Transparent Brake (left of Gas) & Transparent Gas (right) with generous thumb gap */}
+        <div className="flex items-end justify-end gap-6 sm:gap-8">
           <button
             type="button"
             tabIndex={-1}

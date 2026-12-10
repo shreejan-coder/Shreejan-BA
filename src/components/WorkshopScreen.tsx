@@ -172,7 +172,7 @@ export function WorkshopScreen({
       <header
         className={`w-full safe-px flex items-center justify-between ${
           compactLandscape
-            ? 'pt-1.5 pb-1 gap-1.5 flex-wrap sm:flex-nowrap shrink-0'
+            ? 'pt-1 pb-1 gap-1 flex-nowrap shrink-0'
             : 'safe-pt pb-3 flex-wrap gap-2.5 sm:gap-3'
         }`}
         style={{
@@ -183,14 +183,14 @@ export function WorkshopScreen({
         <div
           className={`pointer-events-auto flex items-center min-w-0 ${
             compactLandscape
-              ? 'gap-1.5 sm:gap-2 flex-nowrap'
+              ? 'gap-1 sm:gap-2 flex-nowrap'
               : 'flex-wrap gap-2 sm:gap-3'
           }`}
         >
           <h1
             className={`font-display font-extrabold italic tracking-wide text-amber-400 leading-none pr-0.5 whitespace-nowrap ${
               compactLandscape
-                ? 'text-sm sm:text-lg'
+                ? 'text-[13px] sm:text-base md:text-lg'
                 : 'text-xl sm:text-3xl md:text-4xl pr-1'
             }`}
             style={{ textShadow: '0 3px 14px rgba(0, 0, 0, 0.9)' }}
@@ -213,11 +213,11 @@ export function WorkshopScreen({
               title={`Full Garage (${career.ownedCars.length}/${GLB_CAR_SPECS.length} owned)`}
               className={`inline-flex items-center gap-1 rounded font-bold uppercase tracking-wider text-zinc-100 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer ${
                 compactLandscape
-                  ? 'min-h-[32px] px-2 py-0.5 text-[11px]'
+                  ? 'min-h-[30px] px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px]'
                   : 'min-h-[38px] gap-1.5 px-2.5 py-1 text-xs'
               }`}
             >
-              <ShoppingCart className="w-3.5 h-3.5 text-amber-400" />
+              <ShoppingCart className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>Garage</span>
             </button>
             <button
@@ -228,11 +228,11 @@ export function WorkshopScreen({
               title="Host or Join an Online Multiplayer Lobby"
               className={`inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-400/15 font-bold uppercase tracking-wider text-amber-200 hover:bg-amber-400 hover:text-zinc-950 transition-colors cursor-pointer ${
                 compactLandscape
-                  ? 'min-h-[32px] px-2 py-0.5 text-[11px]'
+                  ? 'min-h-[30px] px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px]'
                   : 'min-h-[38px] gap-1.5 px-2.5 py-1 text-xs'
               }`}
             >
-              <Users className="w-3.5 h-3.5" />
+              <Users className="w-3.5 h-3.5 shrink-0" />
               <span>{compactLandscape ? 'Multi' : 'Multiplayer'}</span>
             </button>
             <button
@@ -241,7 +241,7 @@ export function WorkshopScreen({
               aria-label={career.muted ? 'Unmute audio' : 'Mute audio'}
               title={career.muted ? 'Unmute audio' : 'Mute audio'}
               className={`inline-flex items-center justify-center rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer ${
-                compactLandscape ? 'min-w-[32px] min-h-[32px]' : 'min-w-[38px] min-h-[38px]'
+                compactLandscape ? 'min-w-[30px] min-h-[30px]' : 'min-w-[38px] min-h-[38px]'
               }`}
             >
               {career.muted ? (
@@ -257,7 +257,7 @@ export function WorkshopScreen({
               aria-label="Settings"
               title="Settings, Time of Day & Career Reset"
               className={`inline-flex items-center justify-center rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer ${
-                compactLandscape ? 'min-w-[32px] min-h-[32px]' : 'min-w-[38px] min-h-[38px]'
+                compactLandscape ? 'min-w-[30px] min-h-[30px]' : 'min-w-[38px] min-h-[38px]'
               }`}
             >
               <Settings className="w-4 h-4" />
@@ -271,7 +271,7 @@ export function WorkshopScreen({
                 title={fullscreenActive ? 'Exit Fullscreen' : 'Enter Fullscreen Landscape'}
                 className={`inline-flex items-center gap-1 rounded font-bold uppercase tracking-wider text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap ${
                   compactLandscape
-                    ? 'min-h-[32px] px-2 py-0.5 text-[10px]'
+                    ? 'min-h-[30px] px-1.5 py-0.5 text-[10px]'
                     : 'min-h-[38px] px-2 py-1 text-[11px]'
                 }`}
               >
@@ -280,19 +280,21 @@ export function WorkshopScreen({
                 ) : (
                   <Maximize2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 )}
-                <span>{fullscreenActive ? 'Exit Full' : 'Fullscreen'}</span>
+                <span className={compactLandscape ? 'hidden md:inline' : ''}>
+                  {fullscreenActive ? 'Exit Full' : 'Fullscreen'}
+                </span>
               </button>
             )}
           </div>
         </div>
 
         {/* Account Sign-In / Profile + Prominent Gold Coins Balance */}
-        <div className="flex flex-col items-end gap-1.5 ml-auto">
-          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-col items-end gap-1 ml-auto shrink-0">
+          <div className="pointer-events-auto flex items-center justify-end gap-1.5 sm:gap-2">
             {authUser ? (
               <div
                 data-testid="account-profile-badge"
-                className="inline-flex items-center gap-2 rounded-md border border-zinc-700/90 px-2.5 py-1.5 text-xs shadow-lg"
+                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700/90 px-2 py-1 text-xs shadow-lg"
                 style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
               >
                 {authUser.photoUrl ? (
@@ -300,14 +302,14 @@ export function WorkshopScreen({
                     src={authUser.photoUrl}
                     alt={authUser.displayName}
                     referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full object-cover border border-amber-400/60 shrink-0"
+                    className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover border border-amber-400/60 shrink-0"
                   />
                 ) : (
-                  <span className="w-6 h-6 rounded-full bg-amber-400/20 border border-amber-400/60 text-amber-300 font-bold text-[11px] inline-flex items-center justify-center shrink-0">
+                  <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-amber-400/20 border border-amber-400/60 text-amber-300 font-bold text-[10px] sm:text-[11px] inline-flex items-center justify-center shrink-0">
                     {authUser.displayName.charAt(0).toUpperCase()}
                   </span>
                 )}
-                <div className="hidden sm:flex flex-col leading-tight max-w-[130px]">
+                <div className="hidden md:flex flex-col leading-tight max-w-[130px]">
                   <span className="font-bold text-zinc-100 truncate">
                     {authUser.displayName}
                   </span>
@@ -322,7 +324,7 @@ export function WorkshopScreen({
                   onClick={onSignOut}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="min-h-[32px] inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 hover:text-amber-300 cursor-pointer"
+                  className="min-h-[28px] sm:min-h-[32px] inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-zinc-200 hover:text-amber-300 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span className="hidden md:inline">Sign Out</span>
@@ -339,10 +341,10 @@ export function WorkshopScreen({
                     ? 'Sign in with Google to save progress & play online'
                     : 'Firebase configuration needed for Google Sign-In'
                 }
-                className={`inline-flex items-center gap-1.5 rounded-md border border-zinc-600/90 hover:border-amber-400 font-bold uppercase tracking-wider text-zinc-100 hover:text-amber-300 shadow-lg transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 rounded-md border border-zinc-600/90 hover:border-amber-400 font-bold uppercase tracking-wider text-zinc-100 hover:text-amber-300 shadow-lg transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
                   compactLandscape
-                    ? 'min-h-[32px] px-2.5 py-1 text-[11px]'
-                    : 'min-h-[42px] px-3 py-1.5 text-xs'
+                    ? 'min-h-[30px] px-2 py-0.5 text-[10px]'
+                    : 'min-h-[42px] gap-1.5 px-3 py-1.5 text-xs'
                 }`}
                 style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
               >
@@ -353,8 +355,8 @@ export function WorkshopScreen({
 
             <div
               data-testid="workshop-coin-balance"
-              className={`inline-flex items-center gap-1.5 rounded-md border border-amber-400/75 shadow-xl whitespace-nowrap ${
-                compactLandscape ? 'px-2.5 py-1' : 'gap-2 px-3 sm:px-4 py-1.5 sm:py-2'
+              className={`inline-flex items-center gap-1 rounded-md border border-amber-400/75 shadow-xl whitespace-nowrap ${
+                compactLandscape ? 'px-2 py-0.5 min-h-[30px]' : 'gap-2 px-3 sm:px-4 py-1.5 sm:py-2'
               }`}
               style={{
                 background:
@@ -362,17 +364,17 @@ export function WorkshopScreen({
               }}
             >
               <Coins
-                className={`${compactLandscape ? 'w-4 h-4' : 'w-5 h-5 sm:w-6 sm:h-6'} text-amber-400 shrink-0`}
+                className={`${compactLandscape ? 'w-3.5 h-3.5' : 'w-5 h-5 sm:w-6 sm:h-6'} text-amber-400 shrink-0`}
               />
               <div className="flex items-baseline gap-1 font-mono-tabular">
                 <span
                   className={`font-extrabold text-amber-300 leading-none ${
-                    compactLandscape ? 'text-sm sm:text-base' : 'text-lg sm:text-2xl'
+                    compactLandscape ? 'text-xs sm:text-sm' : 'text-lg sm:text-2xl'
                   }`}
                 >
                   {career.coins}
                 </span>
-                <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85">
+                <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85">
                   Coins
                 </span>
               </div>
@@ -469,7 +471,7 @@ export function WorkshopScreen({
         {/* Left Column: Car Name + 4 Non-NOS Stat Bars + Inline Select/Buy */}
         <div
           className={`flex flex-col justify-center shrink-0 z-10 ${
-            compactLandscape ? 'w-[170px] sm:w-[206px] gap-1' : 'w-full lg:w-[306px] gap-2 justify-between'
+            compactLandscape ? 'w-[158px] sm:w-[186px] md:w-[210px] gap-1' : 'w-full lg:w-[306px] gap-2 justify-between'
           }`}
         >
           <div
@@ -682,7 +684,7 @@ export function WorkshopScreen({
         {/* Right Column: Compact Locations + Difficulty + RACE & Free Roam CTAs */}
         <div
           className={`flex flex-col justify-center shrink-0 z-10 ${
-            compactLandscape ? 'w-[178px] sm:w-[214px] gap-1' : 'w-full lg:w-[290px] gap-2 justify-between'
+            compactLandscape ? 'w-[164px] sm:w-[194px] md:w-[218px] gap-1' : 'w-full lg:w-[290px] gap-2 justify-between'
           }`}
         >
           <div
@@ -892,7 +894,7 @@ export function WorkshopScreen({
                     }
                   }}
                   className={`relative shrink-0 lg:shrink text-left rounded border transition-all cursor-pointer overflow-hidden ${
-                    compactLandscape ? 'min-w-[94px] sm:min-w-[108px]' : 'min-w-[122px] lg:min-w-0'
+                    compactLandscape ? 'min-w-[86px] sm:min-w-[102px]' : 'min-w-[122px] lg:min-w-0'
                   } ${
                     focused
                       ? isErr

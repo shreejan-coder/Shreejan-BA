@@ -73,7 +73,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center p-2.5 sm:p-4 safe-pt safe-pb safe-px"
       style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)' }}
       role="dialog"
       aria-modal="true"
@@ -81,11 +81,11 @@ export function SettingsModal({
       data-testid="settings-modal"
     >
       <div
-        className="w-full max-w-md rounded-lg border border-zinc-700 p-5 text-zinc-100 max-h-[90dvh] overflow-y-auto"
+        className="w-full max-w-md sm:max-w-2xl rounded-lg border border-zinc-700 p-3.5 sm:p-5 text-zinc-100 max-h-[94dvh] overflow-y-auto"
         style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
       >
-        <div className="flex items-center justify-between gap-3 pb-3 border-b border-stone-800">
-          <h2 className="font-display text-2xl font-extrabold italic tracking-wide text-amber-400">
+        <div className="flex items-center justify-between gap-3 pb-2.5 border-b border-stone-800">
+          <h2 className="font-display text-xl sm:text-2xl font-extrabold italic tracking-wide text-amber-400">
             SETTINGS
           </h2>
           <button
@@ -93,199 +93,210 @@ export function SettingsModal({
             data-testid="settings-btn-close"
             onClick={onClose}
             aria-label="Close settings"
-            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-200 cursor-pointer"
+            className="min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] inline-flex items-center justify-center rounded border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-200 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Career Summary */}
-        <div className="mt-4 rounded-md border border-stone-800 bg-stone-900/80 p-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold uppercase tracking-wider text-stone-400">
-              Career Summary
-            </span>
-            <span className="inline-flex items-center gap-1 font-mono-tabular font-bold text-amber-300">
-              <Coins className="w-3.5 h-3.5" />
-              {career.coins} Coins
-            </span>
-          </div>
-          <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
-            <div className="rounded bg-stone-950/70 px-2 py-1.5 border border-stone-800/80">
-              <div className="text-stone-400 text-[10px]">Cars</div>
-              <div className="font-mono-tabular font-bold text-stone-100 mt-0.5">
-                {career.ownedCars.length}/{GLB_CAR_SPECS.length}
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 items-start">
+          {/* Left Column: Career Summary, Time of Day & Audio */}
+          <div className="space-y-2.5">
+            {/* Career Summary */}
+            <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 sm:p-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold uppercase tracking-wider text-stone-400">
+                  Career Summary
+                </span>
+                <span className="inline-flex items-center gap-1 font-mono-tabular font-bold text-amber-300">
+                  <Coins className="w-3.5 h-3.5" />
+                  {career.coins} Coins
+                </span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-1.5 sm:gap-2 text-center text-xs">
+                <div className="rounded bg-stone-950/70 px-1.5 py-1 border border-stone-800/80">
+                  <div className="text-stone-400 text-[10px]">Cars</div>
+                  <div className="font-mono-tabular font-bold text-stone-100 mt-0.5">
+                    {career.ownedCars.length}/{GLB_CAR_SPECS.length}
+                  </div>
+                </div>
+                <div className="rounded bg-stone-950/70 px-1.5 py-1 border border-stone-800/80">
+                  <div className="text-stone-400 text-[10px]">Locations</div>
+                  <div className="font-mono-tabular font-bold text-stone-100 mt-0.5">
+                    {career.unlockedEvents.length}/{EVENTS_META.length}
+                  </div>
+                </div>
+                <div className="rounded bg-stone-950/70 px-1.5 py-1 border border-stone-800/80">
+                  <div className="text-stone-400 text-[10px]">Wins</div>
+                  <div className="font-mono-tabular font-bold text-emerald-300 mt-0.5">
+                    {career.wonEvents.length}/{EVENTS_META.length}
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="rounded bg-stone-950/70 px-2 py-1.5 border border-stone-800/80">
-              <div className="text-stone-400 text-[10px]">Locations</div>
-              <div className="font-mono-tabular font-bold text-stone-100 mt-0.5">
-                {career.unlockedEvents.length}/{EVENTS_META.length}
+
+            {/* Time of Day */}
+            <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 sm:p-3">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                Time of Day
+              </div>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Time of Day">
+                {TIME_OF_DAY_OPTIONS.map((tod) => {
+                  const active = career.timeOfDay === tod.id;
+                  const Icon =
+                    tod.id === 'auto'
+                      ? Clock
+                      : tod.id === 'morning'
+                        ? Sunrise
+                        : tod.id === 'afternoon'
+                          ? Sun
+                          : tod.id === 'golden_hour'
+                            ? Sunset
+                            : Moon;
+                  return (
+                    <button
+                      key={tod.id}
+                      type="button"
+                      data-testid={`btn-time-${tod.id}`}
+                      aria-pressed={active}
+                      onClick={() => onSelectTimeOfDay(tod.id)}
+                      className={`flex-1 min-w-[84px] min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded border py-1 px-2 text-xs font-semibold cursor-pointer ${
+                        active
+                          ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                          : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{tod.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-            <div className="rounded bg-stone-950/70 px-2 py-1.5 border border-stone-800/80">
-              <div className="text-stone-400 text-[10px]">Wins</div>
-              <div className="font-mono-tabular font-bold text-emerald-300 mt-0.5">
-                {career.wonEvents.length}/{EVENTS_META.length}
-              </div>
+
+            {/* Audio */}
+            <div className="flex items-center justify-between gap-2 rounded-md border border-stone-800 bg-stone-900/80 px-2.5 sm:px-3 py-2">
+              <button
+                type="button"
+                onClick={onToggleMute}
+                className="min-h-[36px] inline-flex items-center gap-2 text-xs font-medium text-stone-200 hover:text-amber-300 cursor-pointer"
+              >
+                {career.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                <span>{career.muted ? 'Muted' : 'Sound On'}</span>
+              </button>
+              <label className="flex items-center gap-2 text-xs text-stone-300">
+                <span>Volume</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={career.muted ? 0 : career.effectsVolume}
+                  onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
+                  aria-label="Effects volume"
+                  className="w-24 accent-amber-400 cursor-pointer"
+                />
+              </label>
             </div>
           </div>
-        </div>
 
-        {/* Time of Day */}
-        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
-            Time of Day
-          </div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Time of Day">
-            {TIME_OF_DAY_OPTIONS.map((tod) => {
-              const active = career.timeOfDay === tod.id;
-              const Icon =
-                tod.id === 'auto'
-                  ? Clock
-                  : tod.id === 'morning'
-                    ? Sunrise
-                    : tod.id === 'afternoon'
-                      ? Sun
-                      : tod.id === 'golden_hour'
-                        ? Sunset
-                        : Moon;
-              return (
-                <button
-                  key={tod.id}
-                  type="button"
-                  data-testid={`btn-time-${tod.id}`}
-                  aria-pressed={active}
-                  onClick={() => onSelectTimeOfDay(tod.id)}
-                  className={`flex-1 min-w-[92px] inline-flex items-center justify-center gap-1.5 rounded border py-1.5 px-2 text-xs font-semibold cursor-pointer ${
-                    active
-                      ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+          {/* Right Column: Difficulty, Camera View & Controls */}
+          <div className="space-y-2.5">
+            {/* Bot Difficulty */}
+            <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 sm:p-3">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                Bot Difficulty
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['easy', 'medium', 'hard'] as BotDifficulty[]).map((diff) => {
+                  const active = career.botDifficulty === diff;
+                  return (
+                    <button
+                      key={diff}
+                      type="button"
+                      onClick={() => onSelectDifficulty(diff)}
+                      className={`min-h-[36px] rounded border py-1 text-xs font-semibold capitalize cursor-pointer ${
+                        active
+                          ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                          : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                      }`}
+                    >
+                      {diff}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Camera View */}
+            <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 sm:p-3">
+              <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
+                <span className="inline-flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Camera View</span>
+                </span>
+                <span className="text-[10px] text-stone-500">C / Xbox Y</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Camera View">
+                {CAMERA_OPTIONS.map((cam) => {
+                  const active = career.cameraMode === cam.id;
+                  return (
+                    <button
+                      key={cam.id}
+                      type="button"
+                      data-testid={`btn-camera-${cam.id}`}
+                      aria-pressed={active}
+                      onClick={() => onSelectCameraMode(cam.id)}
+                      className={`min-h-[36px] rounded border py-1 text-xs font-semibold cursor-pointer ${
+                        active
+                          ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                          : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                      }`}
+                    >
+                      {cam.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Keyboard & Xbox Controller Controls */}
+            <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 sm:p-3 text-[11px] leading-relaxed text-stone-300 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold uppercase tracking-wider text-stone-400">
+                  Controls
+                </span>
+                <span
+                  data-testid="settings-gamepad-status"
+                  className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
+                    gamepadConnected
+                      ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                      : 'border-stone-700 bg-stone-950/60 text-stone-400'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tod.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Bot Difficulty */}
-        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
-            Bot Difficulty
-          </div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['easy', 'medium', 'hard'] as BotDifficulty[]).map((diff) => {
-              const active = career.botDifficulty === diff;
-              return (
-                <button
-                  key={diff}
-                  type="button"
-                  onClick={() => onSelectDifficulty(diff)}
-                  className={`rounded border py-1.5 text-xs font-semibold capitalize cursor-pointer ${
-                    active
-                      ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
-                  }`}
-                >
-                  {diff}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Camera View */}
-        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3">
-          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
-            <span className="inline-flex items-center gap-1.5">
-              <Camera className="w-3.5 h-3.5 text-amber-300" />
-              <span>Camera View</span>
-            </span>
-            <span className="text-[10px] text-stone-500">C / Xbox Y</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Camera View">
-            {CAMERA_OPTIONS.map((cam) => {
-              const active = career.cameraMode === cam.id;
-              return (
-                <button
-                  key={cam.id}
-                  type="button"
-                  data-testid={`btn-camera-${cam.id}`}
-                  aria-pressed={active}
-                  onClick={() => onSelectCameraMode(cam.id)}
-                  className={`rounded border py-1.5 text-xs font-semibold cursor-pointer ${
-                    active
-                      ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
-                  }`}
-                >
-                  {cam.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Audio */}
-        <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-stone-800 bg-stone-900/80 px-3 py-2.5">
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className="inline-flex items-center gap-2 text-xs font-medium text-stone-200 hover:text-amber-300 cursor-pointer"
-          >
-            {career.muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            <span>{career.muted ? 'Muted' : 'Sound On'}</span>
-          </button>
-          <label className="flex items-center gap-2 text-xs text-stone-300">
-            <span>Volume</span>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={career.muted ? 0 : career.effectsVolume}
-              onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
-              aria-label="Effects volume"
-              className="w-24 accent-amber-400 cursor-pointer"
-            />
-          </label>
-        </div>
-
-        {/* Keyboard & Xbox Controller Controls */}
-        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3 text-[11px] leading-relaxed text-stone-300 space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold uppercase tracking-wider text-stone-400">
-              Controls & Xbox Controller
-            </span>
-            <span
-              data-testid="settings-gamepad-status"
-              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
-                gamepadConnected
-                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
-                  : 'border-stone-700 bg-stone-950/60 text-stone-400'
-              }`}
-            >
-              <Gamepad2 className="w-3 h-3" />
-              <span>{gamepadConnected ? 'Connected' : 'Ready (Plug & Play)'}</span>
-            </span>
-          </div>
-          <div>
-            <span className="text-amber-300 font-semibold">Keyboard:</span> WASD / Arrows Drive · Space Handbrake · Shift Nitro · C Camera · R Recover · Esc Pause
-          </div>
-          <div>
-            <span className="text-amber-300 font-semibold">Xbox Controller:</span> Left Stick / D-Pad Steer · R2 Accelerate · L2 Brake / Back · A Boost · X / B Handbrake · Y Camera · Menu Pause
+                  <Gamepad2 className="w-3 h-3" />
+                  <span>{gamepadConnected ? 'Connected' : 'Controller Ready'}</span>
+                </span>
+              </div>
+              <div>
+                <span className="text-amber-300 font-semibold">Touch:</span> Left Steer · Right Gas / Brake / Nitro / Drift
+              </div>
+              <div>
+                <span className="text-amber-300 font-semibold">Keys:</span> WASD/Arrows · Space Drift · Shift Nitro · C Cam
+              </div>
+              <div>
+                <span className="text-amber-300 font-semibold">Xbox:</span> Stick Steer · R2/L2 Gas/Brake · A Nitro · X/B Drift
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Reset Career */}
-        <div className="mt-4 pt-4 border-t border-stone-800">
+        <div className="mt-3 pt-3 border-t border-stone-800">
           {resetMessage && (
             <div
               data-testid="settings-reset-done"
-              className="mb-3 rounded border border-emerald-500/60 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200"
+              className="mb-2.5 rounded border border-emerald-500/60 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200"
             >
               {resetMessage}
             </div>
@@ -294,7 +305,7 @@ export function SettingsModal({
           {confirmReset ? (
             <div
               data-testid="reset-career-confirm"
-              className="rounded-md border border-red-500/70 bg-red-950/40 p-3 space-y-2.5"
+              className="rounded-md border border-red-500/70 bg-red-950/40 p-2.5 sm:p-3 space-y-2"
             >
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-red-300">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -308,7 +319,7 @@ export function SettingsModal({
                   type="button"
                   data-testid="btn-confirm-reset-career"
                   onClick={handleConfirmReset}
-                  className="rounded bg-red-600 hover:bg-red-500 text-white font-bold text-xs py-2 cursor-pointer"
+                  className="min-h-[40px] rounded bg-red-600 hover:bg-red-500 text-white font-bold text-xs py-2 cursor-pointer"
                 >
                   Confirm Reset
                 </button>
@@ -316,7 +327,7 @@ export function SettingsModal({
                   type="button"
                   data-testid="btn-cancel-reset-career"
                   onClick={() => setConfirmReset(false)}
-                  className="rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-200 font-semibold text-xs py-2 cursor-pointer"
+                  className="min-h-[40px] rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-200 font-semibold text-xs py-2 cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -330,7 +341,7 @@ export function SettingsModal({
                 setResetMessage(null);
                 setConfirmReset(true);
               }}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-red-700/80 bg-red-950/40 hover:bg-red-900/60 text-red-200 font-semibold text-xs py-2.5 cursor-pointer"
+              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-md border border-red-700/80 bg-red-950/40 hover:bg-red-900/60 text-red-200 font-semibold text-xs py-2 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Career Progress</span>

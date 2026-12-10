@@ -58,6 +58,9 @@ function createBrickWallTexture(maxAnisotropy: number): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3.2, 1.4);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   tex.anisotropy = Math.min(8, maxAnisotropy);
   return tex;
 }
@@ -83,34 +86,23 @@ function createShowroomFloorTexture(maxAnisotropy: number): THREE.CanvasTexture 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  let seed = 9001;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 0; i < 2400; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 1 + rand() * 3.2;
-    const light = rand() > 0.5;
-    ctx.fillStyle = light ? 'rgba(200, 220, 245, 0.025)' : 'rgba(6, 9, 14, 0.06)';
-    ctx.fillRect(x, y, r, r);
-  }
-
   ctx.strokeStyle = 'rgba(250, 204, 21, 0.24)';
   ctx.lineWidth = 4;
   ctx.strokeRect(108, 92, size - 216, size - 184);
 
   const sheenGrad = ctx.createLinearGradient(size * 0.2, 0, size * 0.85, size);
   sheenGrad.addColorStop(0, 'rgba(180, 215, 255, 0)');
-  sheenGrad.addColorStop(0.45, 'rgba(180, 215, 255, 0.045)');
-  sheenGrad.addColorStop(0.65, 'rgba(180, 215, 255, 0.02)');
+  sheenGrad.addColorStop(0.45, 'rgba(180, 215, 255, 0.055)');
+  sheenGrad.addColorStop(0.65, 'rgba(180, 215, 255, 0.025)');
   sheenGrad.addColorStop(1, 'rgba(180, 215, 255, 0)');
   ctx.fillStyle = sheenGrad;
   ctx.fillRect(0, 0, size, size);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
   tex.anisotropy = Math.min(8, maxAnisotropy);
   return tex;
 }

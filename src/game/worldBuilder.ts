@@ -82,12 +82,13 @@ function placeOnSample(
 export function buildHighlandsWorld(
   textures: ProceduralTextureSet,
   career: CareerState,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  isMobilePerf = false
 ): BuiltWorld {
   const root = new THREE.Group();
   const disposables: { dispose: () => void }[] = [];
 
-  const chunkManager = new ChunkManager(textures, career, isSoftwareGl);
+  const chunkManager = new ChunkManager(textures, career, isSoftwareGl, isMobilePerf);
   root.add(chunkManager.root);
 
   const allSegments = getAllSegments();

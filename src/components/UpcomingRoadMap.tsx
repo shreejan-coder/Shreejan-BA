@@ -24,7 +24,7 @@ interface UpcomingRoadMapProps {
 }
 
 const DEFAULT_RADAR_SIZE = 176;
-const COMPACT_RADAR_SIZE = 88;
+const COMPACT_RADAR_SIZE = 58;
 // Only ~180m local neighborhood radius is visible at once (car-centered racing GPS)
 const RADAR_RANGE_METERS = 180;
 
@@ -41,14 +41,13 @@ export function UpcomingRoadMap({
   carZ,
   carYaw,
   checkpointIndex = 0,
-  nearbyStartEvent = null,
   raceStandings = [],
   compact = false,
 }: UpcomingRoadMapProps) {
   const RADAR_SIZE = compact ? COMPACT_RADAR_SIZE : DEFAULT_RADAR_SIZE;
   const RADAR_CENTER = RADAR_SIZE / 2;
-  const RADAR_RADIUS = compact ? 39 : 79;
-  const NORTH_RING_RADIUS = compact ? 41 : 81;
+  const RADAR_RADIUS = compact ? 25 : 79;
+  const NORTH_RING_RADIUS = compact ? 27 : 81;
   const PX_PER_METER = RADAR_RADIUS / RADAR_RANGE_METERS;
   const clipId = useId();
 
@@ -112,7 +111,7 @@ export function UpcomingRoadMap({
 
   const northPos = getRadarNorthPosition(carYaw, RADAR_CENTER, RADAR_CENTER, NORTH_RING_RADIUS);
 
-  // Determine active target waypoint (next gate / finish in timed mode, or current/nearby stage in free roam)
+  // Determine active target waypoint (next gate / finish in timed mode)
   const nextCheckpointIdx = Math.min(
     Math.max(0, checkpointIndex),
     Math.max(0, eventCheckpoints.length - 1)
@@ -129,22 +128,16 @@ export function UpcomingRoadMap({
         centerY: RADAR_CENTER,
         radarRadiusPx: RADAR_RADIUS,
         radarRangeMeters: RADAR_RANGE_METERS,
-        clampInsetPx: 8,
+        clampInsetPx: compact ? 5 : 8,
       })
     : null;
 
-  // In timed mode show stage leg or distance to Finish (never GATE); in Free Roam show road/nearby start
-  const activeStageSeg = getSegmentData(activeSegmentId);
-  let targetLabel = activeStageSeg.name.toUpperCase();
+  // Numeric waypoint distance only (never display map/stage names inside the race)
+  let targetLabel = '';
   if (!freeRoam && nextTargetProjected && nextCheckpoint) {
     targetLabel = nextCheckpoint.isFinish
       ? `FINISH · ${formatRadarDistance(nextTargetProjected.distMeters)}`
-      : `${activeStageSeg.name.toUpperCase()} · ${formatRadarDistance(nextTargetProjected.distMeters)}`;
-  } else if (freeRoam && nearbyStartEvent) {
-    const nearMeta = EVENTS_META.find((e) => e.id === nearbyStartEvent);
-    if (nearMeta) {
-      targetLabel = `${nearMeta.name.toUpperCase()} START`;
-    }
+      : formatRadarDistance(nextTargetProjected.distMeters);
   }
 
   return (
@@ -154,12 +147,14 @@ export function UpcomingRoadMap({
       data-testid="hud-minimap"
     >
       <div
-        className="relative rounded-full p-1 border-2 border-stone-500/80 shadow-xl"
+        className={`relative rounded-full shadow-lg ${
+          compact ? 'p-[2px] border border-stone-400/75' : 'p-1 border-2 border-stone-500/80 shadow-xl'
+        }`}
         style={{
-          width: `${RADAR_SIZE + 8}px`,
-          height: `${RADAR_SIZE + 8}px`,
-          backgroundColor: 'rgba(14, 15, 18, 0.92)',
-          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6), inset 0 0 18px rgba(0, 0, 0, 0.65)',
+          width: `${RADAR_SIZE + (compact ? 4 : 8)}px`,
+          height: `${RADAR_SIZE + (compact ? 4 : 8)}px`,
+          backgroundColor: 'rgba(14, 15, 18, 0.86)',
+          boxShadow: '0 6px 18px rgba(0, 0, 0, 0.55)',
         }}
       >
         <svg
@@ -399,10 +394,10 @@ export function UpcomingRoadMap({
             {/* Center Player GPS Arrow (always fixed heading UP) */}
             <g transform={`translate(${RADAR_CENTER}, ${RADAR_CENTER})`}>
               <polygon
-                points="0,-8.5 -5.6,5.8 0,3 5.6,5.8"
+                points={compact ? '0,-6 -4,4 0,2 4,4' : '0,-8.5 -5.6,5.8 0,3 5.6,5.8'}
                 fill="#ffffff"
                 stroke="#0f172a"
-                strokeWidth="1.5"
+                strokeWidth={compact ? '1.1' : '1.5'}
                 strokeLinejoin="round"
               />
             </g>
@@ -420,14 +415,19 @@ export function UpcomingRoadMap({
 
           {/* Rotating North (N) compass indicator on outer rim */}
           <g transform={`translate(${northPos.x.toFixed(1)}, ${northPos.y.toFixed(1)})`}>
-            <circle r="7.5" fill="#dc2626" stroke="#18181b" strokeWidth="1.4" />
+            <circle
+              r={compact ? 5.5 : 7.5}
+              fill="#dc2626"
+              stroke="#18181b"
+              strokeWidth={compact ? '1' : '1.4'}
+            />
             <text
               x="0"
-              y="0.8"
+              y="0.6"
               textAnchor="middle"
               dominantBaseline="central"
               fill="#ffffff"
-              fontSize="8.5"
+              fontSize={compact ? '6.5' : '8.5'}
               fontWeight="800"
               fontFamily="Futura, 'Century Gothic', 'Avenir Next', sans-serif"
             >
@@ -437,14 +437,16 @@ export function UpcomingRoadMap({
         </svg>
       </div>
 
-      {/* Compact GPS target / segment readout tucked below the circular bezel */}
-      <div
-        data-testid="hud-minimap-caption"
-        className="-mt-2.5 z-10 rounded-full border border-stone-600/80 px-2.5 py-0.5 font-display text-[10px] font-extrabold tracking-wider uppercase text-amber-300 tabular-nums shadow"
-        style={{ backgroundColor: 'rgba(18, 19, 22, 0.95)' }}
-      >
-        {targetLabel}
-      </div>
+      {/* Box-free numeric GPS target distance below radar */}
+      {targetLabel && (
+        <div
+          data-testid="hud-minimap-caption"
+          className="mt-0.5 z-10 font-display text-[10px] font-extrabold tracking-wider uppercase text-amber-300 tabular-nums"
+          style={{ textShadow: '0 2px 6px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.85)' }}
+        >
+          {targetLabel}
+        </div>
+      )}
     </div>
   );
 }

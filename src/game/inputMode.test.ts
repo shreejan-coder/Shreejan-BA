@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeRenderResolution,
   computeSteerAmountFromPad,
   MultiTouchInputState,
   shouldRequireLandscape,
@@ -211,4 +212,66 @@ test('computeSteerAmountFromPad maps left edge to +1, right edge to -1, center t
   assert.equal(computeSteerAmountFromPad(10, 10, 160), 1);
   assert.equal(computeSteerAmountFromPad(170, 10, 160), -1);
   assert.equal(computeSteerAmountFromPad(90, 10, 160), 0);
+});
+
+test('computeRenderResolution targets 1920x1080 across desktop and mobile while preserving software-GL fast path', () => {
+  // Desktop 16:9 (1280x720) -> exact 1920x1080
+  const desktop = computeRenderResolution({
+    cssWidth: 1280,
+    cssHeight: 720,
+    devicePixelRatio: 1,
+    isSoftwareGl: false,
+  });
+  assert.equal(desktop.renderWidth, 1920);
+  assert.equal(desktop.renderHeight, 1080);
+
+  // Phone landscape (844x390) -> crisp 1920 wide within 1080 height ceiling
+  const phoneLandscape = computeRenderResolution({
+    cssWidth: 844,
+    cssHeight: 390,
+    devicePixelRatio: 3,
+    isSoftwareGl: false,
+  });
+  assert.equal(phoneLandscape.renderWidth, 1920);
+  assert.ok(phoneLandscape.renderHeight <= 1080 && phoneLandscape.renderHeight >= 880);
+
+  // 4K desktop -> capped cleanly at 1920x1080
+  const uhd = computeRenderResolution({
+    cssWidth: 3840,
+    cssHeight: 2160,
+    devicePixelRatio: 2,
+    isSoftwareGl: false,
+  });
+  assert.equal(uhd.renderWidth, 1920);
+  assert.equal(uhd.renderHeight, 1080);
+
+  // Portrait orientation swaps target bounding box to 1080x1920
+  const portrait = computeRenderResolution({
+    cssWidth: 390,
+    cssHeight: 844,
+    devicePixelRatio: 3,
+    isSoftwareGl: false,
+  });
+  assert.equal(portrait.renderWidth, 887);
+  assert.equal(portrait.renderHeight, 1920);
+
+  // Adaptive quality downscale reduces pixel density proportionally
+  const stepped = computeRenderResolution({
+    cssWidth: 1280,
+    cssHeight: 720,
+    devicePixelRatio: 1,
+    isSoftwareGl: false,
+    qualityScale: 0.75,
+  });
+  assert.equal(stepped.renderWidth, 1440);
+  assert.equal(stepped.renderHeight, 810);
+
+  // Software GL stays fast at 0.85
+  const swGl = computeRenderResolution({
+    cssWidth: 1280,
+    cssHeight: 720,
+    devicePixelRatio: 2,
+    isSoftwareGl: true,
+  });
+  assert.equal(swGl.pixelRatio, 0.85);
 });

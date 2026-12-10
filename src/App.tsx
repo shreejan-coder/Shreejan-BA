@@ -1579,14 +1579,15 @@ export default function App() {
   const mobileTouchDevice = isMobileTouchDevice(deviceCapabilities);
   const compactWorkshopLandscape = shouldUseCompactWorkshopLandscape(viewportSize);
   const showFullscreenControl = mobileTouchDevice && !standaloneMode;
-  const touchControlsVisible =
-    screen === 'playing' &&
+  const touchHudActive =
+    (screen === 'playing' || screen === 'paused') &&
     !requiresLandscape &&
     shouldShowTouchControls({
       capabilities: deviceCapabilities,
       gamepadConnected: hud.gamepadConnected,
       lastInputSource,
     });
+  const touchControlsVisible = screen === 'playing' && touchHudActive;
 
   return (
     <main
@@ -1719,7 +1720,7 @@ export default function App() {
             carName={activeCarSpec.label}
             hud={hud}
             showPerf={showPerf}
-            touchControlsVisible={touchControlsVisible}
+            touchControlsVisible={touchHudActive}
             multiplayerConnectionState={
               multiplayerActive ? mpConnectionState : null
             }

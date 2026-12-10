@@ -193,7 +193,7 @@ export function MultiplayerModal({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-2.5 sm:p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center p-2 sm:p-4 safe-pt safe-pb safe-px"
       style={{ backgroundColor: 'rgba(10, 12, 16, 0.72)' }}
       role="dialog"
       aria-modal="true"
@@ -201,14 +201,14 @@ export function MultiplayerModal({
       data-testid="multiplayer-modal"
     >
       <div
-        className="w-full max-w-2xl rounded-lg border border-zinc-700 p-4 sm:p-6 text-zinc-100 max-h-[92dvh] overflow-y-auto shadow-2xl"
+        className="w-full max-w-2xl rounded-lg border border-zinc-700 p-3 sm:p-5 text-zinc-100 max-h-[94dvh] overflow-y-auto shadow-2xl"
         style={{ backgroundColor: 'rgba(16, 18, 24, 0.96)' }}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-zinc-800">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Users className="w-5 h-5 text-amber-400 shrink-0" />
-            <h2 className="font-display text-xl sm:text-2xl font-extrabold italic tracking-wide text-amber-400 truncate">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-800">
+          <div className="flex items-center gap-2 min-w-0">
+            <Users className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 shrink-0" />
+            <h2 className="font-display text-lg sm:text-2xl font-extrabold italic tracking-wide text-amber-400 truncate">
               ONLINE MULTIPLAYER
             </h2>
             {renderConnectionBadge()}
@@ -218,10 +218,10 @@ export function MultiplayerModal({
             type="button"
             data-testid="mp-btn-back-menu"
             onClick={onClose}
-            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-md border border-zinc-600 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 text-xs font-semibold px-3 py-2 cursor-pointer"
+            className="min-h-[38px] sm:min-h-[42px] inline-flex items-center gap-1.5 rounded-md border border-zinc-600 bg-zinc-900 hover:bg-zinc-800 text-zinc-100 text-xs font-semibold px-2.5 sm:px-3 py-1.5 cursor-pointer"
           >
             <X className="w-4 h-4" />
-            <span>Back to Main Menu</span>
+            <span>Back</span>
           </button>
         </div>
 
@@ -249,7 +249,7 @@ export function MultiplayerModal({
         {!onlineReady ? (
           <div
             data-testid="mp-setup-required"
-            className="mt-4 rounded-md border border-amber-400/50 bg-zinc-900/90 p-4 space-y-3"
+            className="mt-3 rounded-md border border-amber-400/50 bg-zinc-900/90 p-3 sm:p-4 space-y-2.5"
           >
             <div className="flex items-center gap-2 text-amber-300 font-bold text-sm">
               <ShieldAlert className="w-5 h-5 shrink-0" />
@@ -409,9 +409,9 @@ export function MultiplayerModal({
           </div>
         ) : lobbySnapshot ? (
           /* Case 4: Active Waiting Lobby Room */
-          <div data-testid="mp-lobby-view" className="mt-4 space-y-4">
+          <div data-testid="mp-lobby-view" className="mt-3 space-y-3">
             {/* Room Code + Stage Summary */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-400/55 bg-zinc-900/90 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-amber-400/55 bg-zinc-900/90 p-2.5 sm:p-3.5">
               <div>
                 <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                   Share Room Code
@@ -419,7 +419,7 @@ export function MultiplayerModal({
                 <div className="flex items-center gap-2 mt-0.5">
                   <span
                     data-testid="mp-room-code"
-                    className="font-mono-tabular text-2xl sm:text-3xl font-extrabold tracking-[0.22em] text-amber-300"
+                    className="font-mono-tabular text-xl sm:text-3xl font-extrabold tracking-[0.2em] text-amber-300"
                   >
                     {lobbySnapshot.meta.roomCode}
                   </span>
@@ -684,9 +684,9 @@ export function MultiplayerModal({
           </div>
         ) : (
           /* Case 5: Signed-In Hub — Host Lobby or Join by Code */
-          <div data-testid="mp-hub-view" className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div data-testid="mp-hub-view" className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Host Lobby Card */}
-            <div className="rounded-md border border-zinc-700/90 bg-zinc-900/85 p-4 flex flex-col justify-between gap-3">
+            <div className="rounded-md border border-zinc-700/90 bg-zinc-900/85 p-3 sm:p-4 flex flex-col justify-between gap-2.5">
               <div className="space-y-3">
                 <div>
                   <div className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
@@ -780,7 +780,7 @@ export function MultiplayerModal({
             {/* Join Lobby Card */}
             <form
               onSubmit={(e) => void handleJoinSubmit(e)}
-              className="rounded-md border border-zinc-700/90 bg-zinc-900/85 p-4 flex flex-col justify-between gap-3"
+              className="rounded-md border border-zinc-700/90 bg-zinc-900/85 p-3 sm:p-4 flex flex-col justify-between gap-2.5"
             >
               <div className="space-y-3">
                 <div>

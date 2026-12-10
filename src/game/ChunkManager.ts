@@ -186,16 +186,19 @@ export class ChunkManager {
   private textures: ProceduralTextureSet;
   private career: CareerState;
   private isSoftwareGl: boolean;
+  private isMobilePerf: boolean;
   private lowQualityMode = false;
 
   constructor(
     textures: ProceduralTextureSet,
     career: CareerState,
-    isSoftwareGl: boolean
+    isSoftwareGl: boolean,
+    isMobilePerf = false
   ) {
     this.textures = textures;
     this.career = career;
     this.isSoftwareGl = isSoftwareGl;
+    this.isMobilePerf = isMobilePerf;
     this.lowQualityMode = isSoftwareGl;
 
     this.assets = {
@@ -566,7 +569,7 @@ export class ChunkManager {
     const centerZ = minZ + size * 0.5;
 
     // 1. High-resolution Contoured Terrain Tile using cross-boundary audited clamping
-    const segs = this.lowQualityMode ? 32 : 44;
+    const segs = this.lowQualityMode || this.isMobilePerf ? 32 : 44;
     const terrGeo = new THREE.PlaneGeometry(size, size, segs, segs);
     terrGeo.rotateX(-Math.PI / 2);
 
@@ -1070,7 +1073,7 @@ export class ChunkManager {
 
     // 4. Lush Himalayan Forest Groves, 3-Tiered Pines, Broadleaf & Laligurans Rhododendron Trees
     {
-      const clusterCenters = this.lowQualityMode ? 40 : 62;
+      const clusterCenters = this.lowQualityMode ? 40 : this.isMobilePerf ? 44 : 62;
       const pinePts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
       const broadPts: { x: number; y: number; z: number; s: number; ry: number; color: number; rhodo: boolean }[] = [];
       const scrubPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];

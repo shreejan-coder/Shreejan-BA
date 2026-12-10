@@ -2,7 +2,6 @@ import { Camera, Gamepad2, Pause, Play, RefreshCw, WifiOff } from 'lucide-react'
 import { EVENTS_META, formatRallyTime } from '../game/career';
 import type { MultiplayerConnectionState } from '../game/multiplayerTypes';
 import { NITRO_TIERS } from '../game/nitro';
-import { getSegmentData } from '../game/tracks';
 import type { EventId, HudSnapshot } from '../game/types';
 import { UpcomingRoadMap } from './UpcomingRoadMap';
 
@@ -24,7 +23,6 @@ const NITRO_ARC_PATH =
 
 export function RaceHud({
   eventId,
-  carName,
   hud,
   showPerf,
   touchControlsVisible = false,
@@ -34,8 +32,6 @@ export function RaceHud({
   onCycleCamera,
   onStartNearbyStage,
 }: RaceHudProps) {
-  const meta = EVENTS_META.find((e) => e.id === eventId) ?? EVENTS_META[0];
-  const activeSeg = getSegmentData(hud.activeSegmentId);
   const nearbyMeta = hud.nearbyStartEvent
     ? EVENTS_META.find((e) => e.id === hud.nearbyStartEvent) ?? null
     : null;
@@ -72,22 +68,21 @@ export function RaceHud({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between safe-pt safe-pb safe-px">
-      {/* Top Edge-Anchored Race HUD: Position + Stage + Car (left) | Speed & Curved Nitro Bar (center) | Timer + Camera + Pause (right) */}
+      {/* Top Edge-Anchored Race HUD: Position (left) | Speed & Curved Nitro Bar (center) | Timer + Camera + Pause (right) */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-1.5 sm:gap-2">
-        {/* Top-Left: Position + Stage Name together, Car Name below, plus Compact Minimap on Mobile */}
+        {/* Top-Left: Clean box-free position readout + Compact Minimap on Mobile */}
         <div className="flex flex-col items-start min-w-0">
           <div
-            className="rounded-md border border-white/12 px-2.5 py-1.5 sm:px-3 sm:py-2 leading-none max-w-full shadow-lg"
+            className="leading-none max-w-full pt-0.5"
             style={{
-              backgroundColor: 'rgba(12, 14, 20, 0.72)',
-              textShadow: '0 2px 8px rgba(0, 0, 0, 0.85)',
+              textShadow: '0 2px 6px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.85)',
             }}
           >
-            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               {hud.freeRoam ? (
                 <div
                   data-testid="hud-freeroam-badge"
-                  className="font-display text-base sm:text-2xl font-extrabold italic tracking-wide text-amber-300 uppercase"
+                  className="font-display text-xs sm:text-base font-extrabold italic tracking-wide text-amber-300 uppercase"
                 >
                   FREE ROAM
                 </div>
@@ -96,29 +91,20 @@ export function RaceHud({
                   data-testid="hud-race-pos"
                   className="font-display flex items-baseline gap-0.5 font-extrabold italic leading-none"
                 >
-                  <span className="text-xl sm:text-4xl text-amber-400 font-mono-tabular">
+                  <span className="text-base sm:text-xl md:text-2xl text-amber-400 font-mono-tabular">
                     {hud.racePosition}
                   </span>
-                  <span className="text-xs sm:text-xl text-white tracking-wider">
+                  <span className="text-[10px] sm:text-xs md:text-sm text-white tracking-wider">
                     /{hud.totalRacers} POS.
                   </span>
                 </div>
               )}
 
-              <span className="font-display text-[11px] sm:text-sm font-bold italic uppercase tracking-wider text-zinc-100 truncate max-w-[140px] sm:max-w-none">
-                {hud.freeRoam ? activeSeg.name : meta.name}
-              </span>
-            </div>
-
-            <div className="mt-1 flex items-center gap-2 font-display text-[10px] sm:text-xs font-bold italic uppercase tracking-wider text-amber-300 leading-none">
-              <span data-testid="hud-car-name" className="truncate max-w-[170px] sm:max-w-none">
-                {carName}
-              </span>
               {hud.gamepadConnected && (
                 <span
                   data-testid="hud-gamepad-badge"
                   title="Controller connected"
-                  className="inline-flex items-center gap-1 rounded bg-emerald-500/25 border border-emerald-400/60 px-1.5 py-0.5 text-[10px] not-italic text-emerald-200"
+                  className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-300"
                 >
                   <Gamepad2 className="w-3 h-3" />
                   <span>PAD</span>
@@ -128,7 +114,10 @@ export function RaceHud({
           </div>
 
           {multiplayerConnectionState && multiplayerConnectionState !== 'connected' && (
-            <div className="pointer-events-auto mt-1.5 inline-flex items-center gap-1.5 rounded border border-red-400/70 bg-red-950/85 px-2 py-1 text-[10px] font-bold text-red-100">
+            <div
+              className="pointer-events-auto mt-1 inline-flex items-center gap-1.5 text-[10px] font-bold text-red-200"
+              style={{ textShadow: '0 2px 6px rgba(0, 0, 0, 0.95)' }}
+            >
               {multiplayerConnectionState === 'reconnecting' ? (
                 <>
                   <RefreshCw className="w-3 h-3 animate-spin" />
@@ -152,9 +141,9 @@ export function RaceHud({
             </div>
           )}
 
-          {/* Compact top-left radar when mobile touch controls occupy bottom corners */}
+          {/* Small top-left radar when mobile touch controls occupy bottom corners */}
           {touchControlsVisible && (
-            <div className="mt-1.5">
+            <div className="mt-1">
               <UpcomingRoadMap
                 compact
                 eventId={eventId}
@@ -172,28 +161,28 @@ export function RaceHud({
           )}
         </div>
 
-        {/* Top-Center: Large Readable Speedometer & Asphalt Curved Nitro Bar */}
+        {/* Top-Center: Readable Speedometer & Asphalt Curved Nitro Bar */}
         <div
           className="flex flex-col items-center justify-start pt-0.5 justify-self-center"
-          style={{ textShadow: '0 3px 14px rgba(0, 0, 0, 0.9)' }}
+          style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.95)' }}
         >
-          <div className="font-display flex items-baseline gap-1 sm:gap-2 leading-none italic">
-            <span className="text-xs sm:text-sm lg:text-base font-extrabold text-zinc-200 tracking-wider">
+          <div className="font-display flex items-baseline gap-1 sm:gap-1.5 leading-none italic">
+            <span className="text-[11px] sm:text-xs lg:text-sm font-extrabold text-zinc-200 tracking-wider">
               {hud.isReversing ? 'REV' : `G${hud.gear}`}
             </span>
             <span
               data-testid="hud-speed"
               className={`font-extrabold font-mono-tabular text-amber-400 leading-none ${
                 touchControlsVisible
-                  ? 'text-3xl sm:text-4xl'
-                  : 'text-3xl sm:text-5xl md:text-6xl'
+                  ? 'text-2xl sm:text-3xl'
+                  : 'text-2xl sm:text-4xl md:text-5xl'
               }`}
             >
               {hud.speedKmh}
             </span>
             <span
               className={`font-extrabold text-amber-300 ${
-                touchControlsVisible ? 'text-xs sm:text-sm' : 'text-xs sm:text-lg'
+                touchControlsVisible ? 'text-[10px] sm:text-xs' : 'text-xs sm:text-base'
               }`}
             >
               km/h
@@ -206,10 +195,10 @@ export function RaceHud({
             data-nitro-pct={Math.round(nitroPct * 100)}
             data-nitro-active={hud.nitroActive ? 'true' : 'false'}
             data-nitro-stage={hud.nitroStage}
-            className={`relative -mt-1 flex flex-col items-center ${
+            className={`relative -mt-0.5 flex flex-col items-center ${
               touchControlsVisible
-                ? 'w-[158px] sm:w-[196px]'
-                : 'w-[138px] sm:w-[270px] md:w-[340px]'
+                ? 'w-[138px] sm:w-[172px]'
+                : 'w-[138px] sm:w-[240px] md:w-[300px]'
             }`}
           >
             <svg
@@ -264,7 +253,7 @@ export function RaceHud({
             {stageLabel && (
               <span
                 data-testid="hud-nitro-stage"
-                className="-mt-1 font-display text-[11px] font-extrabold italic tracking-widest uppercase"
+                className="-mt-1 font-display text-[10px] font-extrabold italic tracking-widest uppercase"
                 style={{ color: fillPrimary }}
               >
                 {stageLabel}
@@ -281,25 +270,22 @@ export function RaceHud({
                 e.currentTarget.blur();
                 onStartNearbyStage();
               }}
-              className="pointer-events-auto mt-2 inline-flex items-center gap-2 rounded-md border border-amber-300 bg-amber-400 hover:bg-amber-300 text-zinc-950 px-4 py-1.5 font-display text-sm font-extrabold italic tracking-wide shadow-lg cursor-pointer"
+              className="pointer-events-auto mt-2 inline-flex items-center gap-2 rounded-md border border-amber-300 bg-amber-400 hover:bg-amber-300 text-zinc-950 px-3.5 py-1 font-display text-xs sm:text-sm font-extrabold italic tracking-wide shadow-lg cursor-pointer"
             >
-              <Play className="w-4 h-4 fill-current" />
-              <span>Start {nearbyMeta.name} (E)</span>
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Start Race (E)</span>
             </button>
           )}
         </div>
 
-        {/* Top-Right: Elapsed Timer, Camera Toggle [C] & Single Pause Button */}
-        <div className="flex flex-col items-end gap-2 justify-self-end">
-          <div
-            className="flex items-center gap-1.5 sm:gap-2 rounded-md border border-white/12 px-2 py-1 sm:px-2.5 sm:py-1.5 shadow-lg"
-            style={{ backgroundColor: 'rgba(12, 14, 20, 0.72)' }}
-          >
+        {/* Top-Right: Box-Free Elapsed Timer, Camera Toggle [C] & Pause Button */}
+        <div className="flex flex-col items-end gap-1.5 justify-self-end">
+          <div className="flex items-center gap-2 sm:gap-2.5 pt-0.5">
             {!hud.freeRoam && (
               <div
                 data-testid="hud-timer"
-                className="font-display text-sm sm:text-xl lg:text-2xl font-extrabold italic font-mono-tabular text-white leading-none pr-0.5"
-                style={{ textShadow: '0 2px 10px rgba(0, 0, 0, 0.85)' }}
+                className="font-display text-xs sm:text-base md:text-lg font-extrabold italic font-mono-tabular text-white leading-none"
+                style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.85)' }}
               >
                 {formatRallyTime(hud.elapsedTime)}
               </div>
@@ -315,12 +301,11 @@ export function RaceHud({
               }}
               aria-label={`Camera View: ${cameraLabel} (Press C)`}
               title="Switch Camera (C / Xbox Y)"
-              className="pointer-events-auto min-w-[40px] min-h-[40px] lg:min-w-[44px] lg:min-h-[44px] px-2 lg:px-2.5 rounded-md border border-zinc-600/80 hover:border-amber-400 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-zinc-100 hover:text-amber-300 transition-colors cursor-pointer"
-              style={{ backgroundColor: 'rgba(16, 18, 24, 0.9)' }}
+              className="pointer-events-auto min-w-[36px] min-h-[36px] lg:min-w-[40px] lg:min-h-[40px] px-1 lg:px-1.5 bg-transparent border-0 inline-flex items-center justify-center gap-1 text-xs font-semibold text-zinc-100 hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
             >
-              <Camera className="w-4 h-4 text-amber-300 shrink-0" />
+              <Camera className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-amber-300 shrink-0" />
               <span className="hidden lg:inline font-display tracking-wide">{cameraLabel}</span>
-              <span className="hidden lg:inline text-[10px] text-zinc-400 font-mono-tabular">[C]</span>
+              <span className="hidden lg:inline text-[10px] text-zinc-200 font-mono-tabular">[C]</span>
             </button>
 
             <button
@@ -333,10 +318,9 @@ export function RaceHud({
               }}
               aria-label="Pause race (Escape)"
               title="Pause (Esc)"
-              className="pointer-events-auto min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] rounded-md border border-zinc-600/80 hover:border-amber-400 flex items-center justify-center text-white hover:text-amber-300 transition-colors cursor-pointer"
-              style={{ backgroundColor: 'rgba(16, 18, 24, 0.9)' }}
+              className="pointer-events-auto min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] bg-transparent border-0 flex items-center justify-center text-white hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
             >
-              <Pause className="w-5 h-5" />
+              <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
           </div>
 
@@ -363,21 +347,21 @@ export function RaceHud({
         </div>
       </div>
 
-      {/* Center: Start Countdown or Off-road Recovery Prompt */}
-      <div className="flex flex-col items-center justify-center -mt-20 sm:-mt-28">
+      {/* Center: Compact Start Countdown or Off-road Recovery Prompt */}
+      <div className="flex flex-col items-center justify-center -mt-10 sm:-mt-16">
         {!hud.freeRoam && hud.countdownLabel && (
           <div
             data-testid="hud-countdown"
-            className="font-display text-6xl sm:text-7xl md:text-8xl font-extrabold italic tracking-tight text-amber-300"
-            style={{ textShadow: '0 4px 18px rgba(0,0,0,0.85)' }}
+            className="font-display text-4xl sm:text-5xl md:text-6xl font-extrabold italic tracking-tight text-amber-300"
+            style={{ textShadow: '0 3px 14px rgba(0,0,0,0.9)' }}
           >
             {hud.countdownLabel}
           </div>
         )}
         {(hud.freeRoam || !hud.countdownLabel) && hud.recoverHintVisible && (
           <div
-            className="rounded px-3 py-1 text-xs font-semibold text-amber-200 border border-amber-400/50"
-            style={{ backgroundColor: 'rgba(16, 18, 24, 0.88)' }}
+            className="px-2 py-0.5 text-[11px] font-bold text-amber-200"
+            style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.95)' }}
           >
             {touchControlsVisible
               ? 'Use Pause -> Retry if stuck off-road'
@@ -388,13 +372,12 @@ export function RaceHud({
 
       {/* Bottom Row: Desktop Hints (left) & Desktop GPS Radar Minimap (right); omitted when touch controls active */}
       <div className="flex items-end justify-between gap-4">
-        {!touchControlsVisible ? (
+        {!touchControlsVisible && hud.screen === 'playing' ? (
           <div
             data-testid="desktop-controls-hint"
-            className="hidden sm:inline-flex items-center rounded px-2.5 py-1 text-[11px] font-medium tracking-wider uppercase text-zinc-200/90"
+            className="hidden sm:inline-flex items-center text-[11px] font-semibold tracking-wider uppercase text-zinc-100"
             style={{
-              backgroundColor: 'rgba(12, 14, 20, 0.62)',
-              textShadow: '0 1px 4px rgba(0,0,0,0.9)',
+              textShadow: '0 2px 6px rgba(0,0,0,0.95), 0 0 3px rgba(0,0,0,0.85)',
             }}
           >
             {hud.gamepadConnected

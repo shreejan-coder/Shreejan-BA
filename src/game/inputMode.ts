@@ -94,6 +94,54 @@ export function readViewportSize(): { width: number; height: number } {
   return { width, height };
 }
 
+export const TARGET_RENDER_MAX_WIDTH = 1920;
+export const TARGET_RENDER_MAX_HEIGHT = 1080;
+
+export interface RenderResolutionResult {
+  pixelRatio: number;
+  renderWidth: number;
+  renderHeight: number;
+}
+
+export function computeRenderResolution(params: {
+  cssWidth: number;
+  cssHeight: number;
+  devicePixelRatio?: number;
+  isSoftwareGl: boolean;
+  qualityScale?: number;
+}): RenderResolutionResult {
+  const safeW = Math.max(1, Math.round(params.cssWidth || 0));
+  const safeH = Math.max(1, Math.round(params.cssHeight || 0));
+
+  if (params.isSoftwareGl) {
+    const pixelRatio = 0.85;
+    return {
+      pixelRatio,
+      renderWidth: Math.max(1, Math.floor(safeW * pixelRatio)),
+      renderHeight: Math.max(1, Math.floor(safeH * pixelRatio)),
+    };
+  }
+
+  const isPortrait = safeH > safeW;
+  const targetMaxW = isPortrait ? TARGET_RENDER_MAX_HEIGHT : TARGET_RENDER_MAX_WIDTH;
+  const targetMaxH = isPortrait ? TARGET_RENDER_MAX_WIDTH : TARGET_RENDER_MAX_HEIGHT;
+  const rawQuality = typeof params.qualityScale === 'number' && Number.isFinite(params.qualityScale)
+    ? params.qualityScale
+    : 1;
+  const qualityScale = Math.max(0.5, Math.min(1, rawQuality));
+
+  const scaledW = Math.round(targetMaxW * qualityScale);
+  const scaledH = Math.round(targetMaxH * qualityScale);
+  const rawRatio = Math.min((scaledW + 0.01) / safeW, (scaledH + 0.01) / safeH);
+  const pixelRatio = Math.max(0.5, rawRatio);
+
+  return {
+    pixelRatio,
+    renderWidth: Math.max(1, Math.floor(safeW * pixelRatio)),
+    renderHeight: Math.max(1, Math.floor(safeH * pixelRatio)),
+  };
+}
+
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
   mozFullScreenElement?: Element | null;

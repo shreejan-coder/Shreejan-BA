@@ -12,6 +12,7 @@ import {
 import { assignBotCarModels, GLB_CAR_SPEC_BY_ID } from './glbCarCatalog';
 import { GlbCarLibrary } from './glbCarLoader';
 import {
+  computeRenderResolution,
   detectDeviceCapabilities,
   shouldUseMobilePerformanceProfile,
   type MergedTouchInputs,
@@ -382,7 +383,11 @@ export class RallyEngine {
   // Performance telemetry & adaptive quality
   private smoothedFrameMs = 16.6;
   private slowFrameSeconds = 0;
+  private adaptiveQualityScale = 1.0;
   private adaptiveLowQuality = false;
+  private streetLightBestIdx = new Int32Array(5);
+  private streetLightBestDist = new Float32Array(5);
+  private allRaceCarsTmp: CarState[] = [];
   private perfStats: PerfStats = {
     fps: 60,
     frameTimeMs: 16.6,
@@ -442,11 +447,7 @@ export class RallyEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    const maxDpr = this.isSoftwareGl ? 0.85 : this.isMobilePerf ? 1.5 : 2;
-    this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 0.85 : Math.min(window.devicePixelRatio, maxDpr)
-    );
-    this.renderer.setSize(width, height);
+    this.applyRendererResolution(width, height);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
@@ -481,15 +482,16 @@ export class RallyEngine {
     const shadowSize = this.isSoftwareGl || this.isMobilePerf ? 1024 : 2048;
     this.sunLight.shadow.mapSize.width = shadowSize;
     this.sunLight.shadow.mapSize.height = shadowSize;
-    const d = 54;
+    const d = 42;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 340;
-    this.sunLight.shadow.bias = -0.00045;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = 2.5;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -568,7 +570,12 @@ export class RallyEngine {
     this.scene.add(this.trackMarkMesh);
 
     // Build connected 6 km x 4 km world & industrial car showroom once
-    this.world = buildHighlandsWorld(this.textures, this.career, this.isSoftwareGl);
+    this.world = buildHighlandsWorld(
+      this.textures,
+      this.career,
+      this.isSoftwareGl,
+      this.isMobilePerf
+    );
     this.scene.add(this.world.root);
     this.showroom = buildShowroomWorld(
       this.textures,
@@ -1811,6 +1818,18 @@ export class RallyEngine {
     );
   };
 
+  private applyRendererResolution(width: number, height: number): void {
+    const res = computeRenderResolution({
+      cssWidth: width,
+      cssHeight: height,
+      devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+      isSoftwareGl: this.isSoftwareGl,
+      qualityScale: this.adaptiveQualityScale,
+    });
+    this.renderer.setPixelRatio(res.pixelRatio);
+    this.renderer.setSize(width, height);
+  }
+
   private handleResize = (): void => {
     const vv = window.visualViewport;
     const vvUse = vv && Math.abs((vv.scale || 1) - 1) < 0.05;
@@ -1823,7 +1842,7 @@ export class RallyEngine {
     if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.applyRendererResolution(w, h);
   };
 
   private handleWindowBlur = (): void => {
@@ -1953,14 +1972,18 @@ export class RallyEngine {
     this.perfStats.triangles = this.renderer.info.render.triangles;
     this.perfStats.loadedChunks = this.world?.chunkManager.getLoadedChunkCount() ?? 0;
 
-    // Adaptive quality scaling on slower hardware GPUs (never lowers road or collision fidelity)
-    if (!this.isSoftwareGl && !this.adaptiveLowQuality) {
-      if (this.smoothedFrameMs > 28) {
+    // Adaptive quality scaling on slower mobile/hardware GPUs (never lowers road or collision fidelity)
+    if (!this.isSoftwareGl) {
+      if (this.smoothedFrameMs > 26 && this.adaptiveQualityScale > 0.72) {
         this.slowFrameSeconds += rawFrameMs / 1000;
-        if (this.slowFrameSeconds > 3.0) {
-          this.adaptiveLowQuality = true;
-          this.renderer.setPixelRatio(1);
-          this.world?.chunkManager.setLowQuality(true);
+        if (this.slowFrameSeconds > 2.5) {
+          this.slowFrameSeconds = 0;
+          this.adaptiveQualityScale = this.adaptiveQualityScale > 0.9 ? 0.85 : 0.72;
+          if (!this.adaptiveLowQuality) {
+            this.adaptiveLowQuality = true;
+            this.world?.chunkManager.setLowQuality(true);
+          }
+          this.handleResize();
         }
       } else {
         this.slowFrameSeconds = 0;
@@ -2182,7 +2205,12 @@ export class RallyEngine {
         }
 
         if (!this.freeRoam && !this.multiplayerActive && this.bots.length > 0) {
-          const allCars = [this.car, ...this.bots.map((b) => b.car)];
+          const allCars = this.allRaceCarsTmp;
+          allCars.length = 0;
+          allCars.push(this.car);
+          for (let bi = 0; bi < this.bots.length; bi++) {
+            allCars.push(this.bots[bi].car);
+          }
           const diffProfile = DIFFICULTY_PROFILES[this.career.botDifficulty];
           const botGripScale =
             this.career.botDifficulty === 'hard'
@@ -2655,8 +2683,12 @@ export class RallyEngine {
       const focusX = p.x + fwdX * 18;
       const focusZ = p.z + fwdZ * 18;
       const count = this.streetPointLights.length;
-      const bestIdx = new Int32Array(count).fill(-1);
-      const bestDist = new Float32Array(count).fill(Infinity);
+      const bestIdx = this.streetLightBestIdx;
+      const bestDist = this.streetLightBestDist;
+      for (let k = 0; k < count; k++) {
+        bestIdx[k] = -1;
+        bestDist[k] = Infinity;
+      }
 
       for (let i = 0; i < lamps.length; i++) {
         const lp = lamps[i];
