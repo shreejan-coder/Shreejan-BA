@@ -20,15 +20,13 @@ interface UpcomingRoadMapProps {
   checkpointIndex?: number;
   nearbyStartEvent?: EventId | null;
   raceStandings?: BotStandingsEntry[];
+  compact?: boolean;
 }
 
-const RADAR_SIZE = 176;
-const RADAR_CENTER = RADAR_SIZE / 2; // 88
-const RADAR_RADIUS = 79;
-const NORTH_RING_RADIUS = 81;
+const DEFAULT_RADAR_SIZE = 176;
+const COMPACT_RADAR_SIZE = 88;
 // Only ~180m local neighborhood radius is visible at once (car-centered racing GPS)
 const RADAR_RANGE_METERS = 180;
-const PX_PER_METER = RADAR_RADIUS / RADAR_RANGE_METERS;
 
 /**
  * Car-centered, heading-up local GPS radar minimap showing nearby terrain roads (~180m radius),
@@ -45,7 +43,13 @@ export function UpcomingRoadMap({
   checkpointIndex = 0,
   nearbyStartEvent = null,
   raceStandings = [],
+  compact = false,
 }: UpcomingRoadMapProps) {
+  const RADAR_SIZE = compact ? COMPACT_RADAR_SIZE : DEFAULT_RADAR_SIZE;
+  const RADAR_CENTER = RADAR_SIZE / 2;
+  const RADAR_RADIUS = compact ? 39 : 79;
+  const NORTH_RING_RADIUS = compact ? 41 : 81;
+  const PX_PER_METER = RADAR_RADIUS / RADAR_RANGE_METERS;
   const clipId = useId();
 
   const { riverWorldPath, segmentPaths, eventCheckpoints, freeRoamStartPoints } = useMemo(() => {

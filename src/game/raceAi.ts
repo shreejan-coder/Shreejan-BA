@@ -44,9 +44,9 @@ export const DIFFICULTY_PROFILES: Record<BotDifficulty, DifficultyProfile> = {
     id: 'easy',
     label: 'Easy',
     subtitle: 'Competitive local pace',
-    maxSpeedScale: 0.9,
-    cornerSpeedScale: 0.94,
-    accelScale: 0.96,
+    maxSpeedScale: 0.855,
+    cornerSpeedScale: 0.893,
+    accelScale: 0.912,
     lookAheadBase: 11.2,
     lookAheadSpeedGain: 0.46,
     overtakeStrength: 0.88,
@@ -55,9 +55,9 @@ export const DIFFICULTY_PROFILES: Record<BotDifficulty, DifficultyProfile> = {
     id: 'medium',
     label: 'Medium',
     subtitle: 'Aggressive rally pace',
-    maxSpeedScale: 1.24,
-    cornerSpeedScale: 1.26,
-    accelScale: 1.3,
+    maxSpeedScale: 1.178,
+    cornerSpeedScale: 1.197,
+    accelScale: 1.235,
     lookAheadBase: 10.4,
     lookAheadSpeedGain: 0.52,
     overtakeStrength: 1.28,
@@ -66,9 +66,9 @@ export const DIFFICULTY_PROFILES: Record<BotDifficulty, DifficultyProfile> = {
     id: 'hard',
     label: 'Hard',
     subtitle: 'Relentless pro attack',
-    maxSpeedScale: 1.7,
-    cornerSpeedScale: 1.78,
-    accelScale: 1.85,
+    maxSpeedScale: 1.615,
+    cornerSpeedScale: 1.691,
+    accelScale: 1.758,
     lookAheadBase: 10.6,
     lookAheadSpeedGain: 0.6,
     overtakeStrength: 1.95,
@@ -372,7 +372,7 @@ export function resolveCarToCarCollisions(
       // 2. Clamp both cars inside road corridor & re-ground Y cleanly on road surface
       for (const car of [a, b]) {
         const hit = sampleTrackAtWorld(track, car.x, car.z, car.currentS, 45);
-        const maxCorridor = hit.sample.width * 0.5 + RALLY_TUNING.shoulderWidthExtra;
+        const maxCorridor = hit.sample.width * 0.5 + RALLY_TUNING.roadEdgeMargin;
         let clampedLat = hit.lateralOffset;
         if (Math.abs(hit.lateralOffset) > maxCorridor) {
           const sgn = Math.sign(hit.lateralOffset);

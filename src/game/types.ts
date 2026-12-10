@@ -38,6 +38,8 @@ export type BotDifficulty = 'easy' | 'medium' | 'hard';
 
 export type TimeOfDayId = 'auto' | 'morning' | 'afternoon' | 'golden_hour' | 'night';
 
+export type CameraViewId = 'chase' | 'bird' | 'close';
+
 export type GameScreenState = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type NitroStage = 0 | 1 | 2 | 3;
@@ -207,6 +209,7 @@ export interface CareerState {
   effectsVolume: number; // 0..1
   botDifficulty: BotDifficulty;
   timeOfDay: TimeOfDayId;
+  cameraMode: CameraViewId;
   selectedColor: CarColorId;
   selectedCarModel: CarModelId;
   selectedGlbCar: GlbCarId;
@@ -270,6 +273,7 @@ export interface HudSnapshot {
   nitro: number; // 0..1
   nitroActive: boolean;
   nitroStage: NitroStage;
+  cameraMode: CameraViewId;
   gamepadConnected: boolean;
   perf: PerfStats;
 }

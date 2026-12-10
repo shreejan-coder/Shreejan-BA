@@ -1,13 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, RefreshCw, X } from 'lucide-react';
 import { FinishModal } from './components/FinishModal';
 import { GarageModal } from './components/GarageModal';
+import { GuestMigrationModal } from './components/GuestMigrationModal';
+import { MultiplayerModal } from './components/MultiplayerModal';
+import { OrientationOverlay } from './components/OrientationOverlay';
 import { PauseModal } from './components/PauseModal';
 import { RaceHud } from './components/RaceHud';
 import { SettingsModal } from './components/SettingsModal';
+import { TouchControlsOverlay } from './components/TouchControlsOverlay';
 import { WorkshopScreen } from './components/WorkshopScreen';
 import {
+  getFirebaseAvailability,
+  normalizeAuthError,
+  signInWithGooglePopup,
+  signOutFirebaseUser,
+  subscribeToAuth,
+  type FirebaseAvailability,
+} from './firebase/client';
+import {
   applyStageCompletion,
+  createDefaultCareerState,
   EVENTS_META,
   loadCareerState,
   purchaseGlbCar,
@@ -17,13 +30,50 @@ import {
   selectUnlockedEvent,
 } from './game/career';
 import {
+  hasMeaningfulGuestProgress,
+  loadUserCloudCareer,
+  mergeGuestCareerWithCloud,
+  saveUserCloudCareer,
+  saveUserPrivateProfile,
+} from './game/careerSync';
+import {
   GLB_CAR_SPEC_BY_ID,
   GLB_CAR_SPECS,
   isValidGlbCarId,
 } from './game/glbCarCatalog';
+import {
+  detectDeviceCapabilities,
+  isMobileTouchDevice,
+  readViewportSize,
+  shouldRequireLandscape,
+  shouldShowTouchControls,
+  tryEnterLandscapeFullscreen,
+  type DeviceCapabilities,
+  type InputSourceKind,
+  type MergedTouchInputs,
+} from './game/inputMode';
+import {
+  loadActiveLobbyRecord,
+  normalizeLobbyError,
+  RealtimeLobbyController,
+  saveActiveLobbyRecord,
+} from './game/multiplayerLobby';
+import {
+  buildMultiplayerStandings,
+  canAwardMultiplayerResult,
+  computeSyncedCountdownRemainingSec,
+} from './game/multiplayerPure';
+import type {
+  CompactTelemetryPayload,
+  LobbySnapshot,
+  MultiplayerConnectionState,
+  MultiplayerStandingsEntry,
+  RemoteRacerState,
+} from './game/multiplayerTypes';
 import { RallyEngine, type StageFinishPayload } from './game/RallyEngine';
 import type {
   BotDifficulty,
+  CameraViewId,
   CareerState,
   EventId,
   FinishSummary,
@@ -33,6 +83,30 @@ import type {
   HudSnapshot,
   TimeOfDayId,
 } from './game/types';
+
+interface AuthProfile {
+  uid: string;
+  displayName: string;
+  photoUrl: string | null;
+  email: string | null;
+}
+
+interface PendingGuestMigration {
+  uid: string;
+  guestCareer: CareerState;
+  cloudCareer: CareerState;
+  cloudHasData: boolean;
+  cloudCreatedAt: unknown;
+}
+
+interface MultiplayerResultsSummary {
+  standings: MultiplayerStandingsEntry[];
+  coinsEarned: number;
+  wonRace: boolean;
+  stageTime: number;
+  playerPosition: number;
+  alreadyAwarded: boolean;
+}
 
 const INITIAL_HUD: HudSnapshot = {
   screen: 'title',
@@ -63,6 +137,7 @@ const INITIAL_HUD: HudSnapshot = {
   nitro: 0.5,
   nitroActive: false,
   nitroStage: 0,
+  cameraMode: 'chase',
   gamepadConnected: false,
   perf: {
     fps: 60,
@@ -73,9 +148,29 @@ const INITIAL_HUD: HudSnapshot = {
   },
 };
 
+function buildRemoteRacersFromSnapshot(
+  snap: LobbySnapshot,
+  localUid: string
+): RemoteRacerState[] {
+  return Object.values(snap.players)
+    .filter((p) => p.uid !== localUid)
+    .sort((a, b) => a.slotIndex - b.slotIndex)
+    .map((p) => ({
+      uid: p.uid,
+      displayName: p.displayName,
+      carId: p.carId,
+      slotIndex: p.slotIndex,
+      connected: p.connected,
+      raceStatus: p.raceStatus ?? 'grid',
+      finishTimeSec: p.finishTimeSec ?? null,
+      telemetry: snap.telemetry[p.uid] ?? null,
+    }));
+}
+
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<RallyEngine | null>(null);
+  const lobbyCtrlRef = useRef<RealtimeLobbyController>(new RealtimeLobbyController());
 
   const [career, setCareer] = useState<CareerState>(() => loadCareerState());
   const [screen, setScreen] = useState<GameScreenState>('title');
@@ -88,6 +183,47 @@ export default function App() {
     () => loadCareerState().selectedGlbCar
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [padToast, setPadToast] = useState<string | null>(null);
+
+  // Firebase Auth & Cloud Sync State
+  const [firebaseAvailability, setFirebaseAvailability] = useState<FirebaseAvailability>(
+    () => getFirebaseAvailability()
+  );
+  const [authUser, setAuthUser] = useState<AuthProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [cloudSaving, setCloudSaving] = useState(false);
+  const [pendingMigration, setPendingMigration] =
+    useState<PendingGuestMigration | null>(null);
+
+  // Online Multiplayer Lobby & Live Race State
+  const [multiplayerOpen, setMultiplayerOpen] = useState(false);
+  const [mpConnectionState, setMpConnectionState] =
+    useState<MultiplayerConnectionState>(() =>
+      lobbyCtrlRef.current.getConnectionState()
+    );
+  const [lobbySnapshot, setLobbySnapshot] = useState<LobbySnapshot | null>(null);
+  const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpFinalStandings, setMpFinalStandings] =
+    useState<MultiplayerResultsSummary | null>(null);
+
+  // Responsive / Capability Touch Detection & Orientation State
+  const [deviceCapabilities, setDeviceCapabilities] = useState<DeviceCapabilities>(
+    () => detectDeviceCapabilities()
+  );
+  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(
+    () => readViewportSize()
+  );
+  const [pausedByOrientation, setPausedByOrientation] = useState(false);
+  const [fullscreenActive, setFullscreenActive] = useState(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [orientationHint, setOrientationHint] = useState<string | null>(null);
+  const [lastInputSource, setLastInputSource] = useState<InputSourceKind>(() => {
+    const caps = detectDeviceCapabilities();
+    return caps.hasCoarsePointer || caps.isMobileViewportOrUa ? 'touch' : 'keyboard';
+  });
 
   const [glbCarStatuses, setGlbCarStatuses] = useState<GlbCarLoadInfo[]>(() =>
     GLB_CAR_SPECS.map((s) => ({
@@ -106,49 +242,269 @@ export default function App() {
   screenRef.current = screen;
   const focusedCarIdRef = useRef(focusedCarId);
   focusedCarIdRef.current = focusedCarId;
+  const garageOpenRef = useRef(false);
+  garageOpenRef.current = garageOpen;
+  const settingsOpenRef = useRef(false);
+  settingsOpenRef.current = settingsOpen;
+  const multiplayerOpenRef = useRef(false);
+  multiplayerOpenRef.current = multiplayerOpen;
   const overlayOpenRef = useRef(false);
-  overlayOpenRef.current = garageOpen || settingsOpen;
+  overlayOpenRef.current =
+    garageOpen || settingsOpen || multiplayerOpen || Boolean(pendingMigration);
+  const prevPadConnectedRef = useRef(false);
 
-  const updateAndSaveCareer = useCallback((updater: (prev: CareerState) => CareerState) => {
-    setCareer((prev) => {
-      const next = updater(prev);
-      careerRef.current = next;
-      saveCareerState(next);
-      engineRef.current?.updateCareer(next);
-      return next;
-    });
-  }, []);
+  const authUserRef = useRef<AuthProfile | null>(null);
+  authUserRef.current = authUser;
+  const authSessionTokenRef = useRef(0);
+  const cloudCreatedAtRef = useRef<unknown>(null);
+  const guestMigratedRef = useRef(false);
+  const pendingMigrationRef = useRef<PendingGuestMigration | null>(null);
+  pendingMigrationRef.current = pendingMigration;
+  const cloudSaveTimerRef = useRef<number | null>(null);
 
-  const handleStageFinished = useCallback((payload: StageFinishPayload) => {
-    setCareer((prev) => {
-      const { nextCareer, summary } = applyStageCompletion(
-        prev,
-        payload.eventId,
-        payload.stageTime,
-        {
-          runId: payload.runId,
-          racePosition: payload.racePosition,
-          totalRacers: payload.totalRacers,
-          standings: payload.standings,
-          botDifficulty: payload.botDifficulty,
-          playerCarId: payload.playerCarId,
-          playerCarName: payload.playerCarName,
-        }
-      );
-      careerRef.current = nextCareer;
-      saveCareerState(nextCareer);
-      engineRef.current?.updateCareer(nextCareer);
-      setFinishSummary(summary);
-      return nextCareer;
-    });
-  }, []);
+  const lobbySnapshotRef = useRef<LobbySnapshot | null>(null);
+  lobbySnapshotRef.current = lobbySnapshot;
+  const activeMpRunIdRef = useRef<string | null>(null);
+  const mpFinalStandingsRef = useRef<MultiplayerResultsSummary | null>(null);
+  mpFinalStandingsRef.current = mpFinalStandings;
+  const localRaceStateRef = useRef<{
+    x: number;
+    y: number;
+    z: number;
+    s: number;
+    finishTimeSec: number | null;
+  }>({ x: 0, y: 0, z: 0, s: 0, finishTimeSec: null });
+
+  const scheduleCloudSave = useCallback(
+    (nextCareer: CareerState, immediate = false) => {
+      const user = authUserRef.current;
+      if (!user || pendingMigrationRef.current) return;
+      if (!getFirebaseAvailability().firestoreAvailable) return;
+
+      if (cloudSaveTimerRef.current !== null) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+        cloudSaveTimerRef.current = null;
+      }
+
+      const executeSave = () => {
+        if (!authUserRef.current || authUserRef.current.uid !== user.uid) return;
+        setCloudSaving(true);
+        void saveUserCloudCareer(user.uid, nextCareer, {
+          guestMigrated: guestMigratedRef.current,
+          existingCreatedAt: cloudCreatedAtRef.current,
+        })
+          .then((createdAtVal) => {
+            if (createdAtVal && !cloudCreatedAtRef.current) {
+              cloudCreatedAtRef.current = createdAtVal;
+            }
+          })
+          .catch((err) => {
+            console.warn('[CloudSave] Unable to persist career to Firestore:', err);
+          })
+          .finally(() => {
+            setCloudSaving(false);
+          });
+      };
+
+      if (immediate) {
+        executeSave();
+      } else {
+        cloudSaveTimerRef.current = window.setTimeout(() => {
+          cloudSaveTimerRef.current = null;
+          executeSave();
+        }, 1100);
+      }
+    },
+    []
+  );
+
+  const updateAndSaveCareer = useCallback(
+    (updater: (prev: CareerState) => CareerState, immediateCloud = false) => {
+      setCareer((prev) => {
+        const next = updater(prev);
+        careerRef.current = next;
+        saveCareerState(next);
+        engineRef.current?.updateCareer(next);
+        scheduleCloudSave(next, immediateCloud);
+        return next;
+      });
+    },
+    [scheduleCloudSave]
+  );
+
+  const handleStageFinished = useCallback(
+    (payload: StageFinishPayload) => {
+      setCareer((prev) => {
+        const { nextCareer, summary } = applyStageCompletion(
+          prev,
+          payload.eventId,
+          payload.stageTime,
+          {
+            runId: payload.runId,
+            racePosition: payload.racePosition,
+            totalRacers: payload.totalRacers,
+            standings: payload.standings,
+            botDifficulty: payload.botDifficulty,
+            playerCarId: payload.playerCarId,
+            playerCarName: payload.playerCarName,
+          }
+        );
+        careerRef.current = nextCareer;
+        saveCareerState(nextCareer);
+        engineRef.current?.updateCareer(nextCareer);
+        scheduleCloudSave(nextCareer, true);
+        setFinishSummary(summary);
+        return nextCareer;
+      });
+    },
+    [scheduleCloudSave]
+  );
+
+  const handleMultiplayerFinished = useCallback(
+    (payload: StageFinishPayload) => {
+      const snap = lobbySnapshotRef.current;
+      const user = authUserRef.current;
+      const ctrl = lobbyCtrlRef.current;
+
+      localRaceStateRef.current.finishTimeSec = payload.stageTime;
+
+      if (snap && user) {
+        void ctrl.markLocalFinished(snap.meta.roomCode, user.uid, payload.stageTime).catch(() => {});
+        ctrl.publishTelemetry(
+          snap.meta.roomCode,
+          user.uid,
+          {
+            x: localRaceStateRef.current.x,
+            y: localRaceStateRef.current.y,
+            z: localRaceStateRef.current.z,
+            yaw: 0,
+            vx: 0,
+            vz: 0,
+            speed: 0,
+            steerAngle: 0,
+            brake: false,
+            nitroActive: false,
+            nitroStage: 0,
+            currentS: localRaceStateRef.current.s,
+            checkpointIndex: 7,
+            finished: true,
+            finishTimeSec: payload.stageTime,
+            raceStatus: 'finished',
+          },
+          true
+        );
+      }
+
+      const eligible = canAwardMultiplayerResult({
+        finished: true,
+        finishTimeSec: payload.stageTime,
+        raceStatus: 'finished',
+        runId: payload.runId,
+        awardedRunIds: careerRef.current.awardedRunIds,
+      });
+
+      let coinsEarned = 0;
+      let alreadyAwarded = !eligible;
+      if (eligible) {
+        setCareer((prev) => {
+          const { nextCareer, summary } = applyStageCompletion(
+            prev,
+            payload.eventId,
+            payload.stageTime,
+            {
+              runId: payload.runId,
+              racePosition: payload.racePosition,
+              totalRacers: payload.totalRacers,
+              standings: payload.standings,
+              botDifficulty: payload.botDifficulty,
+              playerCarId: payload.playerCarId,
+              playerCarName: payload.playerCarName,
+            }
+          );
+          coinsEarned = summary.coinsEarned;
+          alreadyAwarded = summary.alreadyAwarded;
+          careerRef.current = nextCareer;
+          saveCareerState(nextCareer);
+          engineRef.current?.updateCareer(nextCareer);
+          scheduleCloudSave(nextCareer, true);
+          return nextCareer;
+        });
+      }
+
+      const mePlayer = snap && user ? snap.players[user.uid] : null;
+      const remoteRacers =
+        snap && user ? buildRemoteRacersFromSnapshot(snap, user.uid) : [];
+      const built = buildMultiplayerStandings({
+        localUid: user?.uid ?? 'local',
+        localDisplayName: mePlayer?.displayName ?? user?.displayName ?? 'You',
+        localCarId: payload.playerCarId,
+        localSlotIndex: mePlayer?.slotIndex ?? 0,
+        localX: localRaceStateRef.current.x,
+        localZ: localRaceStateRef.current.z,
+        localS: localRaceStateRef.current.s,
+        localFinished: true,
+        localFinishTimeSec: payload.stageTime,
+        localRaceStatus: 'finished',
+        remoteRacers,
+      });
+
+      setMpFinalStandings({
+        standings: built.standings,
+        coinsEarned,
+        wonRace: built.localPosition === 1,
+        stageTime: payload.stageTime,
+        playerPosition: built.localPosition,
+        alreadyAwarded,
+      });
+
+      setFinishSummary(null);
+      engineRef.current?.returnToWorkshop();
+      setMultiplayerOpen(true);
+    },
+    [scheduleCloudSave]
+  );
+
+  const handleLocalTelemetry = useCallback(
+    (payload: Omit<CompactTelemetryPayload, 'uid' | 'updatedAt'>) => {
+      localRaceStateRef.current.x = payload.x;
+      localRaceStateRef.current.y = payload.y;
+      localRaceStateRef.current.z = payload.z;
+      localRaceStateRef.current.s = payload.currentS;
+
+      const snap = lobbySnapshotRef.current;
+      const user = authUserRef.current;
+      if (!snap || !user) return;
+      lobbyCtrlRef.current.publishTelemetry(snap.meta.roomCode, user.uid, payload);
+    },
+    []
+  );
 
   const handleTogglePerf = useCallback(() => {
     setShowPerf((v) => !v);
   }, []);
 
   const handleGamepadMenuAction = useCallback(
-    (action: 'prev_car' | 'next_car' | 'confirm') => {
+    (action: 'prev_car' | 'next_car' | 'confirm' | 'back') => {
+      if (action === 'back') {
+        if (screenRef.current === 'title') {
+          if (multiplayerOpenRef.current) {
+            setMultiplayerOpen(false);
+          } else if (garageOpenRef.current) {
+            setGarageOpen(false);
+            setGarageFocusCarId(null);
+            setFocusedCarId(careerRef.current.selectedGlbCar);
+          } else if (settingsOpenRef.current) {
+            setSettingsOpen(false);
+          }
+        } else if (screenRef.current === 'gameover') {
+          setFinishSummary(null);
+          setFocusedCarId(careerRef.current.selectedGlbCar);
+          engineRef.current?.setPreviewGlbCar(null);
+          engineRef.current?.returnToWorkshop();
+        }
+        return;
+      }
+
       if (screenRef.current !== 'title' || overlayOpenRef.current) return;
       if (action === 'confirm') {
         const eventId = careerRef.current.selectedEvent;
@@ -183,10 +539,185 @@ export default function App() {
     [updateAndSaveCareer]
   );
 
+  const handleSelectCameraMode = useCallback(
+    (cameraMode: CameraViewId) => {
+      updateAndSaveCareer((prev) => ({
+        ...prev,
+        cameraMode,
+      }));
+      engineRef.current?.setCameraMode(cameraMode, false);
+    },
+    [updateAndSaveCareer]
+  );
+
+  const subscribeToActiveLobby = useCallback(
+    (roomCode: string, uid: string) => {
+      const ctrl = lobbyCtrlRef.current;
+      ctrl.subscribeLobby(roomCode, uid, {
+        onSnapshot: (snap) => {
+          lobbySnapshotRef.current = snap;
+          setLobbySnapshot(snap);
+
+          const user = authUserRef.current;
+          if (!user || user.uid !== uid) return;
+
+          const remoteRacers = buildRemoteRacersFromSnapshot(snap, uid);
+          const serverNow = ctrl.getEstimatedServerNow();
+
+          if (snap.meta.status === 'countdown' || snap.meta.status === 'racing') {
+            if (activeMpRunIdRef.current !== snap.meta.runId) {
+              const me = snap.players[uid];
+              if (!me) return;
+              activeMpRunIdRef.current = snap.meta.runId;
+              localRaceStateRef.current.finishTimeSec = null;
+              setMpFinalStandings(null);
+              setMultiplayerOpen(false);
+              setGarageOpen(false);
+              setSettingsOpen(false);
+              setFinishSummary(null);
+
+              // Ensure local career car matches the lobby vehicle chosen by player
+              if (
+                careerRef.current.selectedGlbCar !== me.carId &&
+                careerRef.current.ownedCars.includes(me.carId)
+              ) {
+                const updated = selectOwnedGlbCar(careerRef.current, me.carId);
+                careerRef.current = updated;
+                setCareer(updated);
+                saveCareerState(updated);
+                engineRef.current?.updateCareer(updated);
+              }
+
+              const remainingSec = computeSyncedCountdownRemainingSec(
+                snap.meta.raceStartAt,
+                serverNow
+              );
+              engineRef.current?.startMultiplayerStage({
+                runId: snap.meta.runId,
+                eventId: snap.meta.eventId,
+                difficulty: snap.meta.difficulty,
+                localUid: me.uid,
+                localDisplayName: me.displayName,
+                localSlotIndex: me.slotIndex,
+                countdownRemainingSec: remainingSec,
+                initialRemoteRacers: remoteRacers,
+                serverNowMs: serverNow,
+                reconnectTelemetry: snap.telemetry[me.uid] ?? null,
+              });
+            } else if (
+              screenRef.current === 'playing' ||
+              screenRef.current === 'paused'
+            ) {
+              engineRef.current?.setRemoteRacers(remoteRacers, serverNow);
+              if (snap.meta.status === 'countdown') {
+                const remainingSec = computeSyncedCountdownRemainingSec(
+                  snap.meta.raceStartAt,
+                  serverNow
+                );
+                engineRef.current?.syncMultiplayerCountdown(remainingSec);
+                if (snap.meta.hostUid === uid && remainingSec <= 0) {
+                  void ctrl.markRaceActive(snap.meta.roomCode);
+                }
+              }
+            } else if (mpFinalStandingsRef.current) {
+              // Refresh live finish classification as other drivers cross the line
+              const me = snap.players[uid];
+              const prevFinal = mpFinalStandingsRef.current;
+              const built = buildMultiplayerStandings({
+                localUid: uid,
+                localDisplayName: me?.displayName ?? user.displayName,
+                localCarId: me?.carId ?? careerRef.current.selectedGlbCar,
+                localSlotIndex: me?.slotIndex ?? 0,
+                localX: localRaceStateRef.current.x,
+                localZ: localRaceStateRef.current.z,
+                localS: localRaceStateRef.current.s,
+                localFinished: true,
+                localFinishTimeSec: prevFinal.stageTime,
+                localRaceStatus: 'finished',
+                remoteRacers,
+              });
+              setMpFinalStandings({
+                ...prevFinal,
+                standings: built.standings,
+                playerPosition: built.localPosition,
+                wonRace: built.localPosition === 1,
+              });
+            }
+          } else if (snap.meta.status === 'waiting') {
+            if (activeMpRunIdRef.current !== null && screenRef.current === 'title') {
+              activeMpRunIdRef.current = null;
+              setMpFinalStandings(null);
+            }
+          }
+        },
+        onKickedOrClosed: (reason) => {
+          lobbySnapshotRef.current = null;
+          setLobbySnapshot(null);
+          setMpFinalStandings(null);
+          setLobbyError(reason);
+          if (activeMpRunIdRef.current) {
+            activeMpRunIdRef.current = null;
+            engineRef.current?.returnToWorkshop();
+            setMultiplayerOpen(true);
+          }
+        },
+        onSessionReplaced: () => {
+          ctrl.unsubscribeLobby();
+          saveActiveLobbyRecord(null);
+          lobbySnapshotRef.current = null;
+          setLobbySnapshot(null);
+          setMpFinalStandings(null);
+          setLobbyError(
+            'You opened this lobby in another browser tab or device, so this tab was disconnected.'
+          );
+          if (activeMpRunIdRef.current) {
+            activeMpRunIdRef.current = null;
+            engineRef.current?.returnToWorkshop();
+            setMultiplayerOpen(true);
+          }
+        },
+        onError: (msg) => {
+          setLobbyError(msg);
+        },
+      });
+    },
+    []
+  );
+
   const callbacksRef = useRef({
-    onHudUpdate: (snapshot: HudSnapshot) => setHud(snapshot),
+    onHudUpdate: (snapshot: HudSnapshot) => {
+      setHud(snapshot);
+      if (snapshot.gamepadConnected !== prevPadConnectedRef.current) {
+        prevPadConnectedRef.current = snapshot.gamepadConnected;
+        setPadToast(
+          snapshot.gamepadConnected
+            ? 'Xbox Controller Connected'
+            : 'Controller Disconnected'
+        );
+        if (snapshot.gamepadConnected) {
+          setLastInputSource('gamepad');
+        } else {
+          const caps = detectDeviceCapabilities();
+          if (caps.hasCoarsePointer || caps.isMobileViewportOrUa) {
+            setLastInputSource('touch');
+          } else {
+            setLastInputSource('keyboard');
+          }
+        }
+      }
+    },
     onStageFinished: handleStageFinished,
-    onScreenChange: (nextScreen: GameScreenState) => setScreen(nextScreen),
+    onMultiplayerFinish: handleMultiplayerFinished,
+    onLocalTelemetry: handleLocalTelemetry,
+    onScreenChange: (nextScreen: GameScreenState) => {
+      setScreen(nextScreen);
+      if (nextScreen !== 'paused') {
+        setPausedByOrientation(false);
+      }
+    },
+    onCameraModeChange: (mode: CameraViewId) => {
+      updateAndSaveCareer((prev) => ({ ...prev, cameraMode: mode }));
+    },
     onTogglePerf: handleTogglePerf,
     onGamepadMenuAction: handleGamepadMenuAction,
     onCarModelsStatusChange: (statuses: GlbCarLoadInfo[]) => {
@@ -197,8 +728,211 @@ export default function App() {
     },
   });
   callbacksRef.current.onStageFinished = handleStageFinished;
+  callbacksRef.current.onMultiplayerFinish = handleMultiplayerFinished;
+  callbacksRef.current.onLocalTelemetry = handleLocalTelemetry;
+  callbacksRef.current.onCameraModeChange = (mode: CameraViewId) => {
+    updateAndSaveCareer((prev) => ({ ...prev, cameraMode: mode }));
+  };
   callbacksRef.current.onTogglePerf = handleTogglePerf;
   callbacksRef.current.onGamepadMenuAction = handleGamepadMenuAction;
+
+  useEffect(() => {
+    if (!padToast) return;
+    const t = window.setTimeout(() => setPadToast(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [padToast]);
+
+  useEffect(() => {
+    if (!orientationHint) return;
+    const t = window.setTimeout(() => setOrientationHint(null), 3200);
+    return () => window.clearTimeout(t);
+  }, [orientationHint]);
+
+  // Monitor capability, viewport size, orientation & input mode changes
+  useEffect(() => {
+    const refreshViewportAndCaps = () => {
+      setDeviceCapabilities(detectDeviceCapabilities());
+      setViewportSize(readViewportSize());
+      setFullscreenActive(Boolean(document.fullscreenElement));
+    };
+    const mq =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(pointer: coarse)')
+        : null;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        setLastInputSource('touch');
+      } else if (e.pointerType === 'mouse') {
+        const caps = detectDeviceCapabilities();
+        if (!caps.hasCoarsePointer && !caps.isMobileViewportOrUa) {
+          setLastInputSource('keyboard');
+        }
+      }
+    };
+    const onKeyDown = () => {
+      const caps = detectDeviceCapabilities();
+      if (!caps.hasCoarsePointer && !caps.isMobileViewportOrUa) {
+        setLastInputSource('keyboard');
+      }
+    };
+
+    window.addEventListener('resize', refreshViewportAndCaps);
+    window.addEventListener('orientationchange', refreshViewportAndCaps);
+    window.visualViewport?.addEventListener('resize', refreshViewportAndCaps);
+    document.addEventListener('fullscreenchange', refreshViewportAndCaps);
+    window.addEventListener('pointerdown', onPointerDown, { passive: true });
+    window.addEventListener('keydown', onKeyDown, { passive: true });
+    mq?.addEventListener?.('change', refreshViewportAndCaps);
+    return () => {
+      window.removeEventListener('resize', refreshViewportAndCaps);
+      window.removeEventListener('orientationchange', refreshViewportAndCaps);
+      window.visualViewport?.removeEventListener('resize', refreshViewportAndCaps);
+      document.removeEventListener('fullscreenchange', refreshViewportAndCaps);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      mq?.removeEventListener?.('change', refreshViewportAndCaps);
+    };
+  }, []);
+
+  // Monitor RTDB connection status
+  useEffect(() => {
+    const ctrl = lobbyCtrlRef.current;
+    const stop = ctrl.startConnectionMonitors((state) => {
+      setMpConnectionState(state);
+    });
+    return () => {
+      stop();
+      ctrl.unsubscribeLobby();
+    };
+  }, []);
+
+  // Subscribe to Firebase Auth state & sync Firestore profile / career + active lobby recovery
+  useEffect(() => {
+    const unsub = subscribeToAuth((fbUser) => {
+      const token = ++authSessionTokenRef.current;
+      setFirebaseAvailability(getFirebaseAvailability());
+
+      if (!fbUser) {
+        if (cloudSaveTimerRef.current !== null) {
+          window.clearTimeout(cloudSaveTimerRef.current);
+          cloudSaveTimerRef.current = null;
+        }
+        const prevUser = authUserRef.current;
+        const prevLobby = lobbySnapshotRef.current;
+        if (prevUser && prevLobby) {
+          void lobbyCtrlRef.current.leaveLobby(
+            prevLobby.meta.roomCode,
+            prevUser.uid,
+            prevLobby
+          );
+        } else {
+          lobbyCtrlRef.current.unsubscribeLobby();
+        }
+        if (activeMpRunIdRef.current) {
+          activeMpRunIdRef.current = null;
+          engineRef.current?.returnToWorkshop();
+        }
+        lobbySnapshotRef.current = null;
+        setLobbySnapshot(null);
+        setMpFinalStandings(null);
+        setAuthUser(null);
+        setPendingMigration(null);
+        cloudCreatedAtRef.current = null;
+        guestMigratedRef.current = false;
+        return;
+      }
+
+      const displayName =
+        (fbUser.displayName ?? fbUser.email?.split('@')[0] ?? 'Driver')
+          .trim()
+          .slice(0, 60) || 'Driver';
+      const profile: AuthProfile = {
+        uid: fbUser.uid,
+        displayName,
+        photoUrl: fbUser.photoURL ?? null,
+        email: fbUser.email ?? null,
+      };
+      setAuthUser(profile);
+      setAuthError(null);
+
+      void (async () => {
+        try {
+          await saveUserPrivateProfile({
+            uid: fbUser.uid,
+            displayName: fbUser.displayName,
+            email: fbUser.email,
+            photoURL: fbUser.photoURL,
+          });
+          if (authSessionTokenRef.current !== token) return;
+
+          const cloudSnap = await loadUserCloudCareer(fbUser.uid);
+          if (authSessionTokenRef.current !== token) return;
+
+          cloudCreatedAtRef.current = cloudSnap.createdAtValue;
+          guestMigratedRef.current = cloudSnap.guestMigrated;
+
+          const localGuest = careerRef.current;
+          if (hasMeaningfulGuestProgress(localGuest) && !cloudSnap.guestMigrated) {
+            setPendingMigration({
+              uid: fbUser.uid,
+              guestCareer: localGuest,
+              cloudCareer: cloudSnap.career,
+              cloudHasData: cloudSnap.exists,
+              cloudCreatedAt: cloudSnap.createdAtValue,
+            });
+          } else if (cloudSnap.exists) {
+            careerRef.current = cloudSnap.career;
+            setCareer(cloudSnap.career);
+            setFocusedCarId(cloudSnap.career.selectedGlbCar);
+            saveCareerState(cloudSnap.career);
+            engineRef.current?.updateCareer(cloudSnap.career);
+          } else {
+            guestMigratedRef.current = true;
+            const createdVal = await saveUserCloudCareer(fbUser.uid, localGuest, {
+              guestMigrated: true,
+              existingCreatedAt: null,
+            });
+            if (createdVal) cloudCreatedAtRef.current = createdVal;
+          }
+
+          // Reconnect cleanly into an active lobby/race after browser refresh
+          const savedLobby = loadActiveLobbyRecord();
+          if (
+            savedLobby &&
+            savedLobby.uid === fbUser.uid &&
+            !lobbySnapshotRef.current &&
+            getFirebaseAvailability().rtdbAvailable
+          ) {
+            try {
+              const res = await lobbyCtrlRef.current.joinLobby({
+                rawCode: savedLobby.roomCode,
+                uid: profile.uid,
+                displayName: profile.displayName,
+                photoUrl: profile.photoUrl,
+                carId: careerRef.current.selectedGlbCar,
+              });
+              if (authSessionTokenRef.current !== token) return;
+              subscribeToActiveLobby(res.roomCode, profile.uid);
+              if (!res.reconnected) {
+                setMultiplayerOpen(true);
+              }
+            } catch {
+              saveActiveLobbyRecord(null);
+            }
+          }
+        } catch (err) {
+          if (authSessionTokenRef.current !== token) return;
+          console.warn('[AuthSync] Failed loading cloud profile:', err);
+          setAuthError(
+            'Could not load cloud save (check Firestore rules/network). Local progress remains safe.'
+          );
+        }
+      })();
+    });
+
+    return () => unsub();
+  }, [subscribeToActiveLobby]);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -239,7 +973,12 @@ export default function App() {
     const engine = new RallyEngine(mount, bootCareer, {
       onHudUpdate: (s) => callbacksRef.current.onHudUpdate(s),
       onStageFinished: (payload) => callbacksRef.current.onStageFinished(payload),
+      onMultiplayerFinish: (payload) =>
+        callbacksRef.current.onMultiplayerFinish(payload),
+      onLocalTelemetry: (payload) =>
+        callbacksRef.current.onLocalTelemetry(payload),
       onScreenChange: (sc) => callbacksRef.current.onScreenChange(sc),
+      onCameraModeChange: (mode) => callbacksRef.current.onCameraModeChange(mode),
       onTogglePerf: () => callbacksRef.current.onTogglePerf(),
       onGamepadMenuAction: (act) => callbacksRef.current.onGamepadMenuAction(act),
       onCarModelsStatusChange: (statuses) =>
@@ -279,9 +1018,279 @@ export default function App() {
     }
 
     return () => {
+      if (cloudSaveTimerRef.current !== null) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+        cloudSaveTimerRef.current = null;
+      }
       engine.dispose();
       engineRef.current = null;
     };
+  }, []);
+
+  const handleSignIn = useCallback(async () => {
+    const avail = getFirebaseAvailability();
+    setFirebaseAvailability(avail);
+    if (!avail.configured) {
+      setMultiplayerOpen(true);
+      setAuthError(
+        avail.reason ??
+          'Firebase is not configured yet. Configure Firebase Console settings first.'
+      );
+      return;
+    }
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithGooglePopup();
+    } catch (err) {
+      setAuthError(normalizeAuthError(err));
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthError(null);
+    try {
+      await signOutFirebaseUser();
+    } catch (err) {
+      setAuthError(normalizeAuthError(err));
+    }
+  }, []);
+
+  const handleImportGuestAndMerge = useCallback(() => {
+    const mig = pendingMigrationRef.current;
+    if (!mig) return;
+    const merged = mergeGuestCareerWithCloud(mig.cloudCareer, mig.guestCareer);
+    guestMigratedRef.current = true;
+    cloudCreatedAtRef.current = mig.cloudCreatedAt;
+    setPendingMigration(null);
+    pendingMigrationRef.current = null;
+    careerRef.current = merged;
+    setCareer(merged);
+    setFocusedCarId(merged.selectedGlbCar);
+    saveCareerState(merged);
+    engineRef.current?.updateCareer(merged);
+    scheduleCloudSave(merged, true);
+  }, [scheduleCloudSave]);
+
+  const handleKeepCloudOnly = useCallback(() => {
+    const mig = pendingMigrationRef.current;
+    if (!mig) return;
+    const chosen = mig.cloudHasData ? mig.cloudCareer : createDefaultCareerState();
+    guestMigratedRef.current = true;
+    cloudCreatedAtRef.current = mig.cloudCreatedAt;
+    setPendingMigration(null);
+    pendingMigrationRef.current = null;
+    careerRef.current = chosen;
+    setCareer(chosen);
+    setFocusedCarId(chosen.selectedGlbCar);
+    saveCareerState(chosen);
+    engineRef.current?.updateCareer(chosen);
+    scheduleCloudSave(chosen, true);
+  }, [scheduleCloudSave]);
+
+  const handleRetryAvailability = useCallback(() => {
+    setFirebaseAvailability(getFirebaseAvailability());
+    setMpConnectionState(lobbyCtrlRef.current.getConnectionState());
+    setAuthError(null);
+    setLobbyError(null);
+  }, []);
+
+  const handleCreateLobby = useCallback(
+    async (opts: {
+      eventId: EventId;
+      difficulty: BotDifficulty;
+      maxPlayers: number;
+    }) => {
+      const user = authUserRef.current;
+      if (!user) return;
+      setMpBusy(true);
+      setLobbyError(null);
+      try {
+        const roomCode = await lobbyCtrlRef.current.createLobby({
+          uid: user.uid,
+          displayName: user.displayName,
+          photoUrl: user.photoUrl,
+          carId: careerRef.current.selectedGlbCar,
+          eventId: opts.eventId,
+          difficulty: opts.difficulty,
+          maxPlayers: opts.maxPlayers,
+        });
+        subscribeToActiveLobby(roomCode, user.uid);
+      } catch (err) {
+        setLobbyError(normalizeLobbyError(err));
+      } finally {
+        setMpBusy(false);
+      }
+    },
+    [subscribeToActiveLobby]
+  );
+
+  const handleJoinLobby = useCallback(
+    async (code: string) => {
+      const user = authUserRef.current;
+      if (!user) return;
+      setMpBusy(true);
+      setLobbyError(null);
+      try {
+        const res = await lobbyCtrlRef.current.joinLobby({
+          rawCode: code,
+          uid: user.uid,
+          displayName: user.displayName,
+          photoUrl: user.photoUrl,
+          carId: careerRef.current.selectedGlbCar,
+        });
+        subscribeToActiveLobby(res.roomCode, user.uid);
+      } catch (err) {
+        setLobbyError(normalizeLobbyError(err));
+      } finally {
+        setMpBusy(false);
+      }
+    },
+    [subscribeToActiveLobby]
+  );
+
+  const handleLeaveLobby = useCallback(async () => {
+    const snap = lobbySnapshotRef.current;
+    const user = authUserRef.current;
+    setMpBusy(true);
+    setLobbyError(null);
+    try {
+      if (snap && user) {
+        await lobbyCtrlRef.current.leaveLobby(snap.meta.roomCode, user.uid, snap);
+      } else {
+        lobbyCtrlRef.current.unsubscribeLobby();
+        saveActiveLobbyRecord(null);
+      }
+      activeMpRunIdRef.current = null;
+      lobbySnapshotRef.current = null;
+      setLobbySnapshot(null);
+      setMpFinalStandings(null);
+    } catch (err) {
+      setLobbyError(normalizeLobbyError(err));
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleToggleReady = useCallback(async (ready: boolean) => {
+    const snap = lobbySnapshotRef.current;
+    const user = authUserRef.current;
+    if (!snap || !user) return;
+    setMpBusy(true);
+    setLobbyError(null);
+    try {
+      await lobbyCtrlRef.current.setPlayerReady(snap.meta.roomCode, user.uid, ready);
+    } catch (err) {
+      setLobbyError(normalizeLobbyError(err));
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleSelectMultiplayerCar = useCallback(
+    async (carId: GlbCarId) => {
+      if (!careerRef.current.ownedCars.includes(carId)) return;
+      setFocusedCarId(carId);
+      engineRef.current?.setPreviewGlbCar(null);
+      updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, carId));
+
+      const snap = lobbySnapshotRef.current;
+      const user = authUserRef.current;
+      if (!snap || !user) return;
+      setMpBusy(true);
+      setLobbyError(null);
+      try {
+        await lobbyCtrlRef.current.setPlayerCar(snap.meta.roomCode, user.uid, carId);
+      } catch (err) {
+        setLobbyError(normalizeLobbyError(err));
+      } finally {
+        setMpBusy(false);
+      }
+    },
+    [updateAndSaveCareer]
+  );
+
+  const handleUpdateHostConfig = useCallback(
+    async (patch: {
+      eventId?: EventId;
+      difficulty?: BotDifficulty;
+      maxPlayers?: number;
+    }) => {
+      const snap = lobbySnapshotRef.current;
+      const user = authUserRef.current;
+      if (!snap || !user || snap.meta.hostUid !== user.uid) return;
+      setLobbyError(null);
+      try {
+        await lobbyCtrlRef.current.updateHostConfig(snap.meta.roomCode, patch);
+      } catch (err) {
+        setLobbyError(normalizeLobbyError(err));
+      }
+    },
+    []
+  );
+
+  const handleKickPlayer = useCallback(
+    async (targetUid: string, slotIndex: number) => {
+      const snap = lobbySnapshotRef.current;
+      const user = authUserRef.current;
+      if (!snap || !user || snap.meta.hostUid !== user.uid) return;
+      setMpBusy(true);
+      setLobbyError(null);
+      try {
+        await lobbyCtrlRef.current.kickPlayer(snap.meta.roomCode, targetUid, slotIndex);
+      } catch (err) {
+        setLobbyError(normalizeLobbyError(err));
+      } finally {
+        setMpBusy(false);
+      }
+    },
+    []
+  );
+
+  const handleStartMultiplayerRace = useCallback(async () => {
+    const snap = lobbySnapshotRef.current;
+    const user = authUserRef.current;
+    if (!snap || !user) return;
+    setMpBusy(true);
+    setLobbyError(null);
+    try {
+      await lobbyCtrlRef.current.startRace(snap.meta.roomCode, snap, user.uid);
+    } catch (err) {
+      setLobbyError(normalizeLobbyError(err));
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleResetLobbyForNextRace = useCallback(async () => {
+    const snap = lobbySnapshotRef.current;
+    const user = authUserRef.current;
+    if (!snap || !user) return;
+    setMpBusy(true);
+    setLobbyError(null);
+    try {
+      activeMpRunIdRef.current = null;
+      setMpFinalStandings(null);
+      await lobbyCtrlRef.current.resetLobbyForNextRace(
+        snap.meta.roomCode,
+        snap,
+        user.uid
+      );
+    } catch (err) {
+      setLobbyError(normalizeLobbyError(err));
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleEnterFullscreen = useCallback(async (showFallbackHint: boolean) => {
+    const res = await tryEnterLandscapeFullscreen();
+    setFullscreenActive(res.fullscreenGranted);
+    if (showFallbackHint && !res.fullscreenGranted && !res.orientationLocked) {
+      setOrientationHint('Rotate your phone sideways if fullscreen is unavailable.');
+    }
   }, []);
 
   const handleStartStage = useCallback(
@@ -290,15 +1299,19 @@ export default function App() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      if (isMobileTouchDevice(deviceCapabilities)) {
+        void handleEnterFullscreen(false);
+      }
       setGarageOpen(false);
       setSettingsOpen(false);
+      setMultiplayerOpen(false);
       setFinishSummary(null);
       setFocusedCarId(careerRef.current.selectedGlbCar);
       engineRef.current?.setPreviewGlbCar(null);
       updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startStage(eventId);
     },
-    [updateAndSaveCareer]
+    [deviceCapabilities, handleEnterFullscreen, updateAndSaveCareer]
   );
 
   const handleStartFreeRoam = useCallback(
@@ -307,15 +1320,19 @@ export default function App() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      if (isMobileTouchDevice(deviceCapabilities)) {
+        void handleEnterFullscreen(false);
+      }
       setGarageOpen(false);
       setSettingsOpen(false);
+      setMultiplayerOpen(false);
       setFinishSummary(null);
       setFocusedCarId(careerRef.current.selectedGlbCar);
       engineRef.current?.setPreviewGlbCar(null);
       updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startFreeRoam(eventId);
     },
-    [updateAndSaveCareer]
+    [deviceCapabilities, handleEnterFullscreen, updateAndSaveCareer]
   );
 
   const handleStartNearbyStage = useCallback(() => {
@@ -382,10 +1399,11 @@ export default function App() {
         saveCareerState(result.career);
         engineRef.current?.setPreviewGlbCar(null);
         engineRef.current?.updateCareer(result.career);
+        scheduleCloudSave(result.career, true);
       }
       return { ok: result.ok, shortfall: result.shortfall };
     },
-    []
+    [scheduleCloudSave]
   );
 
   const handlePreviewCar = useCallback((carId: GlbCarId | null) => {
@@ -396,7 +1414,7 @@ export default function App() {
     setFinishSummary(null);
     setFocusedCarId('car_1');
     engineRef.current?.setPreviewGlbCar(null);
-    updateAndSaveCareer((prev) => resetCareerProgress(prev));
+    updateAndSaveCareer((prev) => resetCareerProgress(prev), true);
   }, [updateAndSaveCareer]);
 
   const handleToggleMute = useCallback(() => {
@@ -429,30 +1447,69 @@ export default function App() {
     setFinishSummary(null);
     setFocusedCarId(careerRef.current.selectedGlbCar);
     engineRef.current?.setPreviewGlbCar(null);
+
+    if (activeMpRunIdRef.current && lobbySnapshotRef.current && authUserRef.current) {
+      const snap = lobbySnapshotRef.current;
+      const user = authUserRef.current;
+      activeMpRunIdRef.current = null;
+      lobbySnapshotRef.current = null;
+      setLobbySnapshot(null);
+      setMpFinalStandings(null);
+      void lobbyCtrlRef.current.leaveLobby(snap.meta.roomCode, user.uid, snap);
+    }
+
     engineRef.current?.returnToWorkshop();
   }, []);
 
-  // Enter / Space on Menu screen launches selected stage (disabled when Garage/Settings modal open)
+  const handleTouchInputsChange = useCallback((inputs: MergedTouchInputs) => {
+    engineRef.current?.setTouchInputs(inputs);
+  }, []);
+
+  const requiresLandscape = shouldRequireLandscape({
+    capabilities: deviceCapabilities,
+    width: viewportSize.width,
+    height: viewportSize.height,
+  });
+
+  // Automatically pause active driving cleanly if phone turns back to portrait (preserves race & multiplayer)
   useEffect(() => {
-    if (screen !== 'title') return;
+    if (requiresLandscape && screen === 'playing') {
+      engineRef.current?.pause();
+      setPausedByOrientation(true);
+    }
+  }, [requiresLandscape, screen]);
+
+  // Enter / Space on Menu screen launches selected stage (disabled when any modal or portrait overlay open)
+  useEffect(() => {
+    if (screen !== 'title' || requiresLandscape) return;
     const onKey = (e: KeyboardEvent) => {
       if (overlayOpenRef.current) return;
       if (e.code === 'Enter' || e.code === 'Space') {
         const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'BUTTON') return;
+        if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'SELECT') return;
         e.preventDefault();
         handleStartStage(careerRef.current.selectedEvent);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, handleStartStage]);
+  }, [screen, requiresLandscape, handleStartStage]);
 
   const activeMeta =
     EVENTS_META.find((e) => e.id === career.selectedEvent) ?? EVENTS_META[0];
   const activeCarSpec =
     GLB_CAR_SPEC_BY_ID[career.selectedGlbCar] ?? GLB_CAR_SPECS[0];
   const carLoadErrors = glbCarStatuses.filter((s) => s.status === 'error');
+  const multiplayerActive = Boolean(activeMpRunIdRef.current);
+  const mobileTouchDevice = isMobileTouchDevice(deviceCapabilities);
+  const touchControlsVisible =
+    screen === 'playing' &&
+    !requiresLandscape &&
+    shouldShowTouchControls({
+      capabilities: deviceCapabilities,
+      gamepadConnected: hud.gamepadConnected,
+      lastInputSource,
+    });
 
   return (
     <main className="relative w-full h-full overflow-hidden bg-stone-950 select-none">
@@ -469,6 +1526,18 @@ export default function App() {
           focusedCarId={focusedCarId}
           glbCarStatuses={glbCarStatuses}
           carErrorDismissed={carErrorDismissed}
+          authUser={authUser}
+          authLoading={authLoading}
+          authError={authError}
+          cloudSaving={cloudSaving}
+          firebaseConfigured={firebaseAvailability.configured}
+          showFullscreenButton={mobileTouchDevice && !fullscreenActive}
+          onRequestFullscreen={() => void handleEnterFullscreen(true)}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
+          onDismissAuthError={() => setAuthError(null)}
+          onOpenMultiplayer={() => setMultiplayerOpen(true)}
+          onRetryCarModels={() => engineRef.current?.retryCarModels()}
           onSelectEvent={handleSelectEvent}
           onSelectDifficulty={handleSelectDifficulty}
           onFocusCar={handleFocusCar}
@@ -505,8 +1574,10 @@ export default function App() {
       {screen === 'title' && settingsOpen && (
         <SettingsModal
           career={career}
+          gamepadConnected={hud.gamepadConnected}
           onSelectDifficulty={handleSelectDifficulty}
           onSelectTimeOfDay={handleSelectTimeOfDay}
+          onSelectCameraMode={handleSelectCameraMode}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
           onResetCareer={handleResetCareer}
@@ -514,17 +1585,75 @@ export default function App() {
         />
       )}
 
+      {screen === 'title' && multiplayerOpen && (
+        <MultiplayerModal
+          career={career}
+          user={authUser}
+          authLoading={authLoading}
+          authError={authError}
+          firebaseAvailability={firebaseAvailability}
+          connectionState={mpConnectionState}
+          lobbySnapshot={lobbySnapshot}
+          lobbyError={lobbyError}
+          busyAction={mpBusy}
+          finalStandings={mpFinalStandings}
+          onSignIn={() => void handleSignIn()}
+          onRetryAvailability={handleRetryAvailability}
+          onCreateLobby={handleCreateLobby}
+          onJoinLobby={handleJoinLobby}
+          onLeaveLobby={handleLeaveLobby}
+          onToggleReady={handleToggleReady}
+          onSelectCar={handleSelectMultiplayerCar}
+          onUpdateHostConfig={handleUpdateHostConfig}
+          onKickPlayer={handleKickPlayer}
+          onStartRace={handleStartMultiplayerRace}
+          onResetLobbyForNextRace={handleResetLobbyForNextRace}
+          onClearError={() => {
+            setLobbyError(null);
+            setAuthError(null);
+          }}
+          onClose={() => setMultiplayerOpen(false)}
+        />
+      )}
+
+      {pendingMigration && (
+        <GuestMigrationModal
+          guestCareer={pendingMigration.guestCareer}
+          cloudCareer={pendingMigration.cloudCareer}
+          cloudHasData={pendingMigration.cloudHasData}
+          onImportAndMerge={handleImportGuestAndMerge}
+          onKeepCloudOnly={handleKeepCloudOnly}
+        />
+      )}
+
       {(screen === 'playing' || screen === 'paused') && (
         <>
           <RaceHud
-            eventId={career.selectedEvent}
+            eventId={
+              multiplayerActive && lobbySnapshot
+                ? lobbySnapshot.meta.eventId
+                : career.selectedEvent
+            }
             carName={activeCarSpec.label}
             hud={hud}
             showPerf={showPerf}
+            touchControlsVisible={touchControlsVisible}
+            multiplayerConnectionState={
+              multiplayerActive ? mpConnectionState : null
+            }
+            onReconnectMultiplayer={handleRetryAvailability}
             onPause={() => engineRef.current?.pause()}
+            onCycleCamera={() => engineRef.current?.cycleCameraMode()}
             onStartNearbyStage={handleStartNearbyStage}
-            onTouchNitro={(active) => engineRef.current?.setTouchNitro(active)}
           />
+
+          <TouchControlsOverlay
+            visible={touchControlsVisible}
+            nitroPct={hud.nitro}
+            nitroActive={hud.nitroActive}
+            onChangeInputs={handleTouchInputsChange}
+          />
+
           {carLoadErrors.length > 0 && !carErrorDismissed && (
             <div
               role="alert"
@@ -540,6 +1669,14 @@ export default function App() {
                 <p className="mt-0.5 text-red-100/95">
                   {carLoadErrors.map((e) => e.fileName).join(', ')} could not be loaded.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => engineRef.current?.retryCarModels()}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded border border-red-300/60 bg-red-900/60 hover:bg-red-800 px-2 py-0.5 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry Cars</span>
+                </button>
               </div>
               <button
                 type="button"
@@ -554,17 +1691,48 @@ export default function App() {
         </>
       )}
 
+      {padToast && (
+        <div
+          data-testid="gamepad-toast"
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 rounded-md border border-emerald-400/70 px-4 py-1.5 text-xs font-semibold tracking-wider uppercase text-emerald-100 shadow-lg pointer-events-none"
+          style={{ backgroundColor: 'rgba(12, 18, 24, 0.92)' }}
+        >
+          {padToast}
+        </div>
+      )}
+
+      {orientationHint && (
+        <div
+          data-testid="orientation-hint-toast"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-40 rounded-md border border-amber-400/70 px-4 py-1.5 text-xs font-semibold tracking-wide text-amber-100 shadow-lg pointer-events-none max-w-[90vw] text-center"
+          style={{ backgroundColor: 'rgba(14, 16, 22, 0.92)' }}
+        >
+          {orientationHint}
+        </div>
+      )}
+
       {screen === 'paused' && (
         <PauseModal
-          eventName={activeMeta.name}
+          eventName={
+            multiplayerActive && lobbySnapshot
+              ? EVENTS_META.find((e) => e.id === lobbySnapshot.meta.eventId)?.name ??
+                activeMeta.name
+              : activeMeta.name
+          }
           freeRoam={hud.freeRoam}
+          multiplayerActive={multiplayerActive}
+          orientationPaused={pausedByOrientation}
           career={career}
-          onResume={() => engineRef.current?.resume()}
+          onResume={() => {
+            setPausedByOrientation(false);
+            engineRef.current?.resume();
+          }}
           onRetry={handleRetry}
           onReturnToWorkshop={handleReturnToWorkshop}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
           onSelectTimeOfDay={handleSelectTimeOfDay}
+          onSelectCameraMode={handleSelectCameraMode}
         />
       )}
 
@@ -576,6 +1744,11 @@ export default function App() {
           onStartNextEvent={handleStartStage}
         />
       )}
+
+      <OrientationOverlay
+        visible={requiresLandscape}
+        pausedMidRace={pausedByOrientation || screen === 'paused'}
+      />
     </main>
   );
 }

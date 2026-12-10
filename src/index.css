@@ -12,9 +12,11 @@
   #root {
     width: 100%;
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
     font-family: var(--font-body);
   }
 }
@@ -30,4 +32,52 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.safe-pt {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-px {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+@keyframes orientationPhoneTilt {
+  0%, 100% {
+    transform: rotate(-22deg);
+  }
+  50% {
+    transform: rotate(22deg);
+  }
+}
+
+@keyframes orientationArrowsOrbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.orientation-phone-anim {
+  animation: orientationPhoneTilt 2.4s ease-in-out infinite;
+  transform-origin: center center;
+}
+
+.orientation-arrows-anim {
+  animation: orientationArrowsOrbit 8s linear infinite;
+  transform-origin: center center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orientation-phone-anim,
+  .orientation-arrows-anim {
+    animation: none;
+  }
 }

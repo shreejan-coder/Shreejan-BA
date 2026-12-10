@@ -108,6 +108,58 @@ export class GlbCarLibrary {
     return Promise.all(tasks).then(() => undefined);
   }
 
+  public retryFailed(
+    onUpdate?: (statuses: GlbCarLoadInfo[], updatedId: GlbCarId) => void
+  ): Promise<void> {
+    const failedSpecs = GLB_CAR_SPECS.filter(
+      (spec) => this.statuses.get(spec.id)?.status === 'error'
+    );
+    if (failedSpecs.length === 0) {
+      return Promise.resolve();
+    }
+    const tasks = failedSpecs.map(async (spec) => {
+      this.statuses.set(spec.id, {
+        id: spec.id,
+        label: spec.label,
+        fileName: spec.fileName,
+        status: 'loading',
+        error: null,
+      });
+      onUpdate?.(this.getStatusList(), spec.id);
+      try {
+        const entry = await this.loadSingleModel(spec);
+        if (this.disposed) {
+          disposeObject3DResources(entry.template);
+          return;
+        }
+        this.templates.set(spec.id, entry);
+        this.statuses.set(spec.id, {
+          id: spec.id,
+          label: spec.label,
+          fileName: spec.fileName,
+          status: 'loaded',
+          error: null,
+        });
+      } catch (err) {
+        if (this.disposed) return;
+        const rawMsg =
+          err instanceof Error ? err.message : String(err || 'Unknown load error');
+        const msg = `Failed to load ${spec.fileName}: ${rawMsg}`;
+        this.statuses.set(spec.id, {
+          id: spec.id,
+          label: spec.label,
+          fileName: spec.fileName,
+          status: 'error',
+          error: msg,
+        });
+      }
+      if (!this.disposed) {
+        onUpdate?.(this.getStatusList(), spec.id);
+      }
+    });
+    return Promise.all(tasks).then(() => undefined);
+  }
+
   private async loadSingleModel(spec: GlbCarSpec): Promise<GlbCarTemplateEntry> {
     const gltf = await new Promise<{ scene: THREE.Group }>((resolve, reject) => {
       this.loader.load(

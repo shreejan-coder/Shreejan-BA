@@ -95,4 +95,10 @@ test('Asphalt nitro activates Stage 1, upgrades to Stage 2/3, drains, and rechar
     nowSec: 3.0,
   });
   assert.ok(charged.nitro > 0.4, `expected drift recharge > 0.4, got ${charged.nitro}`);
+
+  // 5. Stage 1 boost from 100% lasts > 5.5 seconds (+25% longer boost duration)
+  assert.equal(NITRO_TIERS[1].drainPerSec, 0.176);
+  assert.equal(NITRO_TIERS[2].drainPerSec, 0.224);
+  assert.equal(NITRO_TIERS[3].drainPerSec, 0.288);
+  assert.ok(1.0 / NITRO_TIERS[1].drainPerSec > 5.5);
 });

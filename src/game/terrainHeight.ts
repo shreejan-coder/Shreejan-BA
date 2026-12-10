@@ -1,3 +1,4 @@
+import { applyBuildingTerraceHeight } from './buildingLayout';
 import { getAllSegments } from './tracks';
 import type { SegmentId, TrackSample } from './types';
 
@@ -333,10 +334,16 @@ function naturalLandscapeHeight(x: number, z: number, w: RegionalWeights): numbe
   return baseH;
 }
 
+export function sampleNaturalTerrainHeightAt(x: number, z: number): number {
+  const w = getRegionalWeights(x, z);
+  return naturalLandscapeHeight(x, z, w);
+}
+
 /**
  * Deterministic terrain height at any (x, z) in the 6 km x 4 km Nepal Highlands world.
  * Uses cross-segment road shelf cutting with banked cross-section clearance,
- * crisp uphill cut-slopes, downhill retaining shelves, and multi-level hairpin protection.
+ * crisp uphill cut-slopes, downhill retaining shelves, building terrace pads,
+ * and multi-level hairpin protection.
  */
 export function terrainHeightAt(x: number, z: number): number {
   const w = getRegionalWeights(x, z);
@@ -344,7 +351,7 @@ export function terrainHeightAt(x: number, z: number): number {
 
   const nearby = getNearbyRoadSamples(x, z, 46);
   if (nearby.length === 0) {
-    return baseH;
+    return applyBuildingTerraceHeight(x, z, baseH, sampleNaturalTerrainHeightAt);
   }
 
   // Find primary closest non-bridge road sample + collect all tight-corridor constraints
@@ -368,7 +375,7 @@ export function terrainHeightAt(x: number, z: number): number {
 
     const lat = dx * samp.right.x + dz * samp.right.z;
     const halfW = samp.width * 0.5;
-    const corridorClearRadius = halfW + 2.75;
+    const corridorClearRadius = halfW + 2.35;
 
     if (d < closestDist) {
       closestDist = d;
@@ -380,8 +387,8 @@ export function terrainHeightAt(x: number, z: number): number {
       nearDandagaunVillage = true;
     }
 
-    // Strict corridor ceiling for ANY non-bridge road level within road + shoulder width
-    if (d <= corridorClearRadius + 1.4) {
+    // Strict corridor ceiling for ANY non-bridge road level within road + ditch width without carving adjacent house pads
+    if (d <= corridorClearRadius + 0.6) {
       const surfY = getRoadSurfaceY(samp, lat);
       if (surfY - 0.34 < minRoadCeilingY) {
         minRoadCeilingY = surfY - 0.34;
@@ -423,6 +430,9 @@ export function terrainHeightAt(x: number, z: number): number {
       }
     }
   }
+
+  // Level flat terrace pads under hillside houses/temples before final road-corridor ceiling safety checks
+  baseH = applyBuildingTerraceHeight(x, z, baseH, sampleNaturalTerrainHeightAt);
 
   // Final multi-level hairpin / junction safety ceiling: terrain can NEVER poke through ANY road surface
   if (minRoadCeilingY < Infinity) {

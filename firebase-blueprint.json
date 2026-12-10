@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "UserCareer": {
+      "title": "UserCareer",
+      "description": "Private persistent career state, coins, unlocks, best times, and preferences for a signed-in Drift Race Nepal player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "coins": {
+          "type": "number",
+          "description": "Current Coins balance (>= 0)."
+        },
+        "ownedCars": {
+          "type": "array",
+          "description": "Unlocked GLB car IDs (max 7)."
+        },
+        "wonEvents": {
+          "type": "array",
+          "description": "Stage IDs won by this player (max 3)."
+        },
+        "unlockedEvents": {
+          "type": "array",
+          "description": "Stage IDs unlocked for this player (max 3)."
+        },
+        "completedEvents": {
+          "type": "array",
+          "description": "Stage IDs completed by this player (max 3)."
+        },
+        "bestTimes": {
+          "type": "object",
+          "description": "Map of stage EventId to fastest finish time in seconds."
+        },
+        "raceResults": {
+          "type": "array",
+          "description": "Bounded recent race result records (max 30)."
+        },
+        "awardedRunIds": {
+          "type": "array",
+          "description": "Bounded idempotency list of runIds already awarded Coins (max 40)."
+        },
+        "selectedEvent": {
+          "type": "string",
+          "enum": ["ridge_road", "after_the_rain", "wind_valley"],
+          "maxLength": 32
+        },
+        "selectedUpgrade": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "unlockedUpgrades": {
+          "type": "array",
+          "description": "Unlocked upgrade IDs (max 2)."
+        },
+        "firstRunCompleted": {
+          "type": "boolean"
+        },
+        "muted": {
+          "type": "boolean"
+        },
+        "effectsVolume": {
+          "type": "number"
+        },
+        "botDifficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "maxLength": 16
+        },
+        "timeOfDay": {
+          "type": "string",
+          "enum": ["auto", "morning", "afternoon", "golden_hour", "night"],
+          "maxLength": 24
+        },
+        "cameraMode": {
+          "type": "string",
+          "enum": ["chase", "bird", "close"],
+          "maxLength": 16
+        },
+        "selectedColor": {
+          "type": "string",
+          "enum": ["crimson", "blue", "saffron", "emerald", "glacier", "graphite"],
+          "maxLength": 24
+        },
+        "selectedCarModel": {
+          "type": "string",
+          "enum": ["hatchback", "ae86", "hakosuka", "evo_rally", "muscle_blower", "gt_widebody"],
+          "maxLength": 24
+        },
+        "selectedGlbCar": {
+          "type": "string",
+          "enum": ["car_1", "car_2", "car_3", "car_4", "car_5", "car_6", "car_7"],
+          "maxLength": 16
+        },
+        "guestMigrated": {
+          "type": "boolean",
+          "description": "Whether one-time guest localStorage migration prompt has been resolved."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "coins",
+        "ownedCars",
+        "wonEvents",
+        "unlockedEvents",
+        "completedEvents",
+        "bestTimes",
+        "raceResults",
+        "awardedRunIds",
+        "selectedEvent",
+        "unlockedUpgrades",
+        "firstRunCompleted",
+        "muted",
+        "effectsVolume",
+        "botDifficulty",
+        "timeOfDay",
+        "cameraMode",
+        "selectedColor",
+        "selectedCarModel",
+        "selectedGlbCar",
+        "guestMigrated",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private PII profile metadata (email, displayName, photoURL) isolated to the owning user only.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/career": {
+      "schema": { "$ref": "#/entities/UserCareer" },
+      "description": "Owner-only career state document storing Coins, owned cars, best times, and unlocks."
+    },
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only PII profile document isolating email and display info from other players."
+    }
+  }
+}

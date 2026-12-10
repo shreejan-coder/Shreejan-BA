@@ -1,4 +1,5 @@
 import { NITRO_TIERS } from './nitro';
+import { resolveStaticObstacleCollisions } from './obstacles';
 import { getRoadSurfaceY } from './terrainHeight';
 import {
   getSampleAtS,
@@ -6,8 +7,8 @@ import {
   sampleFreeRoamSegment,
   sampleTrackAtWorld,
 } from './tracks';
-import { RALLY_TUNING } from './tuning';
-import type { CarState, InputState, TrackData, UpgradeId } from './types';
+import { RALLY_TUNING, type SurfaceGripConfig } from './tuning';
+import type { CarState, EventId, InputState, SurfaceType, TrackData, UpgradeId } from './types';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -19,6 +20,53 @@ function lerp(a: number, b: number, t: number): number {
 
 export function yawFromTangent(tx: number, tz: number): number {
   return Math.atan2(-tx, -tz);
+}
+
+function getBlendedSurfaceConfig(
+  track: TrackData,
+  s: number,
+  onRoad: boolean,
+  fallbackSurface: SurfaceType
+): SurfaceGripConfig {
+  const baseCfg = RALLY_TUNING.surfaces[fallbackSurface];
+  if (!onRoad || fallbackSurface === 'bridge') {
+    return baseCfg;
+  }
+
+  const samples = track.samples;
+  if (samples.length < 2) return baseCfg;
+
+  let lo = 0;
+  let hi = samples.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (samples[mid].s < s) lo = mid + 1;
+    else hi = mid;
+  }
+
+  const startIdx = Math.max(0, lo - 4);
+  const endIdx = Math.min(samples.length - 2, lo + 4);
+  for (let i = startIdx; i <= endIdx; i++) {
+    const a = samples[i];
+    const b = samples[i + 1];
+    if (a.surface === b.surface) continue;
+    if (a.surface === 'bridge' || b.surface === 'bridge') continue;
+    const seamS = (a.s + b.s) * 0.5;
+    if (Math.abs(s - seamS) <= 7.0) {
+      const alpha = clamp(0.5 + (s - seamS) / 14.0, 0, 1);
+      const cfgA = RALLY_TUNING.surfaces[a.surface];
+      const cfgB = RALLY_TUNING.surfaces[b.surface];
+      return {
+        lateralGrip: lerp(cfgA.lateralGrip, cfgB.lateralGrip, alpha),
+        longitudinalGrip: lerp(cfgA.longitudinalGrip, cfgB.longitudinalGrip, alpha),
+        brakeDecel: lerp(cfgA.brakeDecel, cfgB.brakeDecel, alpha),
+        rollingDrag: lerp(cfgA.rollingDrag, cfgB.rollingDrag, alpha),
+        driftThreshold: lerp(cfgA.driftThreshold, cfgB.driftThreshold, alpha),
+      };
+    }
+  }
+
+  return baseCfg;
 }
 
 export function createInitialCarState(track: TrackData, startS = 14.0): CarState {
@@ -116,7 +164,8 @@ export function stepCarPhysics(
   raceActive: boolean,
   freeRoam = false,
   botPace?: { accelMult: number; topSpeedMult: number; gripMult?: number },
-  carPerf?: { accelMult?: number; topSpeedMult?: number; gripMult?: number }
+  carPerf?: { accelMult?: number; topSpeedMult?: number; gripMult?: number },
+  activeStageEventId: EventId | null = null
 ): {
   checkpointCrossed: number | null;
   stageFinished: boolean;
@@ -188,7 +237,7 @@ export function stepCarPhysics(
     ? 0
     : clamp((absLat - halfRoad) / RALLY_TUNING.shoulderWidthExtra, 0, 1);
 
-  const surfaceCfg = RALLY_TUNING.surfaces[car.surface];
+  const surfaceCfg = getBlendedSurfaceConfig(activeTrack, sample.s, onRoad, car.surface);
 
   // If race hasn't started (countdown), allow engine revving on throttle without moving
   if (!raceActive || car.finished) {
@@ -421,7 +470,7 @@ export function stepCarPhysics(
   const postSample = postHit.sample;
   car.currentS = postSample.s;
 
-  const maxCorridorOffset = postSample.width * 0.5 + RALLY_TUNING.shoulderWidthExtra;
+  const maxCorridorOffset = postSample.width * 0.5 + RALLY_TUNING.roadEdgeMargin;
   if (Math.abs(postHit.lateralOffset) > maxCorridorOffset) {
     const sign = Math.sign(postHit.lateralOffset);
     const excess = Math.abs(postHit.lateralOffset) - maxCorridorOffset;
@@ -444,6 +493,27 @@ export function stepCarPhysics(
     }
   }
 
+  // Solid roadside bollards, utility poles, street lamps, gate pillars, gantry legs & finish towers
+  const obsHit = resolveStaticObstacleCollisions(car, activeStageEventId);
+  if (obsHit.impactStrength > 0) {
+    wallImpactStrength = Math.max(wallImpactStrength, obsHit.impactStrength);
+    const obsPost = freeRoam
+      ? sampleFreeRoamSegment(car.activeSegmentId, car.x, car.z, car.currentS)
+      : sampleTrackAtWorld(activeTrack, car.x, car.z, car.currentS, 45);
+    const obsSample = obsPost.sample;
+    car.currentS = obsSample.s;
+    const obsMaxOffset = obsSample.width * 0.5 + RALLY_TUNING.roadEdgeMargin;
+    if (Math.abs(obsPost.lateralOffset) > obsMaxOffset) {
+      const sgn = Math.sign(obsPost.lateralOffset);
+      const exc = Math.abs(obsPost.lateralOffset) - obsMaxOffset;
+      car.x -= obsSample.right.x * sgn * exc;
+      car.z -= obsSample.right.z * sgn * exc;
+    }
+    postHit = obsPost;
+  }
+
+  const finalPostSample = postHit.sample;
+
   // Recompute forward/lateral speed & slip angle
   car.forwardSpeed = car.vx * newFwdX + car.vz * newFwdZ;
   car.lateralSpeed = car.vx * newRightX + car.vz * newRightZ;
@@ -451,8 +521,21 @@ export function stepCarPhysics(
   car.slipAngle =
     car.speed > 1.0 ? Math.atan2(car.lateralSpeed, Math.abs(car.forwardSpeed) + 0.5) : 0;
 
-  // Vertical terrain contact & crest suspension compression (uses shared banked road formula)
-  const roadGroundY = getRoadSurfaceY(postSample, postHit.lateralOffset);
+  // Vertical terrain contact & crest suspension compression (samples front/rear axle chord so tires stay above road)
+  const frontSamp = getSampleAtS(
+    activeTrack,
+    clamp(finalPostSample.s + 1.35, 0, activeTrack.totalLength)
+  );
+  const rearSamp = getSampleAtS(
+    activeTrack,
+    clamp(finalPostSample.s - 1.35, 0, activeTrack.totalLength)
+  );
+  const centerGroundY = getRoadSurfaceY(finalPostSample, postHit.lateralOffset);
+  const axleMidY =
+    (getRoadSurfaceY(frontSamp, postHit.lateralOffset) +
+      getRoadSurfaceY(rearSamp, postHit.lateralOffset)) *
+    0.5;
+  const roadGroundY = Math.max(centerGroundY, axleMidY);
 
   if (car.y > roadGroundY + 0.06 || car.vy > 0.5) {
     car.vy -= RALLY_TUNING.gravity * dt;
@@ -462,7 +545,7 @@ export function stepCarPhysics(
       car.y = roadGroundY;
       car.vy = 0;
       car.grounded = true;
-      car.suspensionVel -= impactVy * 0.45;
+      car.suspensionVel += Math.min(1.8, impactVy * 0.22);
     } else {
       car.grounded = false;
     }
@@ -480,12 +563,12 @@ export function stepCarPhysics(
     }
   }
 
-  // Suspension spring-damper
+  // Suspension spring-damper clamped >= -0.005 so compressed wheels never sink beneath the road surface
   const suspForce =
     -RALLY_TUNING.suspensionStiffness * car.suspensionOffset -
     RALLY_TUNING.suspensionDamping * car.suspensionVel;
   car.suspensionVel += suspForce * dt;
-  car.suspensionOffset = clamp(car.suspensionOffset + car.suspensionVel * dt, -0.20, 0.16);
+  car.suspensionOffset = clamp(car.suspensionOffset + car.suspensionVel * dt, -0.005, 0.16);
 
   // Body roll & pitch (aligns naturally with road slope + weight transfer)
   const targetRoll = clamp(
@@ -493,7 +576,7 @@ export function stepCarPhysics(
     -RALLY_TUNING.maxRollRad,
     RALLY_TUNING.maxRollRad
   );
-  const roadSlopePitch = Math.atan(postSample.slope);
+  const roadSlopePitch = Math.atan(finalPostSample.slope);
   const weightTransferPitch =
     car.brake * RALLY_TUNING.pitchBrakeSensitivity -
     car.throttle * RALLY_TUNING.pitchAccelSensitivity;
@@ -526,22 +609,22 @@ export function stepCarPhysics(
     car.grounded &&
     onRoad &&
     Math.abs(car.slipAngle) < 0.65 &&
-    (car.safeSegmentId !== activeTrack.id || Math.abs(postSample.s - car.safeS) < 55)
+    (car.safeSegmentId !== activeTrack.id || Math.abs(finalPostSample.s - car.safeS) < 55)
   ) {
     car.safeSegmentId = activeTrack.id;
-    car.safeS = postSample.s;
-    car.safeX = postSample.point.x;
-    car.safeY = postSample.point.y;
-    car.safeZ = postSample.point.z;
-    car.safeYaw = yawFromTangent(postSample.tangent.x, postSample.tangent.z);
+    car.safeS = finalPostSample.s;
+    car.safeX = finalPostSample.point.x;
+    car.safeY = finalPostSample.point.y;
+    car.safeZ = finalPostSample.point.z;
+    car.safeYaw = yawFromTangent(finalPostSample.tangent.x, finalPostSample.tangent.z);
   }
 
   // Ordered checkpoint gate verification (timed runs only)
   if (!freeRoam && car.nextCheckpointIndex < activeTrack.checkpoints.length) {
     const nextCp = activeTrack.checkpoints[car.nextCheckpointIndex];
     if (
-      postSample.s >= nextCp.s &&
-      Math.abs(postSample.s - nextCp.s) < 60 &&
+      finalPostSample.s >= nextCp.s &&
+      Math.abs(finalPostSample.s - nextCp.s) < 60 &&
       (onRoad || onShoulder)
     ) {
       checkpointCrossed = nextCp.index;

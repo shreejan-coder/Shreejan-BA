@@ -39,7 +39,7 @@ export function FinishModal({
       data-testid="finish-modal"
     >
       <div
-        className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-lg border border-zinc-700 p-5 sm:p-6 text-zinc-100"
+        className="w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-lg border border-zinc-700 p-5 sm:p-6 text-zinc-100"
         style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
       >
         {/* Top Meta + Coin Balance */}

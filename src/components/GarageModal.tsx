@@ -101,7 +101,7 @@ export function GarageModal({
 
   return (
     <div
-      className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5 md:p-6 overflow-y-auto"
+      className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-3 sm:p-5 md:p-6 safe-pt safe-pb overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Garage"
@@ -132,7 +132,7 @@ export function GarageModal({
             type="button"
             data-testid="garage-btn-close"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 text-xs font-semibold px-3 py-1.5 cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-1.5 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 text-xs font-semibold px-3 py-1.5 cursor-pointer"
           >
             <X className="w-4 h-4" />
             <span>Back</span>

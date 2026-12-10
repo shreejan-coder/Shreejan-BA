@@ -151,7 +151,7 @@ export function buildHighlandsWorld(
 
       if (a.surface === 'bridge' && b.surface === 'bridge') continue;
 
-      const shWidth = 2.25;
+      const shWidth = 1.2;
       const ha = a.width * 0.5;
       const hb = b.width * 0.5;
       const va = a.s / 12;
@@ -287,6 +287,148 @@ export function buildHighlandsWorld(
     mesh.receiveShadow = true;
     root.add(mesh);
   });
+
+  // 1b. Feathered 14m Surface Seam Blend Strips across paved/wet/gravel/mud transitions
+  {
+    const getBucketKey = (seg: TrackData, surf: TrackSample['surface']): keyof typeof roadMaterials => {
+      if (surf === 'dry_pavement' || surf === 'wet_pavement' || surf === 'bridge') return surf;
+      return seg.theme === 'mustang_valley' ? 'mustang_gravel' : 'gravel';
+    };
+
+    const transMaterials = new Map<keyof typeof roadMaterials, THREE.MeshLambertMaterial>();
+    const getTransMat = (key: keyof typeof roadMaterials): THREE.MeshLambertMaterial => {
+      let m = transMaterials.get(key);
+      if (!m) {
+        const base = roadMaterials[key];
+        m = base.clone();
+        m.transparent = true;
+        m.depthWrite = false;
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = -2;
+        m.polygonOffsetUnits = -2;
+        m.onBeforeCompile = (shader) => {
+          shader.vertexShader = shader.vertexShader
+            .replace(
+              '#include <common>',
+              '#include <common>\nattribute float transAlpha;\nvarying float vTransAlpha;'
+            )
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTransAlpha = transAlpha;');
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying float vTransAlpha;')
+            .replace(
+              '#include <map_fragment>',
+              '#include <map_fragment>\ndiffuseColor.a *= vTransAlpha;'
+            );
+        };
+        m.customProgramCacheKey = () => `surface_seam_${key}`;
+        transMaterials.set(key, m);
+        disposables.push(m);
+      }
+      return m;
+    };
+
+    const transBuckets: Record<
+      keyof typeof roadMaterials,
+      { pos: number[]; uv: number[]; alpha: number[]; idx: number[]; cursor: number }
+    > = {
+      dry_pavement: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      wet_pavement: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      gravel: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      mustang_gravel: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      bridge: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+    };
+
+    const pushBlendStrip = (
+      seg: TrackData,
+      bucketKey: keyof typeof roadMaterials,
+      sStart: number,
+      sEnd: number,
+      alphaStart: number,
+      alphaEnd: number
+    ) => {
+      if (sEnd <= sStart + 0.5) return;
+      const bucket = transBuckets[bucketKey];
+      const steps = 7;
+      for (let st = 0; st < steps; st++) {
+        const t0 = st / steps;
+        const t1 = (st + 1) / steps;
+        const sa = getSampleAtS(seg, sStart + (sEnd - sStart) * t0);
+        const sb = getSampleAtS(seg, sStart + (sEnd - sStart) * t1);
+        const ha = sa.width * 0.5;
+        const hb = sb.width * 0.5;
+        const yLa = getRoadSurfaceY(sa, -ha) + 0.032;
+        const yRa = getRoadSurfaceY(sa, ha) + 0.032;
+        const yLb = getRoadSurfaceY(sb, -hb) + 0.032;
+        const yRb = getRoadSurfaceY(sb, hb) + 0.032;
+        const a0 = alphaStart + (alphaEnd - alphaStart) * t0;
+        const a1 = alphaStart + (alphaEnd - alphaStart) * t1;
+
+        bucket.pos.push(
+          sa.point.x - sa.right.x * ha,
+          yLa,
+          sa.point.z - sa.right.z * ha,
+          sa.point.x + sa.right.x * ha,
+          yRa,
+          sa.point.z + sa.right.z * ha,
+          sb.point.x - sb.right.x * hb,
+          yLb,
+          sb.point.z - sb.right.z * hb,
+          sb.point.x + sb.right.x * hb,
+          yRb,
+          sb.point.z + sb.right.z * hb
+        );
+        const va = sa.s / 14;
+        const vb = sb.s / 14;
+        bucket.uv.push(0, va, 1, va, 0, vb, 1, vb);
+        bucket.alpha.push(a0, a0, a1, a1);
+        const v = bucket.cursor;
+        bucket.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+        bucket.cursor += 4;
+      }
+    };
+
+    for (const seg of allSegments) {
+      for (let i = 0; i < seg.samples.length - 1; i++) {
+        const a = seg.samples[i];
+        const b = seg.samples[i + 1];
+        if (a.surface === b.surface) continue;
+        if (a.surface === 'bridge' || b.surface === 'bridge') continue;
+        const seamS = (a.s + b.s) * 0.5;
+        // Fade incoming surface in before seam, outgoing surface out after seam
+        pushBlendStrip(
+          seg,
+          getBucketKey(seg, b.surface),
+          Math.max(0, seamS - 7),
+          seamS,
+          0.0,
+          0.95
+        );
+        pushBlendStrip(
+          seg,
+          getBucketKey(seg, a.surface),
+          seamS,
+          Math.min(seg.totalLength, seamS + 7),
+          0.95,
+          0.0
+        );
+      }
+    }
+
+    (Object.keys(transBuckets) as (keyof typeof transBuckets)[]).forEach((key) => {
+      const b = transBuckets[key];
+      if (b.pos.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+      geo.setAttribute('transAlpha', new THREE.Float32BufferAttribute(b.alpha, 1));
+      geo.setIndex(b.idx);
+      geo.computeVertexNormals();
+      disposables.push(geo);
+      const m = new THREE.Mesh(geo, getTransMat(key));
+      m.receiveShadow = true;
+      root.add(m);
+    });
+  }
 
   if (shoulderPos.length > 0) {
     const shMat = new THREE.MeshLambertMaterial({
@@ -500,13 +642,13 @@ export function buildHighlandsWorld(
       board.rotation.y += lat > 0 ? -0.32 : 0.32;
       root.add(board);
     };
-    placeBoard(ridge, 38, 6.1, textures.dandagaunBoard);
-    placeBoard(rain, 26, 5.9, textures.pakhobariBoard);
-    placeBoard(rain, 535, 6.0, textures.pakhobariBoard);
-    placeBoard(wind, 28, 6.4, textures.hawakholaBoard);
+    placeBoard(ridge, 38, 6.6, textures.dandagaunBoard);
+    placeBoard(rain, 26, 6.4, textures.pakhobariBoard);
+    placeBoard(rain, 535, 6.5, textures.pakhobariBoard);
+    placeBoard(wind, 28, 7.0, textures.hawakholaBoard);
 
-    // Dandagaun Masonry Village Entry Gate (comfortable 10.6m clear width & 5.45m headroom)
-    const dandagaunGate = createVillageGate(textures, 8.4);
+    // Dandagaun Masonry Village Entry Gate matched to actual road width at s=54
+    const dandagaunGate = createVillageGate(textures, getSampleAtS(ridge, 54).width);
     placeOnSample(dandagaunGate, getSampleAtS(ridge, 54), 0, -0.08);
     root.add(dandagaunGate);
 
@@ -518,15 +660,15 @@ export function buildHighlandsWorld(
       root.add(rig.group);
       animatedFlags.push(rig);
     };
-    addNepalFlagAt(ridge, 4, -8.8, 5.9, 1.0, -0.24);
-    addNepalFlagAt(ridge, 28, -7.2, 6.2, 1.05, -0.32);
-    addNepalFlagAt(ridge, 54, -7.1, 6.8, 1.0, -0.45);
-    addNepalFlagAt(ridge, 162, -7.5, 6.4, 0.95, -0.35);
-    addNepalFlagAt(ridge, 646, 7.6, 6.4, 0.95, 0.35);
-    addNepalFlagAt(ridge, 1185, -7.4, 6.5, 1.0, -0.35);
-    addNepalFlagAt(ridge, 2720, 6.9, 6.4, 1.0, 0.35);
-    addNepalFlagAt(rain, rain.totalLength * 0.44, -6.8, 6.2, 0.95, -0.3);
-    addNepalFlagAt(wind, wind.totalLength - 48, 7.2, 6.2, 0.95, 0.3);
+    addNepalFlagAt(ridge, 4, -9.2, 5.9, 1.0, -0.24);
+    addNepalFlagAt(ridge, 28, -7.8, 6.2, 1.05, -0.32);
+    addNepalFlagAt(ridge, 54, -7.7, 6.8, 1.0, -0.45);
+    addNepalFlagAt(ridge, 162, -8.1, 6.4, 0.95, -0.35);
+    addNepalFlagAt(ridge, 646, 8.2, 6.4, 0.95, 0.35);
+    addNepalFlagAt(ridge, 1185, -8.0, 6.5, 1.0, -0.35);
+    addNepalFlagAt(ridge, 2720, 7.5, 6.4, 1.0, 0.35);
+    addNepalFlagAt(rain, rain.totalLength * 0.44, -7.4, 6.2, 0.95, -0.3);
+    addNepalFlagAt(wind, wind.totalLength - 48, 7.8, 6.2, 0.95, 0.3);
 
     // Tall Galvanized Lattice Transmission Towers on opposite gorge & ridge crests with high-voltage span wires
     const towerPositions = [
@@ -1055,7 +1197,7 @@ export function buildHighlandsWorld(
   for (const evId of STAGE_EVENT_IDS) {
     const seg = getSegmentData(evId);
     const samp = seg.samples[0];
-    const halfW = samp.width * 0.5 + 0.7;
+    const halfW = samp.width * 0.5 + 0.85;
     const markerColor =
       evId === 'ridge_road' ? 0xf59e0b : evId === 'after_the_rain' ? 0x14b8a6 : 0xef4444;
     const mat = new THREE.MeshStandardMaterial({ color: markerColor, roughness: 0.45 });

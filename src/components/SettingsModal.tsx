@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Clock,
   Coins,
+  Gamepad2,
   Moon,
   RotateCcw,
   Sun,
@@ -14,12 +16,20 @@ import {
 } from 'lucide-react';
 import { EVENTS_META, TIME_OF_DAY_OPTIONS } from '../game/career';
 import { GLB_CAR_SPECS } from '../game/glbCarCatalog';
-import type { BotDifficulty, CareerState, TimeOfDayId } from '../game/types';
+import type { BotDifficulty, CameraViewId, CareerState, TimeOfDayId } from '../game/types';
+
+const CAMERA_OPTIONS: { id: CameraViewId; label: string }[] = [
+  { id: 'chase', label: 'Chase' },
+  { id: 'bird', label: "Bird's-Eye" },
+  { id: 'close', label: 'Close' },
+];
 
 interface SettingsModalProps {
   career: CareerState;
+  gamepadConnected: boolean;
   onSelectDifficulty: (difficulty: BotDifficulty) => void;
   onSelectTimeOfDay: (timeOfDay: TimeOfDayId) => void;
+  onSelectCameraMode: (cameraMode: CameraViewId) => void;
   onToggleMute: () => void;
   onChangeVolume: (vol: number) => void;
   onResetCareer: () => void;
@@ -28,8 +38,10 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   career,
+  gamepadConnected,
   onSelectDifficulty,
   onSelectTimeOfDay,
+  onSelectCameraMode,
   onToggleMute,
   onChangeVolume,
   onResetCareer,
@@ -69,7 +81,7 @@ export function SettingsModal({
       data-testid="settings-modal"
     >
       <div
-        className="w-full max-w-md rounded-lg border border-zinc-700 p-5 text-zinc-100 max-h-[90vh] overflow-y-auto"
+        className="w-full max-w-md rounded-lg border border-zinc-700 p-5 text-zinc-100 max-h-[90dvh] overflow-y-auto"
         style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
       >
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-stone-800">
@@ -81,7 +93,7 @@ export function SettingsModal({
             data-testid="settings-btn-close"
             onClick={onClose}
             aria-label="Close settings"
-            className="p-1.5 rounded border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-200 cursor-pointer"
+            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-200 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -185,6 +197,38 @@ export function SettingsModal({
           </div>
         </div>
 
+        {/* Camera View */}
+        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-2">
+            <span className="inline-flex items-center gap-1.5">
+              <Camera className="w-3.5 h-3.5 text-amber-300" />
+              <span>Camera View</span>
+            </span>
+            <span className="text-[10px] text-stone-500">C / Xbox Y</span>
+          </div>
+          <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Camera View">
+            {CAMERA_OPTIONS.map((cam) => {
+              const active = career.cameraMode === cam.id;
+              return (
+                <button
+                  key={cam.id}
+                  type="button"
+                  data-testid={`btn-camera-${cam.id}`}
+                  aria-pressed={active}
+                  onClick={() => onSelectCameraMode(cam.id)}
+                  className={`rounded border py-1.5 text-xs font-semibold cursor-pointer ${
+                    active
+                      ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                      : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'
+                  }`}
+                >
+                  {cam.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Audio */}
         <div className="mt-3 flex items-center justify-between gap-3 rounded-md border border-stone-800 bg-stone-900/80 px-3 py-2.5">
           <button
@@ -210,16 +254,29 @@ export function SettingsModal({
           </label>
         </div>
 
-        {/* Keyboard & Gamepad Controls */}
-        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3 text-[11px] leading-relaxed text-stone-300 space-y-1">
-          <div className="font-semibold uppercase tracking-wider text-stone-400 mb-1">
-            Controls & Gamepad
+        {/* Keyboard & Xbox Controller Controls */}
+        <div className="mt-3 rounded-md border border-stone-800 bg-stone-900/80 p-3 text-[11px] leading-relaxed text-stone-300 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold uppercase tracking-wider text-stone-400">
+              Controls & Xbox Controller
+            </span>
+            <span
+              data-testid="settings-gamepad-status"
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider border ${
+                gamepadConnected
+                  ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
+                  : 'border-stone-700 bg-stone-950/60 text-stone-400'
+              }`}
+            >
+              <Gamepad2 className="w-3 h-3" />
+              <span>{gamepadConnected ? 'Connected' : 'Ready (Plug & Play)'}</span>
+            </span>
           </div>
           <div>
-            <span className="text-amber-300 font-semibold">Keyboard:</span> WASD / Arrows Drive · Space Drift · Shift Nitro · R Recover · Esc Pause
+            <span className="text-amber-300 font-semibold">Keyboard:</span> WASD / Arrows Drive · Space Handbrake · Shift Nitro · C Camera · R Recover · Esc Pause
           </div>
           <div>
-            <span className="text-amber-300 font-semibold">Controller:</span> Stick Steer · RT/LT Throttle & Brake · A Drift · B/RB Nitro · Y Recover · Start Pause
+            <span className="text-amber-300 font-semibold">Xbox Controller:</span> Left Stick / D-Pad Steer · R2 Accelerate · L2 Brake / Back · A Boost · X / B Handbrake · Y Camera · Menu Pause
           </div>
         </div>
 

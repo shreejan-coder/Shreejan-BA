@@ -1,0 +1,266 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidGlbCar(carId) {
+      return carId is string && carId in ['car_1', 'car_2', 'car_3', 'car_4', 'car_5', 'car_6', 'car_7'];
+    }
+
+    function isValidEventId(eventId) {
+      return eventId is string && eventId in ['ridge_road', 'after_the_rain', 'wind_valley'];
+    }
+
+    function isValidDifficulty(diff) {
+      return diff is string && diff in ['easy', 'medium', 'hard'];
+    }
+
+    function isValidTimeOfDay(tod) {
+      return tod is string && tod in ['auto', 'morning', 'afternoon', 'golden_hour', 'night'];
+    }
+
+    function isValidCameraMode(mode) {
+      return mode is string && mode in ['chase', 'bird', 'close'];
+    }
+
+    function isValidCarColor(color) {
+      return color is string && color in ['crimson', 'blue', 'saffron', 'emerald', 'glacier', 'graphite'];
+    }
+
+    function isValidCarModel(model) {
+      return model is string && model in ['hatchback', 'ae86', 'hakosuka', 'evo_rally', 'muscle_blower', 'gt_widebody'];
+    }
+
+    function isValidUpgrade(upg) {
+      return upg == null || (upg is string && upg in ['gravel_tires', 'shorter_gearing']);
+    }
+
+    function isValidBestTimeEntry(bestMap, key) {
+      return !(key in bestMap) || ((bestMap[key] is int || bestMap[key] is float) && bestMap[key] > 0 && bestMap[key] < 36000);
+    }
+
+    function isValidCareerDoc(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'coins',
+          'ownedCars',
+          'wonEvents',
+          'unlockedEvents',
+          'completedEvents',
+          'bestTimes',
+          'raceResults',
+          'awardedRunIds',
+          'selectedEvent',
+          'selectedUpgrade',
+          'unlockedUpgrades',
+          'firstRunCompleted',
+          'muted',
+          'effectsVolume',
+          'botDifficulty',
+          'timeOfDay',
+          'cameraMode',
+          'selectedColor',
+          'selectedCarModel',
+          'selectedGlbCar',
+          'guestMigrated',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'coins',
+          'ownedCars',
+          'wonEvents',
+          'unlockedEvents',
+          'completedEvents',
+          'bestTimes',
+          'raceResults',
+          'awardedRunIds',
+          'selectedEvent',
+          'selectedUpgrade',
+          'unlockedUpgrades',
+          'firstRunCompleted',
+          'muted',
+          'effectsVolume',
+          'botDifficulty',
+          'timeOfDay',
+          'cameraMode',
+          'selectedColor',
+          'selectedCarModel',
+          'selectedGlbCar',
+          'guestMigrated',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.coins is int
+        && data.coins >= 0
+        && data.coins <= 10000000
+        && data.ownedCars is list
+        && data.ownedCars.size() >= 1
+        && data.ownedCars.size() <= 7
+        && data.ownedCars.hasAll(['car_1'])
+        && data.ownedCars.hasOnly(['car_1', 'car_2', 'car_3', 'car_4', 'car_5', 'car_6', 'car_7'])
+        && data.wonEvents is list
+        && data.wonEvents.size() <= 3
+        && data.wonEvents.hasOnly(['ridge_road', 'after_the_rain', 'wind_valley'])
+        && data.unlockedEvents is list
+        && data.unlockedEvents.size() >= 1
+        && data.unlockedEvents.size() <= 3
+        && data.unlockedEvents.hasAll(['ridge_road'])
+        && data.unlockedEvents.hasOnly(['ridge_road', 'after_the_rain', 'wind_valley'])
+        && data.completedEvents is list
+        && data.completedEvents.size() <= 3
+        && data.completedEvents.hasOnly(['ridge_road', 'after_the_rain', 'wind_valley'])
+        && data.bestTimes is map
+        && data.bestTimes.keys().hasOnly(['ridge_road', 'after_the_rain', 'wind_valley'])
+        && isValidBestTimeEntry(data.bestTimes, 'ridge_road')
+        && isValidBestTimeEntry(data.bestTimes, 'after_the_rain')
+        && isValidBestTimeEntry(data.bestTimes, 'wind_valley')
+        && data.raceResults is list
+        && data.raceResults.size() <= 30
+        && (data.raceResults.size() == 0 || data.raceResults[0] is map)
+        && data.awardedRunIds is list
+        && data.awardedRunIds.size() <= 40
+        && (data.awardedRunIds.size() == 0 || (data.awardedRunIds[0] is string && data.awardedRunIds[0].size() <= 128))
+        && isValidEventId(data.selectedEvent)
+        && data.unlockedEvents.hasAny([data.selectedEvent])
+        && isValidUpgrade(data.selectedUpgrade)
+        && data.unlockedUpgrades is list
+        && data.unlockedUpgrades.size() <= 2
+        && data.unlockedUpgrades.hasOnly(['gravel_tires', 'shorter_gearing'])
+        && data.firstRunCompleted is bool
+        && data.muted is bool
+        && (data.effectsVolume is int || data.effectsVolume is float)
+        && data.effectsVolume >= 0
+        && data.effectsVolume <= 1
+        && isValidDifficulty(data.botDifficulty)
+        && isValidTimeOfDay(data.timeOfDay)
+        && isValidCameraMode(data.cameraMode)
+        && isValidCarColor(data.selectedColor)
+        && isValidCarModel(data.selectedCarModel)
+        && isValidGlbCar(data.selectedGlbCar)
+        && data.ownedCars.hasAny([data.selectedGlbCar])
+        && data.guestMigrated is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProfileDoc(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && (!('email' in data) || (data.email is string && data.email.size() <= 160))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 512))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Connection probe document (read-only health check, zero PII)
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, write: if false;
+    }
+
+    // Owner-only private career progress & PII profile
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isOwner(userId) && (docId == 'career' || docId == 'profile');
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && (
+          (docId == 'career'
+            && isValidCareerDoc(incoming(), userId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time)
+          ||
+          (docId == 'profile'
+            && isValidProfileDoc(incoming(), userId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time)
+        );
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && (
+          (docId == 'career'
+            && isValidCareerDoc(incoming(), userId)
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'coins',
+              'ownedCars',
+              'wonEvents',
+              'unlockedEvents',
+              'completedEvents',
+              'bestTimes',
+              'raceResults',
+              'awardedRunIds',
+              'selectedEvent',
+              'selectedUpgrade',
+              'unlockedUpgrades',
+              'firstRunCompleted',
+              'muted',
+              'effectsVolume',
+              'botDifficulty',
+              'timeOfDay',
+              'cameraMode',
+              'selectedColor',
+              'selectedCarModel',
+              'selectedGlbCar',
+              'guestMigrated',
+              'updatedAt'
+            ]))
+          ||
+          (docId == 'profile'
+            && isValidProfileDoc(incoming(), userId)
+            && incoming().uid == existing().uid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'email',
+              'photoUrl',
+              'updatedAt'
+            ]))
+        );
+
+      allow delete: if false;
+    }
+  }
+}

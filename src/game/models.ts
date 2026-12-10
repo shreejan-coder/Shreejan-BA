@@ -10,6 +10,42 @@ import {
 import type { ProceduralTextureSet } from './textures';
 import type { CarColorId, CareerState, CarModelId, UpgradeId } from './types';
 
+const _landmarkMatCache = new Map<string, THREE.MeshStandardMaterial>();
+const _texLandmarkMatCache = new WeakMap<
+  ProceduralTextureSet,
+  Map<string, THREE.MeshStandardMaterial>
+>();
+
+function getLandmarkMat(
+  key: string,
+  params: THREE.MeshStandardMaterialParameters
+): THREE.MeshStandardMaterial {
+  let mat = _landmarkMatCache.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial(params);
+    _landmarkMatCache.set(key, mat);
+  }
+  return mat;
+}
+
+function getTexLandmarkMat(
+  textures: ProceduralTextureSet,
+  key: string,
+  params: THREE.MeshStandardMaterialParameters
+): THREE.MeshStandardMaterial {
+  let map = _texLandmarkMatCache.get(textures);
+  if (!map) {
+    map = new Map<string, THREE.MeshStandardMaterial>();
+    _texLandmarkMatCache.set(textures, map);
+  }
+  let mat = map.get(key);
+  if (!mat) {
+    mat = new THREE.MeshStandardMaterial(params);
+    map.set(key, mat);
+  }
+  return mat;
+}
+
 function mergeGroupByMaterial(group: THREE.Group): THREE.Group {
   group.updateMatrixWorld(true);
   const buckets = new Map<
@@ -664,81 +700,81 @@ export function createWorkshopBuilding(
 ): THREE.Group {
   const g = new THREE.Group();
 
-  const plasterMat = new THREE.MeshStandardMaterial({
+  const plasterMat = getLandmarkMat('ws_plaster', {
     color: 0xede6d6,
     roughness: 0.88,
   });
-  const skirtMat = new THREE.MeshStandardMaterial({
+  const skirtMat = getLandmarkMat('ws_skirt', {
     color: 0xb85233,
     roughness: 0.84,
   });
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = getTexLandmarkMat(textures, 'ws_stone', {
     map: textures.stoneWall,
     roughness: 0.92,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const roofMat = getTexLandmarkMat(textures, 'ws_roof', {
     map: textures.slateRoof,
     roughness: 0.48,
     metalness: 0.42,
   });
-  const canopyMetalMat = new THREE.MeshStandardMaterial({
+  const canopyMetalMat = getTexLandmarkMat(textures, 'ws_canopy', {
     map: textures.rustyRoof,
     color: 0xcbd5e1,
     roughness: 0.46,
     metalness: 0.52,
   });
-  const steelDarkMat = new THREE.MeshStandardMaterial({
+  const steelDarkMat = getLandmarkMat('ws_steelDark', {
     color: 0x1e293b,
     roughness: 0.42,
     metalness: 0.65,
   });
-  const steelTrimMat = new THREE.MeshStandardMaterial({
+  const steelTrimMat = getLandmarkMat('ws_steelTrim', {
     color: 0x334155,
     roughness: 0.48,
     metalness: 0.55,
   });
-  const shutterMat = new THREE.MeshStandardMaterial({
+  const shutterMat = getLandmarkMat('ws_shutter', {
     color: 0x1d4ed8,
     roughness: 0.38,
     metalness: 0.52,
   });
-  const shutterRibMat = new THREE.MeshStandardMaterial({
+  const shutterRibMat = getLandmarkMat('ws_shutterRib', {
     color: 0x1e3a8a,
     roughness: 0.45,
     metalness: 0.5,
   });
-  const concreteMat = new THREE.MeshStandardMaterial({
+  const concreteMat = getLandmarkMat('ws_concrete', {
     color: 0x6b6761,
     roughness: 0.9,
   });
-  const padTopMat = new THREE.MeshStandardMaterial({
+  const padTopMat = getLandmarkMat('ws_padTop', {
     color: 0x87837c,
     roughness: 0.86,
   });
-  const hazardYellowMat = new THREE.MeshStandardMaterial({
+  const hazardYellowMat = getLandmarkMat('ws_yellow', {
     color: 0xf59e0b,
     roughness: 0.38,
     metalness: 0.25,
   });
-  const blueAccentMat = new THREE.MeshStandardMaterial({
+  const blueAccentMat = getLandmarkMat('ws_blue', {
     color: 0x0284c7,
     roughness: 0.4,
     metalness: 0.35,
   });
-  const windowGlowMat = new THREE.MeshStandardMaterial({
+  const windowGlowMat = getLandmarkMat('ws_winGlow', {
     color: 0xfef3c7,
     emissive: 0xf59e0b,
     emissiveIntensity: 0.55,
     roughness: 0.22,
     metalness: 0.15,
   });
-  const ledStripMat = new THREE.MeshStandardMaterial({
+  const ledStripMat = getLandmarkMat('ws_led', {
     color: 0xf8fafc,
     emissive: 0xfef08a,
     emissiveIntensity: 1.45,
     roughness: 0.2,
   });
-  const woodMat = new THREE.MeshStandardMaterial({
+  const woodMat = getLandmarkMat('ws_wood', {
     color: 0x784a26,
     roughness: 0.8,
   });
@@ -846,7 +882,7 @@ export function createWorkshopBuilding(
   g.add(signBack);
   const signBoard = new THREE.Mesh(
     new THREE.BoxGeometry(0.12, 1.04, 3.92),
-    new THREE.MeshStandardMaterial({ map: textures.garageSign, roughness: 0.45 })
+    getTexLandmarkMat(textures, 'ws_sign', { map: textures.garageSign, roughness: 0.45 })
   );
   signBoard.position.set(2.44, 3.55, -0.6);
   g.add(signBoard);
@@ -971,7 +1007,7 @@ export function createWorkshopBuilding(
   const tankStand = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.65, 1.35), steelDarkMat);
   tankStand.position.set(-3.1, 4.78, 3.1);
   g.add(tankStand);
-  const tankMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45 });
+  const tankMat = getLandmarkMat('ws_tank', { color: 0x0f172a, roughness: 0.45 });
   const waterTank = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 1.28, 14), tankMat);
   waterTank.position.set(-3.1, 5.65, 3.1);
   waterTank.castShadow = true;
@@ -1022,7 +1058,7 @@ export function createWorkshopBuilding(
   }
 
   // 6. Forecourt Service Props: Mechanic Tool Chest, Tire Rack, Fuel/Air Station & Oil Drums
-  const cabinetMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42, metalness: 0.35 });
+  const cabinetMat = getLandmarkMat('ws_cabinet', { color: 0xb91c1c, roughness: 0.42, metalness: 0.35 });
   const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.08, 1.05), cabinetMat);
   cabinet.position.set(2.9, 0.62, 4.35);
   cabinet.castShadow = true;
@@ -1040,7 +1076,7 @@ export function createWorkshopBuilding(
     upright.position.set(3.0, 0.64, rz);
     g.add(upright);
   }
-  const spareTireMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.9 });
+  const spareTireMat = getLandmarkMat('ws_sparetire', { color: 0x1c1917, roughness: 0.9 });
   const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.22, 12);
   wheelGeo.rotateZ(Math.PI / 2);
   for (let i = 0; i < 4; i++) {
@@ -1076,7 +1112,7 @@ export function createWorkshopBuilding(
     drum.castShadow = true;
     g.add(drum);
   }
-  const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 });
+  const coneMat = getLandmarkMat('ws_cone', { color: 0xf97316, roughness: 0.45 });
   for (const cz of [-5.5, 5.1]) {
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.56, 10), coneMat);
     cone.position.set(4.85, 0.36, cz);
@@ -1085,9 +1121,9 @@ export function createWorkshopBuilding(
   }
 
   // 7. Terracotta planters & alpine shrubs
-  const potMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 });
-  const bushMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.85 });
-  const bloomMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
+  const potMat = getLandmarkMat('ws_pot', { color: 0xb45309, roughness: 0.85 });
+  const bushMat = getLandmarkMat('ws_bush', { color: 0x15803d, roughness: 0.85 });
+  const bloomMat = getLandmarkMat('ws_bloom', { color: 0xdc2626, roughness: 0.7 });
   for (const pz of [-5.8, 5.5]) {
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.38, 8), potMat);
     pot.position.set(3.2, 0.26, pz);
@@ -1105,10 +1141,11 @@ export function createWorkshopBuilding(
   // 8. Nepali prayer flags strung cleanly along the front canopy eave
   const prayerColors = [0x2563eb, 0xf8fafc, 0xdc2626, 0x16a34a, 0xfacc15];
   for (let i = 0; i < 12; i++) {
+    const pColor = prayerColors[i % prayerColors.length];
     const flag = new THREE.Mesh(
       new THREE.PlaneGeometry(0.34, 0.28),
-      new THREE.MeshStandardMaterial({
-        color: prayerColors[i % prayerColors.length],
+      getLandmarkMat(`prayer_ds_${pColor}`, {
+        color: pColor,
         roughness: 0.75,
         side: THREE.DoubleSide,
       })
@@ -1141,36 +1178,36 @@ export function createWorkshopBuilding(
 export function createTeaShop(textures: ProceduralTextureSet): THREE.Group {
   const g = new THREE.Group();
 
-  const wallMat = new THREE.MeshStandardMaterial({
+  const wallMat = getLandmarkMat('tea_wall', {
     color: 0xe6dfd3,
     roughness: 0.9,
   });
-  const baseMat = new THREE.MeshStandardMaterial({
+  const baseMat = getLandmarkMat('tea_base', {
     color: 0xb05436,
     roughness: 0.86,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const roofMat = getTexLandmarkMat(textures, 'tea_roof', {
     map: textures.rustyRoof,
     roughness: 0.58,
     metalness: 0.42,
   });
-  const blueMat = new THREE.MeshStandardMaterial({
+  const blueMat = getLandmarkMat('blue_trim', {
     color: 0x1d68a8,
     roughness: 0.56,
   });
-  const darkWoodMat = new THREE.MeshStandardMaterial({
+  const darkWoodMat = getLandmarkMat('tea_darkwood', {
     color: 0x4d321d,
     roughness: 0.85,
   });
-  const woodMat = new THREE.MeshStandardMaterial({
+  const woodMat = getLandmarkMat('tea_wood', {
     color: 0x7c502b,
     roughness: 0.8,
   });
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
     map: textures.stoneWall,
     roughness: 0.92,
   });
-  const darkInteriorMat = new THREE.MeshStandardMaterial({
+  const darkInteriorMat = getLandmarkMat('recess_dark', {
     color: 0x261d17,
     roughness: 0.95,
   });
@@ -1226,12 +1263,12 @@ export function createTeaShop(textures: ProceduralTextureSet): THREE.Group {
 
   const kettle = new THREE.Mesh(
     new THREE.CylinderGeometry(0.13, 0.16, 0.26, 8),
-    new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.28, metalness: 0.84 })
+    getLandmarkMat('tea_kettle', { color: 0xd1d5db, roughness: 0.28, metalness: 0.84 })
   );
   kettle.position.set(-1.18, 1.24, -0.85);
   g.add(kettle);
 
-  const jarMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35 });
+  const jarMat = getLandmarkMat('tea_jar', { color: 0xf59e0b, roughness: 0.35 });
   [-0.35, -0.05, 0.25].forEach((jz) => {
     const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.22, 7), jarMat);
     jar.position.set(-1.16, 1.72, jz);
@@ -1264,7 +1301,7 @@ export function createTeaShop(textures: ProceduralTextureSet): THREE.Group {
   // "चिया पसल" sign mounted neatly above window
   const sign = new THREE.Mesh(
     new THREE.BoxGeometry(0.12, 0.72, 2.55),
-    new THREE.MeshStandardMaterial({ map: textures.teaShopSign, roughness: 0.5 })
+    getTexLandmarkMat(textures, 'tea_sign', { map: textures.teaShopSign, roughness: 0.5 })
   );
   sign.position.set(-1.42, 2.66, -0.35);
   g.add(sign);
@@ -1299,7 +1336,7 @@ export function createTeaShop(textures: ProceduralTextureSet): THREE.Group {
   g.add(pot);
   const bush = new THREE.Mesh(
     new THREE.DodecahedronGeometry(0.34, 0),
-    new THREE.MeshStandardMaterial({ color: 0x4d7c2b, roughness: 0.85, flatShading: true })
+    getLandmarkMat('tea_bush', { color: 0x4d7c2b, roughness: 0.85, flatShading: true })
   );
   bush.position.set(-2.6, 0.54, 2.65);
   g.add(bush);
@@ -1318,10 +1355,10 @@ function addScooterProp(
   rotY = 0
 ): void {
   const scGroup = new THREE.Group();
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.42 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.9 });
-  const seatMat = new THREE.MeshStandardMaterial({ color: 0x292524, roughness: 0.82 });
-  const chromeMat = new THREE.MeshStandardMaterial({
+  const bodyMat = getLandmarkMat('sc_body', { color: 0xb91c1c, roughness: 0.42 });
+  const tireMat = getLandmarkMat('sc_tire', { color: 0x1c1917, roughness: 0.9 });
+  const seatMat = getLandmarkMat('sc_seat', { color: 0x292524, roughness: 0.82 });
+  const chromeMat = getLandmarkMat('sc_chrome', {
     color: 0xd4d4d8,
     roughness: 0.3,
     metalness: 0.75,
@@ -1370,27 +1407,27 @@ function addScooterProp(
 export function createOchreFarmhouse(textures: ProceduralTextureSet): THREE.Group {
   const g = new THREE.Group();
 
-  const plasterMat = new THREE.MeshStandardMaterial({
+  const plasterMat = getLandmarkMat('ochre_plaster', {
     color: 0xe2bc7e,
     roughness: 0.9,
   });
-  const skirtMat = new THREE.MeshStandardMaterial({
+  const skirtMat = getLandmarkMat('ochre_skirt', {
     color: 0xb65235,
     roughness: 0.86,
   });
-  const blueMat = new THREE.MeshStandardMaterial({
+  const blueMat = getLandmarkMat('blue_trim', {
     color: 0x1d68a8,
     roughness: 0.55,
   });
-  const woodMat = new THREE.MeshStandardMaterial({
+  const woodMat = getLandmarkMat('ochre_wood', {
     color: 0x5d3920,
     roughness: 0.84,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const roofMat = getTexLandmarkMat(textures, 'slate_roof', {
     map: textures.slateRoof,
     roughness: 0.72,
   });
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
     map: textures.stoneWall,
     roughness: 0.92,
   });
@@ -1422,7 +1459,7 @@ export function createOchreFarmhouse(textures: ProceduralTextureSet): THREE.Grou
   skirt.position.y = 0.67;
   g.add(skirt);
 
-  const recessMat = new THREE.MeshStandardMaterial({
+  const recessMat = getLandmarkMat('recess_1c', {
     color: 0x1c1613,
     roughness: 0.92,
   });
@@ -1474,7 +1511,7 @@ export function createOchreFarmhouse(textures: ProceduralTextureSet): THREE.Grou
   });
 
   // Bundles of golden maize (makai) hanging under the eaves!
-  const cornMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.62 });
+  const cornMat = getLandmarkMat('ochre_corn', { color: 0xf59e0b, roughness: 0.62 });
   [-1.6, -0.3, 0.9, 1.85].forEach((cx) => {
     const bundle = new THREE.Group();
     for (let k = 0; k < 3; k++) {
@@ -1520,7 +1557,7 @@ export function createOchreFarmhouse(textures: ProceduralTextureSet): THREE.Grou
   g.add(pot);
   const flowerBush = new THREE.Mesh(
     new THREE.DodecahedronGeometry(0.32, 0),
-    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7, flatShading: true })
+    getLandmarkMat('ochre_flowerbush', { color: 0xdc2626, roughness: 0.7, flatShading: true })
   );
   flowerBush.position.set(-1.6, 0.52, d * 0.5 + 0.7);
   g.add(flowerBush);
@@ -1534,20 +1571,20 @@ export function createOchreFarmhouse(textures: ProceduralTextureSet): THREE.Grou
 export function createStoneCottage(textures: ProceduralTextureSet): THREE.Group {
   const g = new THREE.Group();
 
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = getTexLandmarkMat(textures, 'cottage_stone', {
     map: textures.stoneWall,
     color: 0xd6cfc2,
     roughness: 0.94,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const roofMat = getTexLandmarkMat(textures, 'cottage_roof', {
     map: textures.slateRoof,
     roughness: 0.74,
   });
-  const blueMat = new THREE.MeshStandardMaterial({
+  const blueMat = getLandmarkMat('blue_trim', {
     color: 0x1d68a8,
     roughness: 0.56,
   });
-  const woodMat = new THREE.MeshStandardMaterial({
+  const woodMat = getLandmarkMat('cottage_wood', {
     color: 0x5c3a21,
     roughness: 0.85,
   });
@@ -1573,7 +1610,7 @@ export function createStoneCottage(textures: ProceduralTextureSet): THREE.Group 
   wall.receiveShadow = true;
   g.add(wall);
 
-  const recessMat = new THREE.MeshStandardMaterial({
+  const recessMat = getLandmarkMat('recess_1c', {
     color: 0x1c1613,
     roughness: 0.92,
   });
@@ -1631,17 +1668,17 @@ export function createTwoStoreyMasonryHome(
   withScooter = false
 ): THREE.Group {
   const g = new THREE.Group();
-  const plasterMat = new THREE.MeshStandardMaterial({ color: 0xf1eadb, roughness: 0.88 });
-  const skirtMat = new THREE.MeshStandardMaterial({ color: 0xb45334, roughness: 0.86 });
-  const blueMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.55 });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const plasterMat = getLandmarkMat('two_plaster', { color: 0xf1eadb, roughness: 0.88 });
+  const skirtMat = getLandmarkMat('two_skirt', { color: 0xb45334, roughness: 0.86 });
+  const blueMat = getLandmarkMat('two_blue', { color: 0x0284c7, roughness: 0.55 });
+  const roofMat = getTexLandmarkMat(textures, 'two_roof', {
     map: textures.rustyRoof,
     roughness: 0.56,
     metalness: 0.38,
   });
-  const stoneMat = new THREE.MeshStandardMaterial({ map: textures.stoneWall, roughness: 0.92 });
-  const recessMat = new THREE.MeshStandardMaterial({ color: 0x1c1613, roughness: 0.94 });
-  const tankMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.55 });
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', { map: textures.stoneWall, roughness: 0.92 });
+  const recessMat = getLandmarkMat('recess_1c', { color: 0x1c1613, roughness: 0.94 });
+  const tankMat = getLandmarkMat('two_tank', { color: 0x18181b, roughness: 0.55 });
 
   const w = 6.8;
   const d = 5.2;
@@ -1737,17 +1774,19 @@ export function createDistantHouse(variant = 0): THREE.Group {
   const g = new THREE.Group();
   const wallColors = [0xe4c790, 0xd8cfc2, 0xf0e9da, 0xdcb478];
   const roofColors = [0x475569, 0x8a5b44, 0x3b444f, 0x738291];
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: wallColors[variant % wallColors.length],
+  const wallColor = wallColors[variant % wallColors.length];
+  const roofColor = roofColors[variant % roofColors.length];
+  const wallMat = getLandmarkMat(`dist_wall_${wallColor}`, {
+    color: wallColor,
     roughness: 0.92,
     flatShading: true,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
-    color: roofColors[variant % roofColors.length],
+  const roofMat = getLandmarkMat(`dist_roof_${roofColor}`, {
+    color: roofColor,
     roughness: 0.72,
     flatShading: true,
   });
-  const baseMat = new THREE.MeshStandardMaterial({
+  const baseMat = getLandmarkMat('dist_base', {
     color: 0x766957,
     roughness: 0.94,
     flatShading: true,
@@ -1783,12 +1822,12 @@ export function createVillageHouse(
 
   // Compact cream-and-terracotta slate-roofed village dwelling
   const g = new THREE.Group();
-  const plasterMat = new THREE.MeshStandardMaterial({ color: 0xefe7d8, roughness: 0.88 });
-  const skirtMat = new THREE.MeshStandardMaterial({ color: 0xb45334, roughness: 0.86 });
-  const blueTrimMat = new THREE.MeshStandardMaterial({ color: 0x1d68a8, roughness: 0.55 });
-  const roofMat = new THREE.MeshStandardMaterial({ map: textures.slateRoof, roughness: 0.72 });
-  const stoneMat = new THREE.MeshStandardMaterial({ map: textures.stoneWall, roughness: 0.92 });
-  const recessMat = new THREE.MeshStandardMaterial({ color: 0x1c1613, roughness: 0.94 });
+  const plasterMat = getLandmarkMat('vil_plaster', { color: 0xefe7d8, roughness: 0.88 });
+  const skirtMat = getLandmarkMat('vil_skirt', { color: 0xb45334, roughness: 0.86 });
+  const blueTrimMat = getLandmarkMat('blue_trim', { color: 0x1d68a8, roughness: 0.55 });
+  const roofMat = getTexLandmarkMat(textures, 'slate_roof', { map: textures.slateRoof, roughness: 0.72 });
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', { map: textures.stoneWall, roughness: 0.92 });
+  const recessMat = getLandmarkMat('recess_1c', { color: 0x1c1613, roughness: 0.94 });
 
   const w = 5.6;
   const d = 4.6;
@@ -1847,15 +1886,15 @@ export function createVillageHouse(
 export function createMustangHouse(variant = 0): THREE.Group {
   const g = new THREE.Group();
   const stoneColor = variant % 2 === 0 ? 0xd9c2a3 : 0xc7a982;
-  const wallMat = new THREE.MeshStandardMaterial({
+  const wallMat = getLandmarkMat(`mustang_wall_${stoneColor}`, {
     color: stoneColor,
     roughness: 0.92,
   });
-  const trimMat = new THREE.MeshStandardMaterial({
+  const trimMat = getLandmarkMat('mustang_trim', {
     color: 0x7c2d12,
     roughness: 0.85,
   });
-  const woodMat = new THREE.MeshStandardMaterial({
+  const woodMat = getLandmarkMat('mustang_wood', {
     color: 0x5c4033,
     roughness: 0.9,
   });
@@ -1922,7 +1961,7 @@ export function createTree(
 ): THREE.Group {
   const g = new THREE.Group();
 
-  const trunkMat = new THREE.MeshStandardMaterial({
+  const trunkMat = getLandmarkMat('tree_trunk', {
     color: 0x5b4230,
     roughness: 0.92,
   });
@@ -1951,7 +1990,7 @@ export function createTree(
 
     const branchAngles = [0, 1.25, 2.5, 3.75, 5.0];
     const leafColors = [0x5b822d, 0x6f9636, 0x4d7324, 0x7ea63c];
-    const blossomMat = new THREE.MeshStandardMaterial({
+    const blossomMat = getLandmarkMat('tree_blossom', {
       color: 0xd93829,
       roughness: 0.72,
       flatShading: true,
@@ -1968,10 +2007,11 @@ export function createTree(
       br.castShadow = true;
       g.add(br);
 
+      const leafHex = leafColors[idx % leafColors.length];
       const canopy = new THREE.Mesh(
         new THREE.DodecahedronGeometry(2.7 + (idx % 2) * 0.55, 0),
-        new THREE.MeshStandardMaterial({
-          color: leafColors[idx % leafColors.length],
+        getLandmarkMat(`tree_leaf_${leafHex}`, {
+          color: leafHex,
           roughness: 0.85,
           flatShading: true,
         })
@@ -2003,7 +2043,7 @@ export function createTree(
 
     const crown = new THREE.Mesh(
       new THREE.DodecahedronGeometry(3.2, 0),
-      new THREE.MeshStandardMaterial({
+      getLandmarkMat('tree_crown', {
         color: 0x6f9834,
         roughness: 0.85,
         flatShading: true,
@@ -2032,7 +2072,7 @@ export function createTree(
     trunk.castShadow = true;
     g.add(trunk);
 
-    const pineMat = new THREE.MeshStandardMaterial({
+    const pineMat = getLandmarkMat('tree_pine', {
       color: 0x3b602a,
       roughness: 0.88,
       flatShading: true,
@@ -2058,7 +2098,7 @@ export function createTree(
     trunk.position.y = 0.55;
     g.add(trunk);
 
-    const scrubMat = new THREE.MeshStandardMaterial({
+    const scrubMat = getLandmarkMat('tree_scrub', {
       color: 0x7f7948,
       roughness: 0.92,
       flatShading: true,
@@ -2078,7 +2118,7 @@ export function createTree(
   trunk.castShadow = true;
   g.add(trunk);
 
-  const leafMat = new THREE.MeshStandardMaterial({
+  const leafMat = getLandmarkMat('tree_broad', {
     color: 0x5f8532,
     roughness: 0.86,
     flatShading: true,
@@ -2104,16 +2144,16 @@ export function createSteelBridge(
 ): THREE.Group {
   const g = new THREE.Group();
 
-  const steelMat = new THREE.MeshStandardMaterial({
+  const steelMat = getLandmarkMat('bridge_steel', {
     color: 0x4b6376,
     roughness: 0.42,
     metalness: 0.65,
   });
-  const concreteMat = new THREE.MeshStandardMaterial({
+  const concreteMat = getLandmarkMat('bridge_concrete', {
     color: 0x9ca3af,
     roughness: 0.88,
   });
-  const deckMat = new THREE.MeshStandardMaterial({
+  const deckMat = getTexLandmarkMat(textures, 'bridge_deck', {
     map: textures.bridgeDeck,
     roughness: 0.65,
     metalness: 0.25,
@@ -2128,9 +2168,9 @@ export function createSteelBridge(
   deck.receiveShadow = true;
   g.add(deck);
 
-  // Side curb girders & Warren truss frames
+  // Side curb girders & Warren truss frames (raised to 6.0m so chase/bird cameras stay below/clear)
   const sideX = width * 0.5 + 0.25;
-  const trussHeight = 4.2;
+  const trussHeight = 6.0;
   const bays = Math.max(4, Math.round(length / 7.5));
   const bayLen = length / bays;
 
@@ -2793,19 +2833,20 @@ export function createTransmissionTower(height = 38): THREE.Group {
  */
 export function createNepaliStupaChorten(variant = 0): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x7c7265, roughness: 0.92, flatShading: true });
-  const limeMat = new THREE.MeshStandardMaterial({ color: 0xf6f2e9, roughness: 0.85, flatShading: true });
-  const maroonMat = new THREE.MeshStandardMaterial({
-    color: variant % 2 === 0 ? 0x8b2323 : 0xb45309,
+  const stoneMat = getLandmarkMat('stupa_stone', { color: 0x7c7265, roughness: 0.92, flatShading: true });
+  const limeMat = getLandmarkMat('stupa_lime', { color: 0xf6f2e9, roughness: 0.85, flatShading: true });
+  const maroonColor = variant % 2 === 0 ? 0x8b2323 : 0xb45309;
+  const maroonMat = getLandmarkMat(`stupa_maroon_${maroonColor}`, {
+    color: maroonColor,
     roughness: 0.78,
   });
-  const goldMat = new THREE.MeshStandardMaterial({
+  const goldMat = getLandmarkMat('stupa_gold', {
     color: 0xeab308,
     roughness: 0.34,
     metalness: 0.65,
   });
-  const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.9 });
+  const eyeMat = getLandmarkMat('stupa_eye', { color: 0x1e293b, roughness: 0.6 });
+  const woodMat = getLandmarkMat('stupa_wood', { color: 0x6b4f35, roughness: 0.9 });
 
   // Deep dry-stone terrace plinth
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.0, 7.0, 5.0), stoneMat);
@@ -2879,9 +2920,10 @@ export function createNepaliStupaChorten(variant = 0): THREE.Group {
       const fx = THREE.MathUtils.lerp(cx, 0, t);
       const fz = THREE.MathUtils.lerp(cz, 0, t);
       const fy = THREE.MathUtils.lerp(2.8, 5.5, t) - Math.sin(t * Math.PI) * 0.22;
+      const fCol = flagColors[(c + f) % flagColors.length];
       const flag = new THREE.Mesh(
         new THREE.BoxGeometry(0.22, 0.18, 0.04),
-        new THREE.MeshStandardMaterial({ color: flagColors[(c + f) % flagColors.length], roughness: 0.75 })
+        getLandmarkMat(`prayer_${fCol}`, { color: fCol, roughness: 0.75 })
       );
       flag.position.set(fx, fy, fz);
       flag.rotation.y = Math.atan2(cx, cz);
@@ -2898,16 +2940,16 @@ export function createNepaliStupaChorten(variant = 0): THREE.Group {
  */
 export function createChautara(textures: ProceduralTextureSet): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = getTexLandmarkMat(textures, 'chautara_stone', {
     map: textures.stoneWall,
     color: 0xcfc4b0,
     roughness: 0.92,
   });
-  const copingMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88 });
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4330, roughness: 0.92 });
+  const copingMat = getLandmarkMat('chautara_coping', { color: 0x9ca3af, roughness: 0.88 });
+  const trunkMat = getLandmarkMat('chautara_trunk', { color: 0x5c4330, roughness: 0.92 });
   const leafMats = [
-    new THREE.MeshStandardMaterial({ color: 0x4d7c2b, roughness: 0.84, flatShading: true }),
-    new THREE.MeshStandardMaterial({ color: 0x659235, roughness: 0.84, flatShading: true }),
+    getLandmarkMat('chautara_leaf0', { color: 0x4d7c2b, roughness: 0.84, flatShading: true }),
+    getLandmarkMat('chautara_leaf1', { color: 0x659235, roughness: 0.84, flatShading: true }),
   ];
 
   // Deep square dry-stone plinth & flat slate resting rim
@@ -2957,7 +2999,7 @@ export function createChautara(textures: ProceduralTextureSet): THREE.Group {
   // Small vermilion shrine marker stone on resting rim
   const shrine = new THREE.Mesh(
     new THREE.BoxGeometry(0.32, 0.42, 0.26),
-    new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.72 })
+    getLandmarkMat('chautara_shrine', { color: 0xdc2626, roughness: 0.72 })
   );
   shrine.position.set(0.95, 0.96, 1.15);
   g.add(shrine);
@@ -2978,31 +3020,41 @@ export function createRoadsidePasal(
   const roofPalette = [0x2563eb, 0x991b1b, 0x64748b];
   const skirtPalette = [0xb45334, 0x1e40af, 0x7c2d12];
 
-  const wallMat = new THREE.MeshStandardMaterial({
-    color: wallPalette[variant % wallPalette.length],
+  const wallCol = wallPalette[variant % wallPalette.length];
+  const roofCol = roofPalette[variant % roofPalette.length];
+  const skirtCol = skirtPalette[variant % skirtPalette.length];
+
+  const wallMat = getLandmarkMat(`pasal_wall_${wallCol}`, {
+    color: wallCol,
     roughness: 0.88,
   });
-  const skirtMat = new THREE.MeshStandardMaterial({
-    color: skirtPalette[variant % skirtPalette.length],
+  const skirtMat = getLandmarkMat(`pasal_skirt_${skirtCol}`, {
+    color: skirtCol,
     roughness: 0.84,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const roofMat = getTexLandmarkMat(textures, `pasal_roof_${roofCol}`, {
     map: textures.rustyRoof,
-    color: roofPalette[variant % roofPalette.length],
+    color: roofCol,
     roughness: 0.56,
     metalness: 0.35,
   });
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
     map: textures.stoneWall,
     roughness: 0.92,
   });
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.82 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x1c1613, roughness: 0.94 });
+  const woodMat = getLandmarkMat('pasal_wood', { color: 0x6b4423, roughness: 0.82 });
+  const darkMat = getLandmarkMat('recess_1c', { color: 0x1c1613, roughness: 0.94 });
 
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.2, 7.0, 4.8), stoneMat);
   plinth.position.set(0, -3.45, 0.2);
   plinth.receiveShadow = true;
   g.add(plinth);
+
+  for (let s = 0; s < 3; s++) {
+    const step = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 0.44), stoneMat);
+    step.position.set(1.2, -0.14 - s * 0.22, 2.72 + s * 0.4);
+    g.add(step);
+  }
 
   const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.7, 3.6), wallMat);
   body.position.set(0, 1.38, -0.2);
@@ -3039,9 +3091,10 @@ export function createRoadsidePasal(
   bench.position.set(-0.5, 0.44, 2.25);
   g.add(bench);
 
+  const crateCol = variant % 2 === 0 ? 0xf59e0b : 0xdc2626;
   const crate = new THREE.Mesh(
     new THREE.BoxGeometry(0.48, 0.42, 0.48),
-    new THREE.MeshStandardMaterial({ color: variant % 2 === 0 ? 0xf59e0b : 0xdc2626, roughness: 0.65 })
+    getLandmarkMat(`pasal_crate_${crateCol}`, { color: crateCol, roughness: 0.65 })
   );
   crate.position.set(1.85, 0.25, 1.9);
   g.add(crate);
@@ -3050,7 +3103,7 @@ export function createRoadsidePasal(
 }
 
 /**
- * Lightweight 3-house terraced hillside hamlet cluster for opposite gorge slopes & mountain ridges.
+ * Lightweight 3-mesh terraced hillside hamlet cluster for opposite gorge slopes & mountain ridges.
  */
 export function createDistantVillageCluster(seed = 0): THREE.Group {
   const g = new THREE.Group();
@@ -3077,33 +3130,35 @@ export function createNepaliPagodaTemple(
   variant = 0
 ): THREE.Group {
   const g = new THREE.Group();
-  const stoneMat = new THREE.MeshStandardMaterial({
+  const stoneMat = getTexLandmarkMat(textures, 'pagoda_stone', {
     map: textures.stoneWall,
     color: 0xc2b6a3,
     roughness: 0.92,
   });
-  const brickMat = new THREE.MeshStandardMaterial({
-    color: variant % 2 === 0 ? 0xa33b27 : 0xb5442b,
+  const brickCol = variant % 2 === 0 ? 0xa33b27 : 0xb5442b;
+  const brickMat = getLandmarkMat(`pagoda_brick_${brickCol}`, {
+    color: brickCol,
     roughness: 0.85,
   });
-  const woodMat = new THREE.MeshStandardMaterial({
+  const woodMat = getLandmarkMat('pagoda_wood', {
     color: 0x4b2e1b,
     roughness: 0.82,
   });
-  const roofMat = new THREE.MeshStandardMaterial({
+  const roofCol = variant % 2 === 0 ? 0x996528 : 0x6b7280;
+  const roofMat = getTexLandmarkMat(textures, `pagoda_roof_${roofCol}`, {
     map: textures.slateRoof,
-    color: variant % 2 === 0 ? 0x996528 : 0x6b7280,
+    color: roofCol,
     roughness: 0.52,
     metalness: 0.25,
   });
-  const goldMat = new THREE.MeshStandardMaterial({
+  const goldMat = getLandmarkMat('pagoda_gold', {
     color: 0xf59e0b,
     emissive: 0x78350f,
     emissiveIntensity: 0.25,
     roughness: 0.28,
     metalness: 0.72,
   });
-  const glowMat = new THREE.MeshStandardMaterial({
+  const glowMat = getLandmarkMat('pagoda_glow', {
     color: 0xfef08a,
     emissive: 0xf59e0b,
     emissiveIntensity: 0.85,

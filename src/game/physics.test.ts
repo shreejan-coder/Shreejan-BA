@@ -8,12 +8,24 @@ import {
   selectCareerUpgrade,
 } from './career';
 import {
+  ensureBuildingLayout,
+  isNearBuildingExclusion,
+} from './buildingLayout';
+import {
+  ensureStaticObstacles,
+  resolveStaticObstacleCollisions,
+} from './obstacles';
+import {
   createInitialCarState,
   recoverCarToSafeRoad,
   stepCarPhysics,
   yawFromTangent,
 } from './physics';
-import { terrainHeightAt } from './terrainHeight';
+import {
+  getRoadSurfaceY,
+  sampleNaturalTerrainHeightAt,
+  terrainHeightAt,
+} from './terrainHeight';
 import {
   findNearbyStageStart,
   getSampleAtS,
@@ -351,4 +363,113 @@ test('career progression unlocks events, grants upgrades on target beat, and per
   assert.equal(reloaded.selectedUpgrade, 'gravel_tires');
   assert.equal(reloaded.bestTimes.ridge_road, 112.5);
   assert.ok(reloaded.unlockedEvents.includes('after_the_rain'));
+});
+
+test('road-edge containment keeps car within roadEdgeMargin even under hard diagonal steer', () => {
+  const ridge = getTrackData('ridge_road');
+  const car = createInitialCarState(ridge, 160);
+  const startSamp = getSampleAtS(ridge, 160);
+  car.yaw = yawFromTangent(startSamp.tangent.x, startSamp.tangent.z) + 0.65;
+  car.vx = -Math.sin(car.yaw) * 26;
+  car.vz = -Math.cos(car.yaw) * 26;
+
+  for (let i = 0; i < 90; i++) {
+    stepCarPhysics(
+      car,
+      { ...NO_INPUT, throttle: true, left: true },
+      ridge,
+      RALLY_TUNING.fixedDt,
+      null,
+      true
+    );
+    const hit = sampleTrackAtWorld(ridge, car.x, car.z, car.currentS, 45);
+    const maxAllowed = hit.sample.width * 0.5 + RALLY_TUNING.roadEdgeMargin + 0.02;
+    assert.ok(
+      Math.abs(hit.lateralOffset) <= maxAllowed,
+      `Car escaped road edge: |${hit.lateralOffset.toFixed(2)}| > ${maxAllowed.toFixed(2)}`
+    );
+  }
+});
+
+test('solid roadside poles and Dandagaun gate pillars deflect the car instead of letting it pass through', () => {
+  const obstacles = ensureStaticObstacles();
+  const gatePillar = obstacles.find((o) => o.kind === 'gate_pillar');
+  assert.ok(gatePillar, 'Expected Dandagaun gate pillar obstacle');
+
+  const ridge = getTrackData('ridge_road');
+  const car = createInitialCarState(ridge, 46);
+  // Aim directly toward the gate pillar center
+  car.x = gatePillar.x - 1.5;
+  car.y = gatePillar.y;
+  car.z = gatePillar.z;
+  car.vx = 18;
+  car.vz = 0;
+  car.yaw = yawFromTangent(1, 0);
+
+  // Approach nose-first into overlap with pillar cylinder (halfLen=2.02 + radius=0.64 = 2.66m)
+  car.x = gatePillar.x - 2.3;
+  const res = resolveStaticObstacleCollisions(car, 'ridge_road');
+  assert.ok(res.impactStrength > 0.2, `Expected pillar collision impact, got ${res.impactStrength}`);
+  assert.equal(res.hitKind, 'gate_pillar');
+  assert.ok(car.vx < 0, 'Car velocity should deflect backward off solid gate pillar');
+
+  // Elevation gating: car on another terrace 8m below must not collide
+  car.x = gatePillar.x - 2.3;
+  car.y = gatePillar.y - 8.0;
+  car.vx = 18;
+  const farRes = resolveStaticObstacleCollisions(car, 'ridge_road');
+  assert.equal(farRes.impactStrength, 0);
+});
+
+test('car wheels & suspension remain above road surface across dips, slopes, and bridge transitions', () => {
+  const ridge = getTrackData('ridge_road');
+  const car = createInitialCarState(ridge, 2600);
+  const startSamp = getSampleAtS(ridge, 2600);
+  car.yaw = yawFromTangent(startSamp.tangent.x, startSamp.tangent.z);
+  car.vx = -Math.sin(car.yaw) * 28;
+  car.vz = -Math.cos(car.yaw) * 28;
+
+  for (let i = 0; i < 240; i++) {
+    stepCarPhysics(
+      car,
+      { ...NO_INPUT, throttle: true },
+      ridge,
+      RALLY_TUNING.fixedDt,
+      null,
+      true,
+      false,
+      undefined,
+      undefined,
+      'ridge_road'
+    );
+    const hit = sampleTrackAtWorld(ridge, car.x, car.z, car.currentS, 45);
+    const roadY = getRoadSurfaceY(hit.sample, hit.lateralOffset);
+    assert.ok(
+      car.y + car.suspensionOffset >= roadY - 0.015,
+      `Wheel sunk below road at s=${car.currentS.toFixed(1)}: wheelY=${(car.y + car.suspensionOffset).toFixed(3)} < roadY=${roadY.toFixed(3)}`
+    );
+  }
+});
+
+test('village houses have flat leveled terrain pads and stone/tree exclusion zones', () => {
+  const pads = ensureBuildingLayout(sampleNaturalTerrainHeightAt);
+  assert.ok(pads.length > 20, `Expected >20 building pads, got ${pads.length}`);
+
+  for (let i = 0; i < Math.min(pads.length, 30); i++) {
+    const p = pads[i];
+    const centerH = terrainHeightAt(p.x, p.z);
+    const rimH = terrainHeightAt(p.x + Math.max(1, p.padRadius * 0.65), p.z);
+    assert.ok(
+      Math.abs(centerH - p.padY) < 0.35,
+      `Building ${p.id} center terrain ${centerH.toFixed(2)} should match padY ${p.padY.toFixed(2)}`
+    );
+    assert.ok(
+      Math.abs(rimH - p.padY) < 0.6,
+      `Building ${p.id} rim terrain ${rimH.toFixed(2)} should stay flat near padY ${p.padY.toFixed(2)}`
+    );
+    assert.equal(
+      isNearBuildingExclusion(p.x, p.z, sampleNaturalTerrainHeightAt, 1.0),
+      true
+    );
+  }
 });

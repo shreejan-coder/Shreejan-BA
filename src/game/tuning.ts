@@ -1,4 +1,4 @@
-import type { SurfaceType, UpgradeId } from './types';
+import type { CameraViewId, SurfaceType, UpgradeId } from './types';
 
 export interface SurfaceGripConfig {
   lateralGrip: number;
@@ -8,9 +8,17 @@ export interface SurfaceGripConfig {
   driftThreshold: number;
 }
 
+export interface CameraPresetConfig {
+  distance: number;
+  height: number;
+  lookAheadDist: number;
+  lookHeightOffset: number;
+  fovBase: number;
+}
+
 /**
  * Single centralized tuning configuration for vehicle handling,
- * surface grip profiles, handbrake behavior, upgrades, world streaming, and chase camera.
+ * surface grip profiles, handbrake behavior, upgrades, world streaming, and 3 camera views.
  */
 export const RALLY_TUNING = {
   fixedDt: 1 / 60,
@@ -24,27 +32,27 @@ export const RALLY_TUNING = {
   streamRadiusSoftwareGl: 620,
   preloadLookAheadDist: 260,
 
-  // Powertrain & braking (calibrated for smooth weight transfer)
+  // Powertrain & braking (calibrated for crisp stopping and smooth weight transfer)
   maxForwardSpeed: 39.5, // ~142 km/h baseline
   maxReverseSpeed: 11.0, // ~40 km/h
   engineAccel: 16.8,
   highSpeedPowerDrop: 0.38,
   coastDrag: 1.65,
-  brakeDecelBase: 22.0, // noticeably faster than coasting
+  brakeDecelBase: 24.8, // stronger responsive braking while keeping wet > dry * 1.15
   reverseAccel: 10.4,
   reverseEngageSpeedThreshold: 1.2,
   throttleRiseRate: 7.5,
   throttleFallRate: 11.0,
-  brakeRiseRate: 14.5,
+  brakeRiseRate: 15.5,
   brakeFallRate: 12.5,
 
-  // Steering response (progressive speed-sensitive lock + caster countersteer)
+  // Steering response (progressive speed-sensitive lock + smooth cornering entry)
   steerMaxLowSpeed: 0.78,
   steerMaxHighSpeed: 0.24,
   steerSpeedRef: 31.0,
-  steerEaseInRate: 6.4,
-  steerEaseOutRate: 11.6,
-  yawResponseRate: 7.4,
+  steerEaseInRate: 5.8,
+  steerEaseOutRate: 11.2,
+  yawResponseRate: 6.8,
   countersteerAssist: 0.42,
 
   // Handbrake & progressive rear grip recovery
@@ -57,8 +65,9 @@ export const RALLY_TUNING = {
   // Lateral slip & drift stabilization
   baseLateralDamping: 6.6,
   highSlipSlideCarry: 0.52,
-  shoulderWidthExtra: 2.3,
-  wallBounceRestitution: 0.18,
+  shoulderWidthExtra: 1.15,
+  roadEdgeMargin: 0.22,
+  wallBounceRestitution: 0.22,
   wallSpeedScrub: 0.78,
 
   // Chassis roll, pitch & suspension
@@ -131,7 +140,31 @@ export const RALLY_TUNING = {
     },
   },
 
-  // Chase camera tuning (further back & gently elevated so road curves, open sky, clouds, and birds are all visible)
+  // Selectable camera views (chase, bird's-eye, close)
+  cameraPresets: {
+    chase: {
+      distance: 8.6,
+      height: 4.35,
+      lookAheadDist: 8.8,
+      lookHeightOffset: 0.85,
+      fovBase: 55,
+    },
+    bird: {
+      distance: 11.4,
+      height: 8.4,
+      lookAheadDist: 10.6,
+      lookHeightOffset: 0.35,
+      fovBase: 58,
+    },
+    close: {
+      distance: 6.1,
+      height: 2.55,
+      lookAheadDist: 7.4,
+      lookHeightOffset: 0.72,
+      fovBase: 56,
+    },
+  } satisfies Record<CameraViewId, CameraPresetConfig>,
+
   camera: {
     distance: 8.6,
     height: 4.35,

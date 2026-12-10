@@ -118,9 +118,9 @@ test('cars on stacked switchback terraces at different elevations do not ghost-c
 });
 
 test('difficulty levels strictly order AI speed and corner pace (easy < medium < hard)', () => {
-  assert.ok(Math.abs(DIFFICULTY_PROFILES.easy.maxSpeedScale - 0.9) < 1e-6);
-  assert.ok(Math.abs(DIFFICULTY_PROFILES.medium.maxSpeedScale - 1.24) < 1e-6);
-  assert.ok(Math.abs(DIFFICULTY_PROFILES.hard.maxSpeedScale - 1.7) < 1e-6);
+  assert.ok(Math.abs(DIFFICULTY_PROFILES.easy.maxSpeedScale - 0.855) < 1e-6);
+  assert.ok(Math.abs(DIFFICULTY_PROFILES.medium.maxSpeedScale - 1.178) < 1e-6);
+  assert.ok(Math.abs(DIFFICULTY_PROFILES.hard.maxSpeedScale - 1.615) < 1e-6);
   assert.ok(
     DIFFICULTY_PROFILES.easy.maxSpeedScale < DIFFICULTY_PROFILES.medium.maxSpeedScale
   );

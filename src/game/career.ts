@@ -3,6 +3,7 @@ import { PROGRESSION_CONFIG } from './progressionConfig';
 import type {
   BotDifficulty,
   BotStandingsEntry,
+  CameraViewId,
   CarColorId,
   CarModelId,
   CareerState,
@@ -13,6 +14,15 @@ import type {
   TimeOfDayId,
   UpgradeId,
 } from './types';
+
+export const CAMERA_VIEW_OPTIONS: {
+  id: CameraViewId;
+  label: string;
+}[] = [
+  { id: 'chase', label: 'Chase' },
+  { id: 'bird', label: "Bird's-Eye" },
+  { id: 'close', label: 'Close' },
+];
 
 export const TIME_OF_DAY_OPTIONS: {
   id: TimeOfDayId;
@@ -233,6 +243,7 @@ export function createDefaultCareerState(): CareerState {
     effectsVolume: 0.75,
     botDifficulty: 'medium',
     timeOfDay: 'morning',
+    cameraMode: 'chase',
     selectedColor: 'crimson',
     selectedCarModel: 'hatchback',
     selectedGlbCar: PROGRESSION_CONFIG.starterCarId,
@@ -375,6 +386,12 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
         ? parsed.selectedGlbCar
         : PROGRESSION_CONFIG.starterCarId;
 
+    const validCameras: CameraViewId[] = ['chase', 'bird', 'close'];
+    const cameraMode: CameraViewId =
+      parsed.cameraMode && validCameras.includes(parsed.cameraMode)
+        ? parsed.cameraMode
+        : defaults.cameraMode;
+
     return {
       coins,
       ownedCars,
@@ -395,6 +412,7 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
           : defaults.effectsVolume,
       botDifficulty,
       timeOfDay,
+      cameraMode,
       selectedColor,
       selectedCarModel,
       selectedGlbCar,

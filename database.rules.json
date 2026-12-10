@@ -1,0 +1,43 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "lobbies": {
+      ".read": false,
+      "$roomCode": {
+        ".read": "auth != null && $roomCode.matches(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/)",
+        "meta": {
+          ".write": "auth != null && $roomCode.matches(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/) && ((!data.exists() && newData.child('hostUid').val() === auth.uid && newData.child('status').val() === 'waiting') || (data.exists() && !newData.exists() && data.child('hostUid').val() === auth.uid) || (data.exists() && newData.exists() && ((data.child('hostUid').val() === auth.uid && (data.child('status').val() === 'waiting' || (newData.child('eventId').val() === data.child('eventId').val() && newData.child('difficulty').val() === data.child('difficulty').val()))) || (data.child('status').val() === 'waiting' && root.child('lobbies/' + $roomCode + '/players/' + data.child('hostUid').val() + '/connected').val() === false && root.child('lobbies/' + $roomCode + '/players/' + auth.uid + '/connected').val() === true && newData.child('hostUid').val() === auth.uid && newData.child('eventId').val() === data.child('eventId').val() && newData.child('difficulty').val() === data.child('difficulty').val() && newData.child('maxPlayers').val() === data.child('maxPlayers').val() && newData.child('status').val() === data.child('status').val()))))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['roomCode', 'hostUid', 'eventId', 'difficulty', 'maxPlayers', 'status', 'createdAt', 'updatedAt']) && newData.child('roomCode').val() === $roomCode && newData.child('hostUid').isString() && newData.child('eventId').val().matches(/^(ridge_road|after_the_rain|wind_valley)$/) && newData.child('difficulty').val().matches(/^(easy|medium|hard)$/) && newData.child('maxPlayers').isNumber() && newData.child('maxPlayers').val() >= 2 && newData.child('maxPlayers').val() <= 7 && newData.child('status').val().matches(/^(waiting|countdown|racing|finished|closed)$/))",
+          "status": {
+            ".validate": "newData.val().matches(/^(waiting|countdown|racing|finished|closed)$/)"
+          }
+        },
+        "slots": {
+          "$slotIndex": {
+            ".write": "auth != null && $roomCode.matches(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/) && ($slotIndex === '0' || $slotIndex === '1' || ($slotIndex === '2' && root.child('lobbies/' + $roomCode + '/meta/maxPlayers').val() >= 3) || ($slotIndex === '3' && root.child('lobbies/' + $roomCode + '/meta/maxPlayers').val() >= 4) || ($slotIndex === '4' && root.child('lobbies/' + $roomCode + '/meta/maxPlayers').val() >= 5) || ($slotIndex === '5' && root.child('lobbies/' + $roomCode + '/meta/maxPlayers').val() >= 6) || ($slotIndex === '6' && root.child('lobbies/' + $roomCode + '/meta/maxPlayers').val() >= 7)) && ((!data.exists() && newData.val() === auth.uid && root.child('lobbies/' + $roomCode + '/meta/status').val() === 'waiting' && !root.child('lobbies/' + $roomCode + '/kicked/' + auth.uid).exists()) || (data.exists() && !newData.exists() && (data.val() === auth.uid || root.child('lobbies/' + $roomCode + '/meta/hostUid').val() === auth.uid)))",
+            ".validate": "!newData.exists() || newData.isString()"
+          }
+        },
+        "players": {
+          "$uid": {
+            ".write": "auth != null && $roomCode.matches(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/) && ((auth.uid === $uid && ((!data.exists() && newData.exists() && root.child('lobbies/' + $roomCode + '/meta/status').val() === 'waiting' && !root.child('lobbies/' + $roomCode + '/kicked/' + $uid).exists() && root.child('lobbies/' + $roomCode + '/slots/' + newData.child('slotIndex').val()).val() === $uid) || (data.exists()))) || (root.child('lobbies/' + $roomCode + '/meta/hostUid').val() === auth.uid && !newData.exists()))",
+            ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'displayName', 'carId', 'slotIndex', 'ready', 'connected', 'joinedAt', 'lastSeen', 'sessionId']) && newData.child('uid').val() === $uid && newData.child('displayName').isString() && newData.child('displayName').val().length >= 1 && newData.child('displayName').val().length <= 60 && newData.child('carId').val().matches(/^car_[1-7]$/) && newData.child('slotIndex').isNumber() && newData.child('slotIndex').val() >= 0 && newData.child('slotIndex').val() <= 6 && newData.child('ready').isBoolean() && newData.child('connected').isBoolean())"
+          }
+        },
+        "kicked": {
+          "$uid": {
+            ".write": "auth != null && root.child('lobbies/' + $roomCode + '/meta/hostUid').val() === auth.uid && $uid !== auth.uid",
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "telemetry": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('lobbies/' + $roomCode + '/players/' + $uid).exists() && (root.child('lobbies/' + $roomCode + '/meta/status').val() === 'countdown' || root.child('lobbies/' + $roomCode + '/meta/status').val() === 'racing' || root.child('lobbies/' + $roomCode + '/meta/status').val() === 'finished')",
+            ".validate": "!newData.exists() || (newData.hasChildren(['uid', 'x', 'y', 'z', 'yaw', 'speed', 'currentS', 'raceStatus', 'updatedAt']) && newData.child('uid').val() === $uid && newData.child('x').isNumber() && newData.child('y').isNumber() && newData.child('z').isNumber() && newData.child('yaw').isNumber() && newData.child('speed').isNumber() && newData.child('speed').val() >= -20 && newData.child('speed').val() <= 140 && newData.child('currentS').isNumber() && newData.child('raceStatus').val().matches(/^(grid|racing|finished|retired|disconnected)$/) && newData.child('updatedAt').isNumber())"
+          }
+        }
+      }
+    }
+  }
+}

@@ -4,9 +4,26 @@ import { RallyAudio } from './audio';
 import { CAR_COLOR_OPTIONS } from './career';
 import { disposeObject3DResources } from './customCarStore';
 import { DEFAULT_CUSTOM_CAR_ADJUSTMENTS } from './customCarTransform';
-import { sampleStandardGamepad, type GamepadControlsSnapshot } from './gamepad';
+import {
+  sampleStandardGamepad,
+  triggerGamepadRumble,
+  type GamepadControlsSnapshot,
+} from './gamepad';
 import { assignBotCarModels, GLB_CAR_SPEC_BY_ID } from './glbCarCatalog';
 import { GlbCarLibrary } from './glbCarLoader';
+import {
+  detectDeviceCapabilities,
+  shouldUseMobilePerformanceProfile,
+  type MergedTouchInputs,
+} from './inputMode';
+import {
+  getMultiplayerGridSlot,
+  interpolateTelemetrySample,
+} from './multiplayerPure';
+import type {
+  CompactTelemetryPayload,
+  RemoteRacerState,
+} from './multiplayerTypes';
 import {
   createCustomRallyCar,
   createGlbRallyCar,
@@ -63,6 +80,7 @@ import { RALLY_TUNING } from './tuning';
 import type {
   BotDifficulty,
   BotStandingsEntry,
+  CameraViewId,
   CarColorId,
   CareerState,
   CarState,
@@ -129,10 +147,31 @@ export interface StageFinishPayload {
 export interface RallyEngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onStageFinished: (payload: StageFinishPayload) => void;
+  onMultiplayerFinish?: (payload: StageFinishPayload) => void;
+  onLocalTelemetry?: (
+    payload: Omit<CompactTelemetryPayload, 'uid' | 'updatedAt'>
+  ) => void;
   onScreenChange: (screen: GameScreenState) => void;
+  onCameraModeChange?: (mode: CameraViewId) => void;
   onTogglePerf?: () => void;
   onCarModelsStatusChange?: (statuses: GlbCarLoadInfo[]) => void;
-  onGamepadMenuAction?: (action: 'prev_car' | 'next_car' | 'confirm') => void;
+  onGamepadMenuAction?: (action: 'prev_car' | 'next_car' | 'confirm' | 'back') => void;
+}
+
+interface RemoteVisualRacer {
+  state: RemoteRacerState;
+  prevTelemetry: CompactTelemetryPayload | null;
+  telemetryChangedAtMs: number;
+  rig: RallyCarRig | null;
+  nameSprite: THREE.Sprite | null;
+  flameGroup: THREE.Group | null;
+  flameMat: THREE.MeshBasicMaterial | null;
+  renderedX: number;
+  renderedY: number;
+  renderedZ: number;
+  renderedYaw: number;
+  renderedSpeed: number;
+  wheelSpinAngle: number;
 }
 
 function snapshotCarPose(car: CarState, out?: CarRenderPose): CarRenderPose {
@@ -237,6 +276,7 @@ export class RallyEngine {
   private audio: RallyAudio;
 
   private isSoftwareGl: boolean;
+  private isMobilePerf: boolean;
   private frameId = 0;
   private disposed = false;
   private lastTimestamp = 0;
@@ -261,6 +301,14 @@ export class RallyEngine {
   private botImpactCooldown = 0;
   private activeRunId = `run_${Date.now()}_init`;
   private stageFinishEmitted = false;
+  private multiplayerActive = false;
+  private multiplayerLocalUid: string | null = null;
+  private multiplayerLocalName = 'You';
+  private multiplayerLocalSlot = 0;
+  private multiplayerDifficulty: BotDifficulty = 'medium';
+  private remoteRacers = new Map<string, RemoteVisualRacer>();
+  private remoteTelemetryEmitTimer = 0;
+  private serverNowOffsetEstimateMs = 0;
   private previewGlbCarId: GlbCarId | null = null;
   private activeCustomCarTemplate: THREE.Group | null = null;
   private activeCustomCarAdj: CustomCarAdjustments = { ...DEFAULT_CUSTOM_CAR_ADJUSTMENTS };
@@ -288,6 +336,15 @@ export class RallyEngine {
     handbrake: false,
     nitro: false,
   };
+  private touchInputs: MergedTouchInputs = {
+    throttle: false,
+    brake: false,
+    left: false,
+    right: false,
+    handbrake: false,
+    nitro: false,
+    steerAmount: undefined,
+  };
   private touchNitroPressed = false;
   private activeBrakeInput = false;
   private nitroController: NitroControllerState = createNitroControllerState();
@@ -304,11 +361,17 @@ export class RallyEngine {
   private gamepadConnected = false;
   private prevPadPause = false;
   private prevPadRecover = false;
+  private prevPadCameraToggle = false;
+  private prevPadBack = false;
   private prevPadPrev = false;
   private prevPadNext = false;
   private prevPadConfirm = false;
+  private playerStuckTimer = 0;
+  private nitroRumbleCooldown = 0;
+  private impactRumbleCooldown = 0;
 
-  // Smooth chase camera state
+  // Smooth chase / bird / close camera state
+  private cameraMode: CameraViewId = 'chase';
   private camPos = new THREE.Vector3();
   private camLook = new THREE.Vector3();
   private camInitialized = false;
@@ -350,6 +413,8 @@ export class RallyEngine {
     this.container = container;
     this.callbacks = callbacks;
     this.career = initialCareer;
+    this.cameraMode = initialCareer.cameraMode ?? 'chase';
+    document.body.dataset.cameraMode = this.cameraMode;
     if (initialCareer.timeOfDay !== 'auto') {
       this.lastFixedTimePhase = initialCareer.timeOfDay;
     }
@@ -364,6 +429,7 @@ export class RallyEngine {
     this.audio.setVolume(initialCareer.effectsVolume);
 
     this.isSoftwareGl = detectSoftwareGl();
+    this.isMobilePerf = shouldUseMobilePerformanceProfile(detectDeviceCapabilities());
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
@@ -376,8 +442,9 @@ export class RallyEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
+    const maxDpr = this.isSoftwareGl ? 0.85 : this.isMobilePerf ? 1.5 : 2;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 0.85 : Math.min(window.devicePixelRatio, 2)
+      this.isSoftwareGl ? 0.85 : Math.min(window.devicePixelRatio, maxDpr)
     );
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = true;
@@ -411,8 +478,9 @@ export class RallyEngine {
     this.sunLight = new THREE.DirectionalLight(0xffdca8, 2.3);
     this.sunLight.position.set(152, 46, -54);
     this.sunLight.castShadow = false;
-    this.sunLight.shadow.mapSize.width = this.isSoftwareGl ? 1024 : 2048;
-    this.sunLight.shadow.mapSize.height = this.isSoftwareGl ? 1024 : 2048;
+    const shadowSize = this.isSoftwareGl || this.isMobilePerf ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.width = shadowSize;
+    this.sunLight.shadow.mapSize.height = shadowSize;
     const d = 54;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
@@ -431,7 +499,7 @@ export class RallyEngine {
 
     // Dynamic pooled street-lamp illumination lights that latch onto nearest street lights
     // (kept permanently visible=true and modulated via intensity to avoid shader recompilation)
-    const streetLightCount = this.isSoftwareGl ? 2 : 5;
+    const streetLightCount = this.isSoftwareGl || this.isMobilePerf ? 2 : 5;
     for (let i = 0; i < streetLightCount; i++) {
       const pt = new THREE.PointLight(0xffb85c, 0, 50, 1.35);
       this.scene.add(pt);
@@ -526,14 +594,19 @@ export class RallyEngine {
       }
       this.reassignBotModels();
       this.rebuildBotMeshes();
+      this.rebuildRemoteMeshesForCarId(updatedId);
     });
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
 
-    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver = new ResizeObserver(this.handleResize);
     this.resizeObserver.observe(this.container);
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
+    document.addEventListener('fullscreenchange', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
@@ -694,7 +767,7 @@ export class RallyEngine {
 
   private rebuildBotMeshes(): void {
     this.clearBotMeshes();
-    const visible = !this.freeRoam && this.screen !== 'title';
+    const visible = !this.freeRoam && !this.multiplayerActive && this.screen !== 'title';
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
       bot.rig = this.createBotCarRig(i);
@@ -703,6 +776,133 @@ export class RallyEngine {
     }
     this.syncBotTransforms();
     this.syncCarDomDataset();
+  }
+
+  private createRemoteNameSprite(label: string, connected: boolean): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 256, 64);
+      ctx.fillStyle = connected ? 'rgba(14, 16, 22, 0.85)' : 'rgba(68, 22, 22, 0.82)';
+      ctx.strokeStyle = connected ? 'rgba(250, 204, 21, 0.85)' : 'rgba(248, 113, 113, 0.8)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(12, 12, 232, 40, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = connected ? '#f8fafc' : '#fecaca';
+      ctx.font = 'bold 21px Futura, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const display = connected ? label.slice(0, 15) : `${label.slice(0, 10)} (OFF)`;
+      ctx.fillText(display, 128, 33);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(2.8, 0.7, 1);
+    sprite.position.set(0, 2.35, 0);
+    return sprite;
+  }
+
+  private createRemoteCarRig(carId: GlbCarId, slotIndex: number): RallyCarRig {
+    const plateCode = GLB_CAR_SPEC_BY_ID[carId]?.plateCode ?? `B MP 0${slotIndex + 1}`;
+    const platePair = this.getPlateTextures(plateCode);
+    const glbEntry = this.glbLibrary.getTemplate(carId);
+    if (glbEntry) {
+      return createGlbRallyCar(
+        this.textures,
+        glbEntry.template,
+        glbEntry.scaledWidthX,
+        glbEntry.scaledLengthZ,
+        glbEntry.plateAnchors,
+        platePair
+      );
+    }
+    return createRallyCar(
+      this.textures,
+      null,
+      this.getBotColor(slotIndex),
+      this.career.selectedCarModel,
+      platePair
+    );
+  }
+
+  private disposeRemoteVisualEntry(entry: RemoteVisualRacer): void {
+    if (entry.rig) {
+      this.scene.remove(entry.rig.group);
+      entry.rig = null;
+    }
+    if (entry.nameSprite) {
+      entry.nameSprite.material.map?.dispose();
+      entry.nameSprite.material.dispose();
+      entry.nameSprite = null;
+    }
+    if (entry.flameMat) {
+      entry.flameMat.dispose();
+      entry.flameMat = null;
+    }
+    entry.flameGroup = null;
+  }
+
+  private clearRemoteRacers(): void {
+    for (const entry of this.remoteRacers.values()) {
+      this.disposeRemoteVisualEntry(entry);
+    }
+    this.remoteRacers.clear();
+  }
+
+  private rebuildRemoteMeshesForCarId(carId: GlbCarId): void {
+    if (!this.multiplayerActive) return;
+    for (const entry of this.remoteRacers.values()) {
+      if (entry.state.carId !== carId) continue;
+      this.disposeRemoteVisualEntry(entry);
+      this.attachRemoteRigAndLabel(entry);
+    }
+  }
+
+  private attachRemoteRigAndLabel(entry: RemoteVisualRacer): void {
+    const rig = this.createRemoteCarRig(entry.state.carId, entry.state.slotIndex);
+    const nameSprite = this.createRemoteNameSprite(
+      entry.state.displayName,
+      entry.state.connected && entry.state.raceStatus !== 'retired'
+    );
+    rig.group.add(nameSprite);
+
+    if (!this.nitroFlameGeo) {
+      this.nitroFlameGeo = new THREE.ConeGeometry(0.11, 0.72, 8);
+      this.nitroFlameGeo.rotateX(Math.PI / 2);
+      this.nitroFlameGeo.translate(0, 0, 0.36);
+    }
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0x00d4ff,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const flameGroup = new THREE.Group();
+    flameGroup.visible = false;
+    for (const sideX of [-0.4, 0.4]) {
+      const flame = new THREE.Mesh(this.nitroFlameGeo, flameMat);
+      flame.position.set(sideX, 0.27, 1.72);
+      flameGroup.add(flame);
+    }
+    rig.bodyGroup.add(flameGroup);
+
+    entry.rig = rig;
+    entry.nameSprite = nameSprite;
+    entry.flameGroup = flameGroup;
+    entry.flameMat = flameMat;
+    rig.group.visible = this.screen !== 'title';
+    this.scene.add(rig.group);
   }
 
   private attachNitroFlamesToRig(rig: RallyCarRig): void {
@@ -1034,16 +1234,33 @@ export class RallyEngine {
     this.track = getSegmentData(this.currentEventId);
     this.car = createInitialCarState(this.track);
     if (!this.freeRoam && this.screen !== 'title') {
-      placeCarOnGridSlot(this.car, this.track, GRID_SLOTS.player);
+      if (this.multiplayerActive) {
+        placeCarOnGridSlot(
+          this.car,
+          this.track,
+          getMultiplayerGridSlot(this.multiplayerLocalSlot)
+        );
+      } else {
+        placeCarOnGridSlot(this.car, this.track, GRID_SLOTS.player);
+      }
     }
     snapshotCarPose(this.car, this.prevPlayerPose);
     this.accumulator = 0;
     this.smoothedCrestHeight = 0;
     this.smoothedSlopePitch = 0;
-    this.reassignBotModels();
-    this.initBotsOnGrid(0);
-    this.rebuildBotMeshes();
+    if (!this.multiplayerActive) {
+      this.reassignBotModels();
+      this.initBotsOnGrid(0);
+      this.rebuildBotMeshes();
+    } else {
+      this.clearBotMeshes();
+      this.bots = [];
+    }
     this.botImpactCooldown = 0;
+    this.playerStuckTimer = 0;
+    this.nitroRumbleCooldown = 0;
+    this.impactRumbleCooldown = 0;
+    this.remoteTelemetryEmitTimer = 0;
     this.nitroController = createNitroControllerState();
     this.rebuildNitroPickups();
     this.nearbyStartEvent = this.freeRoam
@@ -1072,17 +1289,18 @@ export class RallyEngine {
       this.updateWorkshopShowcaseCamera(0.016);
       return;
     }
+    const camCfg = RALLY_TUNING.cameraPresets[this.cameraMode];
     const fwdX = -Math.sin(this.car.yaw);
     const fwdZ = -Math.cos(this.car.yaw);
     this.camPos.set(
-      this.car.x - fwdX * RALLY_TUNING.camera.distance,
-      this.car.y + RALLY_TUNING.camera.height,
-      this.car.z - fwdZ * RALLY_TUNING.camera.distance
+      this.car.x - fwdX * camCfg.distance,
+      this.car.y + camCfg.height,
+      this.car.z - fwdZ * camCfg.distance
     );
     this.camLook.set(
-      this.car.x + fwdX * RALLY_TUNING.camera.lookAheadDist,
-      this.car.y + RALLY_TUNING.camera.lookHeightOffset,
-      this.car.z + fwdZ * RALLY_TUNING.camera.lookAheadDist
+      this.car.x + fwdX * camCfg.lookAheadDist,
+      this.car.y + camCfg.lookHeightOffset,
+      this.car.z + fwdZ * camCfg.lookAheadDist
     );
     this.camInitialized = true;
   }
@@ -1101,6 +1319,10 @@ export class RallyEngine {
     const eventChanged = career.selectedEvent !== this.currentEventId;
 
     this.career = career;
+    if (career.cameraMode && career.cameraMode !== this.cameraMode) {
+      this.cameraMode = career.cameraMode;
+      document.body.dataset.cameraMode = this.cameraMode;
+    }
     if (career.timeOfDay === 'auto' && prevTime !== 'auto') {
       this.autoCycleElapsedSec = getAutoPhaseStartSeconds(this.lastFixedTimePhase);
     } else if (career.timeOfDay !== 'auto') {
@@ -1141,6 +1363,8 @@ export class RallyEngine {
   }
 
   public startStage(eventId?: EventId, skipCountdown = false): void {
+    this.multiplayerActive = false;
+    this.clearRemoteRacers();
     if (eventId) {
       this.currentEventId = eventId;
     }
@@ -1165,6 +1389,8 @@ export class RallyEngine {
   }
 
   public startFreeRoam(startEventId?: EventId): void {
+    this.multiplayerActive = false;
+    this.clearRemoteRacers();
     if (startEventId) {
       this.currentEventId = startEventId;
     }
@@ -1186,6 +1412,162 @@ export class RallyEngine {
     document.body.dataset.state = 'playing';
     this.callbacks.onScreenChange('playing');
     this.emitHud();
+  }
+
+  public startMultiplayerStage(params: {
+    runId: string;
+    eventId: EventId;
+    difficulty: BotDifficulty;
+    localUid: string;
+    localDisplayName: string;
+    localSlotIndex: number;
+    countdownRemainingSec: number;
+    initialRemoteRacers: RemoteRacerState[];
+    serverNowMs: number;
+    reconnectTelemetry?: CompactTelemetryPayload | null;
+  }): void {
+    this.multiplayerActive = true;
+    this.freeRoam = false;
+    this.multiplayerLocalUid = params.localUid;
+    this.multiplayerLocalName = params.localDisplayName || 'You';
+    this.multiplayerLocalSlot = params.localSlotIndex;
+    this.multiplayerDifficulty = params.difficulty;
+    this.currentEventId = params.eventId;
+    this.clearRemoteRacers();
+    this.screen = 'playing';
+    this.previewGlbCarId = null;
+    if (this.previewCustomCarTemplate) {
+      if (this.previewCustomCarTemplate !== this.activeCustomCarTemplate) {
+        disposeObject3DResources(this.previewCustomCarTemplate);
+      }
+      this.previewCustomCarTemplate = null;
+    }
+    this.rebuildPlayerCarMeshOnly();
+    this.resetRunState();
+    this.activeRunId = params.runId;
+
+    if (params.reconnectTelemetry && !params.reconnectTelemetry.finished) {
+      this.car.x = params.reconnectTelemetry.x;
+      this.car.y = params.reconnectTelemetry.y;
+      this.car.z = params.reconnectTelemetry.z;
+      this.car.yaw = params.reconnectTelemetry.yaw;
+      this.car.currentS = params.reconnectTelemetry.currentS;
+      this.car.nextCheckpointIndex = params.reconnectTelemetry.checkpointIndex;
+      this.car.vx = params.reconnectTelemetry.vx;
+      this.car.vz = params.reconnectTelemetry.vz;
+      this.car.speed = params.reconnectTelemetry.speed;
+      snapshotCarPose(this.car, this.prevPlayerPose);
+      this.world?.chunkManager.warmUp(this.car.x, this.car.z);
+      this.camInitialized = false;
+      this.snapCameraImmediate();
+    }
+
+    this.setRemoteRacers(params.initialRemoteRacers, params.serverNowMs);
+    this.audio.unlock();
+    this.clearInputs();
+    this.countdownTimer = Math.max(0, params.countdownRemainingSec);
+    this.lastBeepSecond = this.countdownTimer > 0 ? Math.ceil(this.countdownTimer) + 1 : 0;
+    document.body.dataset.state = 'playing';
+    this.callbacks.onScreenChange('playing');
+    this.emitHud();
+  }
+
+  public syncMultiplayerCountdown(remainingSec: number): void {
+    if (!this.multiplayerActive) return;
+    if (remainingSec <= 0) {
+      this.countdownTimer = 0;
+      return;
+    }
+    // Keep server-synced countdown aligned within 180ms without visual flicker
+    if (Math.abs(this.countdownTimer - remainingSec) > 0.18) {
+      this.countdownTimer = remainingSec;
+    }
+  }
+
+  public setRemoteRacers(racers: RemoteRacerState[], serverNowMs: number): void {
+    if (!this.multiplayerActive) return;
+    this.serverNowOffsetEstimateMs = serverNowMs - performance.now();
+    const seen = new Set<string>();
+
+    for (const racer of racers) {
+      if (racer.uid === this.multiplayerLocalUid) continue;
+      seen.add(racer.uid);
+      let entry = this.remoteRacers.get(racer.uid);
+      if (!entry) {
+        const slot = getMultiplayerGridSlot(racer.slotIndex);
+        const slotCar = placeCarOnGridSlot(
+          createInitialCarState(this.track),
+          this.track,
+          slot
+        );
+        entry = {
+          state: racer,
+          prevTelemetry: racer.telemetry,
+          telemetryChangedAtMs: serverNowMs,
+          rig: null,
+          nameSprite: null,
+          flameGroup: null,
+          flameMat: null,
+          renderedX: racer.telemetry?.x ?? slotCar.x,
+          renderedY: racer.telemetry?.y ?? slotCar.y,
+          renderedZ: racer.telemetry?.z ?? slotCar.z,
+          renderedYaw: racer.telemetry?.yaw ?? slotCar.yaw,
+          renderedSpeed: racer.telemetry?.speed ?? 0,
+          wheelSpinAngle: 0,
+        };
+        this.attachRemoteRigAndLabel(entry);
+        this.remoteRacers.set(racer.uid, entry);
+      } else {
+        const prevConn = entry.state.connected && entry.state.raceStatus !== 'retired';
+        const nextConn = racer.connected && racer.raceStatus !== 'retired';
+        const carChanged = entry.state.carId !== racer.carId;
+        const nameChanged = entry.state.displayName !== racer.displayName;
+        if (
+          racer.telemetry &&
+          (!entry.state.telemetry ||
+            racer.telemetry.updatedAt > entry.state.telemetry.updatedAt)
+        ) {
+          entry.prevTelemetry = entry.state.telemetry ?? racer.telemetry;
+          entry.telemetryChangedAtMs = serverNowMs;
+        }
+        entry.state = racer;
+        if (carChanged) {
+          this.disposeRemoteVisualEntry(entry);
+          this.attachRemoteRigAndLabel(entry);
+        } else if (prevConn !== nextConn || nameChanged) {
+          if (entry.rig && entry.nameSprite) {
+            entry.rig.group.remove(entry.nameSprite);
+            entry.nameSprite.material.map?.dispose();
+            entry.nameSprite.material.dispose();
+            entry.nameSprite = this.createRemoteNameSprite(racer.displayName, nextConn);
+            entry.rig.group.add(entry.nameSprite);
+          }
+        }
+      }
+    }
+
+    for (const [uid, entry] of this.remoteRacers.entries()) {
+      if (!seen.has(uid)) {
+        this.disposeRemoteVisualEntry(entry);
+        this.remoteRacers.delete(uid);
+      }
+    }
+  }
+
+  public retryCarModels(): void {
+    void this.glbLibrary.retryFailed((statuses, updatedId) => {
+      if (this.disposed) return;
+      this.callbacks.onCarModelsStatusChange?.(statuses);
+      if (
+        updatedId === this.career.selectedGlbCar ||
+        (this.screen === 'title' && updatedId === this.previewGlbCarId)
+      ) {
+        this.rebuildPlayerCarMeshOnly();
+      }
+      this.reassignBotModels();
+      this.rebuildBotMeshes();
+      this.rebuildRemoteMeshesForCarId(updatedId);
+    });
   }
 
   public startNearbyStage(): void {
@@ -1275,6 +1657,8 @@ export class RallyEngine {
   public returnToWorkshop(): void {
     this.clearInputs();
     this.audio.silence();
+    this.multiplayerActive = false;
+    this.clearRemoteRacers();
     this.freeRoam = false;
     this.screen = 'title';
     document.body.dataset.state = 'title';
@@ -1294,6 +1678,7 @@ export class RallyEngine {
     recoverCarToSafeRoad(this.car);
     snapshotCarPose(this.car, this.prevPlayerPose);
     this.accumulator = 0;
+    this.playerStuckTimer = 0;
     this.track = getSegmentData(this.car.activeSegmentId);
     this.world?.chunkManager.warmUp(this.car.x, this.car.z);
     this.camInitialized = false;
@@ -1301,8 +1686,29 @@ export class RallyEngine {
     this.emitHud();
   }
 
+  public setCameraMode(mode: CameraViewId, emitCareer = false): void {
+    if (this.cameraMode === mode) return;
+    this.cameraMode = mode;
+    document.body.dataset.cameraMode = mode;
+    if (emitCareer) {
+      this.callbacks.onCameraModeChange?.(mode);
+    }
+    this.emitHud();
+  }
+
+  public cycleCameraMode(): void {
+    const order: CameraViewId[] = ['chase', 'bird', 'close'];
+    const idx = order.indexOf(this.cameraMode);
+    const next = order[(idx + 1) % order.length];
+    this.setCameraMode(next, true);
+  }
+
   public setTouchNitro(active: boolean): void {
     this.touchNitroPressed = active;
+  }
+
+  public setTouchInputs(inputs: MergedTouchInputs): void {
+    this.touchInputs = inputs;
   }
 
   public getCarDebugState(): CarState {
@@ -1316,6 +1722,15 @@ export class RallyEngine {
     this.input.right = false;
     this.input.handbrake = false;
     this.input.nitro = false;
+    this.touchInputs = {
+      throttle: false,
+      brake: false,
+      left: false,
+      right: false,
+      handbrake: false,
+      nitro: false,
+      steerAmount: undefined,
+    };
     this.touchNitroPressed = false;
     this.activeBrakeInput = false;
   }
@@ -1340,6 +1755,16 @@ export class RallyEngine {
         if (this.screen === 'playing') this.pause();
         else if (this.screen === 'paused') this.resume();
       }
+      if (snap.back && !this.prevPadBack) {
+        if (this.screen === 'paused') {
+          this.resume();
+        } else if (this.screen === 'title' || this.screen === 'gameover') {
+          this.callbacks.onGamepadMenuAction?.('back');
+        }
+      }
+      if (snap.cameraToggle && !this.prevPadCameraToggle && this.screen === 'playing') {
+        this.cycleCameraMode();
+      }
       if (snap.recover && !this.prevPadRecover && this.screen === 'playing') {
         this.triggerRecover();
       }
@@ -1355,6 +1780,8 @@ export class RallyEngine {
     }
 
     this.prevPadPause = snap.pause;
+    this.prevPadBack = snap.back;
+    this.prevPadCameraToggle = snap.cameraToggle;
     this.prevPadRecover = snap.recover;
     this.prevPadPrev = snap.prevCar;
     this.prevPadNext = snap.nextCar;
@@ -1362,14 +1789,14 @@ export class RallyEngine {
     return snap;
   }
 
-  private handleResize(): void {
+  private handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
     if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-  }
+  };
 
   private handleWindowBlur = (): void => {
     this.clearInputs();
@@ -1416,6 +1843,11 @@ export class RallyEngine {
 
     if (code === 'KeyE' && this.freeRoam && this.nearbyStartEvent && !e.repeat) {
       this.startNearbyStage();
+      return;
+    }
+
+    if (code === 'KeyC' && !e.repeat) {
+      this.cycleCameraMode();
       return;
     }
 
@@ -1517,7 +1949,7 @@ export class RallyEngine {
 
     const padSnap = this.pollGamepad();
 
-    if (this.screen === 'playing') {
+    if (this.screen === 'playing' || (this.screen === 'paused' && this.multiplayerActive)) {
       if (!this.freeRoam && this.countdownTimer > 0) {
         const prevCeil = Math.ceil(this.countdownTimer);
         this.countdownTimer = Math.max(0, this.countdownTimer - dt);
@@ -1535,25 +1967,73 @@ export class RallyEngine {
       if (this.botImpactCooldown > 0) {
         this.botImpactCooldown = Math.max(0, this.botImpactCooldown - dt);
       }
+      if (this.nitroRumbleCooldown > 0) {
+        this.nitroRumbleCooldown = Math.max(0, this.nitroRumbleCooldown - dt);
+      }
+      if (this.impactRumbleCooldown > 0) {
+        this.impactRumbleCooldown = Math.max(0, this.impactRumbleCooldown - dt);
+      }
 
+      const isPausedMp = this.screen === 'paused';
       const raceActive =
         (this.freeRoam || this.countdownTimer <= 0) && !this.car.finished;
-      const mergedInput: InputState = {
-        throttle: this.input.throttle || padSnap.throttleAmount > 0.12,
-        brake: this.input.brake || padSnap.brakeAmount > 0.12,
-        left: this.input.left || padSnap.steerAmount > 0.15,
-        right: this.input.right || padSnap.steerAmount < -0.15,
-        handbrake: this.input.handbrake || padSnap.handbrake,
-        nitro: Boolean(this.input.nitro || this.touchNitroPressed || padSnap.nitro),
-        throttleAmount: this.input.throttle ? 1 : padSnap.connected ? padSnap.throttleAmount : undefined,
-        brakeAmount: this.input.brake ? 1 : padSnap.connected ? padSnap.brakeAmount : undefined,
-        steerAmount:
-          this.input.left || this.input.right
-            ? (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0)
-            : padSnap.connected
-              ? padSnap.steerAmount
-              : undefined,
-      };
+      const mergedInput: InputState = isPausedMp
+        ? {
+            throttle: false,
+            brake: false,
+            left: false,
+            right: false,
+            handbrake: false,
+            nitro: false,
+          }
+        : {
+            throttle:
+              this.input.throttle ||
+              this.touchInputs.throttle ||
+              padSnap.throttleAmount > 0.12,
+            brake:
+              this.input.brake ||
+              this.touchInputs.brake ||
+              padSnap.brakeAmount > 0.12,
+            left:
+              this.input.left ||
+              this.touchInputs.left ||
+              padSnap.steerAmount > 0.15,
+            right:
+              this.input.right ||
+              this.touchInputs.right ||
+              padSnap.steerAmount < -0.15,
+            handbrake:
+              this.input.handbrake ||
+              this.touchInputs.handbrake ||
+              padSnap.handbrake,
+            nitro: Boolean(
+              this.input.nitro ||
+                this.touchNitroPressed ||
+                this.touchInputs.nitro ||
+                padSnap.nitro
+            ),
+            throttleAmount:
+              this.input.throttle || this.touchInputs.throttle
+                ? 1
+                : padSnap.connected
+                  ? padSnap.throttleAmount
+                  : undefined,
+            brakeAmount:
+              this.input.brake || this.touchInputs.brake
+                ? 1
+                : padSnap.connected
+                  ? padSnap.brakeAmount
+                  : undefined,
+            steerAmount:
+              this.input.left || this.input.right
+                ? (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0)
+                : this.touchInputs.steerAmount !== undefined
+                  ? this.touchInputs.steerAmount
+                  : padSnap.connected
+                    ? padSnap.steerAmount
+                    : undefined,
+          };
       this.activeBrakeInput = Boolean(mergedInput.brake || mergedInput.handbrake);
 
       this.accumulator += dt;
@@ -1586,6 +2066,29 @@ export class RallyEngine {
           this.car.nitroStage = nitroStep.nitroStage;
           if (nitroStep.activatedStage && nitroStep.activatedStage > 0) {
             this.audio.playNitroActivate(nitroStep.activatedStage);
+            if (this.gamepadConnected) {
+              const burst =
+                nitroStep.activatedStage === 3
+                  ? 0.92
+                  : nitroStep.activatedStage === 2
+                    ? 0.72
+                    : 0.56;
+              triggerGamepadRumble(burst * 0.75, burst, 175);
+              this.nitroRumbleCooldown = 0.14;
+            }
+          } else if (
+            this.gamepadConnected &&
+            this.car.nitroActive &&
+            this.nitroRumbleCooldown <= 0
+          ) {
+            const hum =
+              this.car.nitroStage === 3
+                ? 0.54
+                : this.car.nitroStage === 2
+                  ? 0.38
+                  : 0.26;
+            triggerGamepadRumble(hum, hum * 0.45, 110);
+            this.nitroRumbleCooldown = 0.09;
           }
         }
 
@@ -1593,6 +2096,7 @@ export class RallyEngine {
           !this.activeCustomCarTemplate && !this.previewCustomCarTemplate
             ? GLB_CAR_SPEC_BY_ID[this.career.selectedGlbCar]?.performance
             : undefined;
+        const activeStageId = this.freeRoam ? null : this.currentEventId;
 
         const stepRes = stepCarPhysics(
           this.car,
@@ -1603,9 +2107,34 @@ export class RallyEngine {
           raceActive,
           this.freeRoam,
           undefined,
-          activeCarPerf
+          activeCarPerf,
+          activeStageId
         );
         this.track = stepRes.activeTrack;
+
+        // Auto-recover if stuck with active drive input for >= 3.0s
+        if (raceActive && !this.car.finished) {
+          const playerTryingToMove =
+            mergedInput.throttle ||
+            mergedInput.brake ||
+            mergedInput.left ||
+            mergedInput.right ||
+            Math.abs(mergedInput.steerAmount ?? 0) > 0.2;
+          if (playerTryingToMove && this.car.speed < 1.2) {
+            this.playerStuckTimer += RALLY_TUNING.fixedDt;
+            if (this.playerStuckTimer >= 3.0) {
+              this.playerStuckTimer = 0;
+              recoverCarToSafeRoad(this.car, this.track);
+              snapshotCarPose(this.car, this.prevPlayerPose);
+              this.track = getSegmentData(this.car.activeSegmentId);
+              this.world?.chunkManager.warmUp(this.car.x, this.car.z);
+            }
+          } else if (this.car.speed >= 2.2) {
+            this.playerStuckTimer = 0;
+          }
+        } else {
+          this.playerStuckTimer = 0;
+        }
 
         if (raceActive) {
           for (let pi = 0; pi < this.nitroPickups.length; pi++) {
@@ -1624,15 +2153,15 @@ export class RallyEngine {
           }
         }
 
-        if (!this.freeRoam && this.bots.length > 0) {
+        if (!this.freeRoam && !this.multiplayerActive && this.bots.length > 0) {
           const allCars = [this.car, ...this.bots.map((b) => b.car)];
           const diffProfile = DIFFICULTY_PROFILES[this.career.botDifficulty];
           const botGripScale =
             this.career.botDifficulty === 'hard'
-              ? 1.6
+              ? 1.52
               : this.career.botDifficulty === 'medium'
-                ? 1.32
-                : 1.1;
+                ? 1.254
+                : 1.045;
 
           for (let bi = 0; bi < this.bots.length; bi++) {
             const bot = this.bots[bi];
@@ -1660,7 +2189,9 @@ export class RallyEngine {
                   accelMult: diffProfile.accelScale * bot.profile.skillBias * botCarAccelBonus,
                   topSpeedMult: diffProfile.maxSpeedScale * bot.profile.skillBias * botCarSpeedBonus,
                   gripMult: botGripScale,
-                }
+                },
+                undefined,
+                activeStageId
               );
               if (botRes.stageFinished) {
                 bot.finishTimeSec = bot.car.elapsedTime;
@@ -1690,6 +2221,13 @@ export class RallyEngine {
           }
           if (maxPlayerBotBump > 0.14 && this.botImpactCooldown <= 0) {
             this.audio.playWallImpact(maxPlayerBotBump);
+            if (this.gamepadConnected) {
+              triggerGamepadRumble(
+                Math.min(1, maxPlayerBotBump * 0.8),
+                Math.min(1, maxPlayerBotBump),
+                170
+              );
+            }
             this.botImpactCooldown = 0.18;
           }
         }
@@ -1701,12 +2239,61 @@ export class RallyEngine {
         }
         if (stepRes.wallImpactStrength > 0.12) {
           this.audio.playWallImpact(stepRes.wallImpactStrength);
+          if (this.gamepadConnected && this.impactRumbleCooldown <= 0) {
+            triggerGamepadRumble(
+              Math.min(1, stepRes.wallImpactStrength * 0.72),
+              Math.min(1, stepRes.wallImpactStrength * 0.95),
+              165
+            );
+            this.impactRumbleCooldown = 0.14;
+          }
         }
         if (stepRes.stageFinished && !this.freeRoam && !this.stageFinishEmitted) {
           this.stageFinishEmitted = true;
           const playerCarId = this.career.selectedGlbCar;
           const playerCarName =
             GLB_CAR_SPEC_BY_ID[playerCarId]?.label ?? 'Gold Mustang';
+
+          if (this.multiplayerActive) {
+            this.callbacks.onLocalTelemetry?.({
+              x: this.car.x,
+              y: this.car.y,
+              z: this.car.z,
+              yaw: this.car.yaw,
+              vx: this.car.vx,
+              vz: this.car.vz,
+              speed: this.car.speed,
+              steerAngle: this.car.steerAngle,
+              brake: this.activeBrakeInput,
+              nitroActive: this.car.nitroActive,
+              nitroStage: this.car.nitroStage,
+              currentS: this.track.totalLength,
+              checkpointIndex: this.car.nextCheckpointIndex,
+              finished: true,
+              finishTimeSec: this.car.elapsedTime,
+              raceStatus: 'finished',
+            });
+            const mpStandings = computeRaceStandings(
+              this.getMultiplayerRacerProgressInputs()
+            );
+            this.audio.playFinishFanfare();
+            this.audio.silence();
+            const finishPayload: StageFinishPayload = {
+              runId: this.activeRunId,
+              eventId: this.currentEventId,
+              stageTime: this.car.elapsedTime,
+              racePosition: mpStandings.playerPosition,
+              totalRacers: mpStandings.standings.length,
+              standings: mpStandings.standings,
+              botDifficulty: this.multiplayerDifficulty,
+              playerCarId,
+              playerCarName,
+            };
+            this.callbacks.onMultiplayerFinish?.(finishPayload);
+            this.emitHud();
+            break;
+          }
+
           const finalStandings = buildFinalRaceStandings(
             this.getRacerProgressInputs(),
             this.track.totalLength,
@@ -1778,6 +2365,35 @@ export class RallyEngine {
 
       this.syncCarTransform(smoothPlayerPose);
       this.syncBotTransforms(renderAlpha);
+      if (this.multiplayerActive) {
+        this.syncRemoteTransforms(dt, now);
+        this.remoteTelemetryEmitTimer += dt;
+        if (this.remoteTelemetryEmitTimer >= 0.08) {
+          this.remoteTelemetryEmitTimer = 0;
+          this.callbacks.onLocalTelemetry?.({
+            x: this.car.x,
+            y: this.car.y,
+            z: this.car.z,
+            yaw: this.car.yaw,
+            vx: this.car.vx,
+            vz: this.car.vz,
+            speed: this.car.speed,
+            steerAngle: this.car.steerAngle,
+            brake: this.activeBrakeInput,
+            nitroActive: this.car.nitroActive,
+            nitroStage: this.car.nitroStage,
+            currentS: this.car.currentS,
+            checkpointIndex: this.car.nextCheckpointIndex,
+            finished: this.car.finished,
+            finishTimeSec: this.car.finished ? this.car.elapsedTime : null,
+            raceStatus: this.car.finished
+              ? 'finished'
+              : this.countdownTimer > 0
+                ? 'grid'
+                : 'racing',
+          });
+        }
+      }
       this.updateChaseCamera(dt, smoothPlayerPose);
       this.updateSunFollow(lighting);
       this.updateDynamicStreetAndHeadlights(smoothPlayerPose, lighting);
@@ -1906,7 +2522,7 @@ export class RallyEngine {
   }
 
   private syncBotTransforms(alpha = 1): void {
-    const showBots = !this.freeRoam && this.screen !== 'title';
+    const showBots = !this.freeRoam && !this.multiplayerActive && this.screen !== 'title';
     for (const bot of this.bots) {
       if (!bot.rig) continue;
       bot.rig.group.visible = showBots;
@@ -1917,6 +2533,63 @@ export class RallyEngine {
             : bot.car;
         const braking = bot.car.brake > 0.1 || bot.car.handbrake > 0.1;
         this.applyRigTransform(bot.rig, pose, braking);
+      }
+    }
+  }
+
+  private syncRemoteTransforms(dt: number, nowPerfMs: number): void {
+    if (!this.multiplayerActive) return;
+    const estServerNow = nowPerfMs + this.serverNowOffsetEstimateMs;
+    const pose = this.botRenderPoseTmp;
+
+    for (const entry of this.remoteRacers.values()) {
+      if (!entry.rig) continue;
+      const isVisible = this.screen !== 'title' && entry.state.raceStatus !== 'retired';
+      entry.rig.group.visible = isVisible;
+      if (!isVisible) continue;
+
+      const latest = entry.state.telemetry;
+      if (latest) {
+        const targetTimeMs = entry.state.connected
+          ? estServerNow - 65
+          : latest.updatedAt;
+        const sampled = interpolateTelemetrySample(
+          entry.prevTelemetry,
+          latest,
+          targetTimeMs
+        );
+        entry.renderedX = sampled.x;
+        entry.renderedY = sampled.y;
+        entry.renderedZ = sampled.z;
+        entry.renderedYaw = sampled.yaw;
+        entry.renderedSpeed = sampled.speed;
+      }
+
+      entry.wheelSpinAngle += (entry.renderedSpeed / 0.34) * dt;
+      pose.x = entry.renderedX;
+      pose.y = entry.renderedY;
+      pose.z = entry.renderedZ;
+      pose.vx = latest?.vx ?? 0;
+      pose.vz = latest?.vz ?? 0;
+      pose.speed = entry.renderedSpeed;
+      pose.yaw = entry.renderedYaw;
+      pose.pitch = 0;
+      pose.roll = 0;
+      pose.suspensionOffset = 0;
+      pose.wheelSpinAngle = entry.wheelSpinAngle;
+      pose.steerAngle = latest?.steerAngle ?? 0;
+
+      this.applyRigTransform(entry.rig, pose, Boolean(latest?.brake));
+      if (entry.flameGroup && entry.flameMat) {
+        const firing = Boolean(latest?.nitroActive && entry.state.connected);
+        entry.flameGroup.visible = firing;
+        if (firing && latest) {
+          entry.flameMat.color.setHex(NITRO_TIERS[latest.nitroStage].colorHex);
+          const flicker = 0.85 + Math.random() * 0.45 + (latest.nitroStage - 1) * 0.25;
+          for (const child of entry.flameGroup.children) {
+            child.scale.set(1, 1, flicker);
+          }
+        }
       }
     }
   }
@@ -2050,6 +2723,7 @@ export class RallyEngine {
 
   private updateChaseCamera(dt: number, pose: CarRenderPose): void {
     const cfg = RALLY_TUNING.camera;
+    const preset = RALLY_TUNING.cameraPresets[this.cameraMode];
     const fwdX = -Math.sin(pose.yaw);
     const fwdZ = -Math.cos(pose.yaw);
 
@@ -2082,13 +2756,24 @@ export class RallyEngine {
     this.smoothedCrestHeight += (rawCrestExtra - this.smoothedCrestHeight) * crestAlpha;
     this.smoothedSlopePitch += (rawLookPitch - this.smoothedSlopePitch) * crestAlpha;
 
-    // Smoothly frame car further back while keeping upper sky, clouds, and birds in view
     const speedFrac = Math.min(1, pose.speed / RALLY_TUNING.maxForwardSpeed);
-    const dynamicDist = cfg.distance + speedFrac * 0.5;
+    const distBoost = this.cameraMode === 'bird' ? 0.65 : this.cameraMode === 'close' ? 0.3 : 0.5;
+    const dynamicDist = preset.distance + speedFrac * distBoost;
 
     let targetCamX = pose.x - travelX * dynamicDist;
     let targetCamZ = pose.z - travelZ * dynamicDist;
-    let targetCamY = pose.y + cfg.height + this.smoothedCrestHeight;
+    let targetCamY = pose.y + preset.height + this.smoothedCrestHeight;
+
+    // Keep camera inside steel bridge headroom cleanly when driving chase/close
+    if (
+      this.track.id === 'ridge_road' &&
+      this.track.bridgeRange &&
+      this.car.currentS >= this.track.bridgeRange.startS - 14 &&
+      this.car.currentS <= this.track.bridgeRange.endS + 14 &&
+      this.cameraMode !== 'bird'
+    ) {
+      targetCamY = Math.min(targetCamY, pose.y + 4.95);
+    }
 
     if (this.world) {
       const groundAtCam = this.world.terrainColliderHeightAt(targetCamX, targetCamZ);
@@ -2096,7 +2781,7 @@ export class RallyEngine {
       if (targetCamY < minAllowedY) {
         targetCamY = minAllowedY;
       }
-      if (groundAtCam > pose.y + cfg.height - 0.5) {
+      if (groundAtCam > pose.y + preset.height - 0.5) {
         targetCamX = (targetCamX + pose.x) * 0.5;
         targetCamZ = (targetCamZ + pose.z) * 0.5;
       }
@@ -2104,9 +2789,9 @@ export class RallyEngine {
 
     _v3A.set(targetCamX, targetCamY, targetCamZ);
     _v3B.set(
-      pose.x + travelX * cfg.lookAheadDist,
-      pose.y + cfg.lookHeightOffset + this.smoothedSlopePitch * 0.3,
-      pose.z + travelZ * cfg.lookAheadDist
+      pose.x + travelX * preset.lookAheadDist,
+      pose.y + preset.lookHeightOffset + this.smoothedSlopePitch * 0.3,
+      pose.z + travelZ * preset.lookAheadDist
     );
 
     // Advance camera smoothly along interpolated pose velocity to eliminate high-speed frame jitter
@@ -2130,7 +2815,7 @@ export class RallyEngine {
           ? 6.2
           : 4.2
       : 0;
-    const targetFov = cfg.fovBase + speedFrac * cfg.fovSpeedBoost + nitroFovBonus;
+    const targetFov = preset.fovBase + speedFrac * cfg.fovSpeedBoost + nitroFovBonus;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-5.5 * dt));
       this.camera.updateProjectionMatrix();
@@ -2266,6 +2951,48 @@ export class RallyEngine {
     ];
   }
 
+  private getMultiplayerRacerProgressInputs(): RacerProgressInput[] {
+    const playerCarName =
+      GLB_CAR_SPEC_BY_ID[this.career.selectedGlbCar]?.label ?? 'Gold Mustang';
+    const items: RacerProgressInput[] = [
+      {
+        id: this.multiplayerLocalUid ?? 'player',
+        name: this.multiplayerLocalName,
+        carName: playerCarName,
+        number: this.multiplayerLocalSlot + 1,
+        isPlayer: true,
+        car: this.car,
+        finishTimeSec: this.car.finished ? this.car.elapsedTime : null,
+      },
+    ];
+
+    for (const entry of this.remoteRacers.values()) {
+      const carProxy = createInitialCarState(this.track);
+      carProxy.x = entry.renderedX;
+      carProxy.y = entry.renderedY;
+      carProxy.z = entry.renderedZ;
+      carProxy.yaw = entry.renderedYaw;
+      carProxy.speed = entry.renderedSpeed;
+      carProxy.currentS = entry.state.telemetry?.currentS ?? 0;
+      carProxy.finished =
+        entry.state.raceStatus === 'finished' || Boolean(entry.state.telemetry?.finished);
+      const carLabel = GLB_CAR_SPEC_BY_ID[entry.state.carId]?.label ?? 'Gold Mustang';
+      items.push({
+        id: entry.state.uid,
+        name: entry.state.connected
+          ? entry.state.displayName
+          : `${entry.state.displayName} (Offline)`,
+        carName: carLabel,
+        number: entry.state.slotIndex + 1,
+        isPlayer: false,
+        car: carProxy,
+        finishTimeSec:
+          entry.state.finishTimeSec ?? entry.state.telemetry?.finishTimeSec ?? null,
+      });
+    }
+    return items;
+  }
+
   private emitHud(): void {
     const countdownVal = Math.ceil(this.countdownTimer);
     const countdownLabel =
@@ -2277,7 +3004,9 @@ export class RallyEngine {
 
     const standingsRes = this.freeRoam
       ? { standings: [], playerPosition: 1 }
-      : computeRaceStandings(this.getRacerProgressInputs());
+      : this.multiplayerActive
+        ? computeRaceStandings(this.getMultiplayerRacerProgressInputs())
+        : computeRaceStandings(this.getRacerProgressInputs());
 
     this.syncCarDomDataset();
 
@@ -2304,12 +3033,19 @@ export class RallyEngine {
       isReversing: this.car.forwardSpeed < -0.5,
       recoverHintVisible: this.car.offRoadFactor > 0.72 || this.car.recoverFlashTimer > 0,
       racePosition: standingsRes.playerPosition,
-      totalRacers: this.freeRoam ? 1 : 1 + this.bots.length,
-      botDifficulty: this.career.botDifficulty,
+      totalRacers: this.freeRoam
+        ? 1
+        : this.multiplayerActive
+          ? Math.max(1, standingsRes.standings.length)
+          : 1 + this.bots.length,
+      botDifficulty: this.multiplayerActive
+        ? this.multiplayerDifficulty
+        : this.career.botDifficulty,
       raceStandings: standingsRes.standings,
       nitro: this.car.nitro,
       nitroActive: this.car.nitroActive,
       nitroStage: this.car.nitroStage,
+      cameraMode: this.cameraMode,
       gamepadConnected: this.gamepadConnected,
       perf: { ...this.perfStats },
     });
@@ -2320,6 +3056,10 @@ export class RallyEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
+    document.removeEventListener('fullscreenchange', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);
@@ -2328,6 +3068,7 @@ export class RallyEngine {
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.clearBotMeshes();
+    this.clearRemoteRacers();
     this.glbLibrary.dispose();
     this.audio.dispose();
     if (this.previewCustomCarTemplate) {

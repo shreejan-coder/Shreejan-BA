@@ -4,12 +4,18 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Coins,
   Compass,
   Lock,
+  LogIn,
+  LogOut,
+  Maximize2,
   Play,
+  RefreshCw,
   Settings,
   ShoppingCart,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -35,6 +41,20 @@ interface WorkshopScreenProps {
   focusedCarId: GlbCarId;
   glbCarStatuses: GlbCarLoadInfo[];
   carErrorDismissed: boolean;
+  authUser: {
+    uid: string;
+    displayName: string;
+    photoUrl?: string | null;
+  } | null;
+  authLoading: boolean;
+  authError: string | null;
+  cloudSaving: boolean;
+  firebaseConfigured: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
+  onDismissAuthError: () => void;
+  onOpenMultiplayer: () => void;
+  onRetryCarModels: () => void;
   onSelectEvent: (eventId: EventId) => void;
   onSelectDifficulty: (difficulty: BotDifficulty) => void;
   onFocusCar: (carId: GlbCarId) => void;
@@ -46,6 +66,8 @@ interface WorkshopScreenProps {
   onStartFreeRoam: (eventId: EventId) => void;
   onToggleMute: () => void;
   onDismissCarErrors: () => void;
+  showFullscreenButton?: boolean;
+  onRequestFullscreen?: () => void;
 }
 
 const STAT_METRICS: {
@@ -63,6 +85,16 @@ export function WorkshopScreen({
   focusedCarId,
   glbCarStatuses,
   carErrorDismissed,
+  authUser,
+  authLoading,
+  authError,
+  cloudSaving,
+  firebaseConfigured,
+  onSignIn,
+  onSignOut,
+  onDismissAuthError,
+  onOpenMultiplayer,
+  onRetryCarModels,
   onSelectEvent,
   onSelectDifficulty,
   onFocusCar,
@@ -74,6 +106,8 @@ export function WorkshopScreen({
   onStartFreeRoam,
   onToggleMute,
   onDismissCarErrors,
+  showFullscreenButton = false,
+  onRequestFullscreen,
 }: WorkshopScreenProps) {
   const [confirmingPurchase, setConfirmingPurchase] = useState(false);
   const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
@@ -125,23 +159,23 @@ export function WorkshopScreen({
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col lg:justify-between overflow-y-auto lg:overflow-hidden">
       {/* Top Dark Gradient Band & Navigation Bar */}
       <header
-        className="w-full px-3 sm:px-5 md:px-6 pt-3 pb-4 flex flex-wrap items-center justify-between gap-3"
+        className="w-full safe-pt safe-px pb-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
         style={{
           background:
             'linear-gradient(180deg, rgba(10, 12, 16, 0.94) 0%, rgba(10, 12, 16, 0.62) 60%, rgba(10, 12, 16, 0) 100%)',
         }}
       >
-        <div className="pointer-events-auto flex flex-wrap items-center gap-2.5 sm:gap-3">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
           <h1
-            className="font-display text-2xl sm:text-3xl md:text-4xl font-extrabold italic tracking-wide text-amber-400 leading-none pr-1 whitespace-nowrap"
+            className="font-display text-xl sm:text-3xl md:text-4xl font-extrabold italic tracking-wide text-amber-400 leading-none pr-1 whitespace-nowrap"
             style={{ textShadow: '0 3px 14px rgba(0, 0, 0, 0.9)' }}
           >
             DRIFT RACE NEPAL
           </h1>
 
-          {/* Garage & Utility Buttons */}
+          {/* Garage, Multiplayer & Utility Buttons */}
           <div
-            className="flex items-center gap-1 rounded border border-zinc-700/80 p-1"
+            className="flex flex-wrap items-center gap-1 rounded border border-zinc-700/80 p-1"
             style={{ backgroundColor: 'rgba(16, 18, 24, 0.88)' }}
           >
             <button
@@ -150,17 +184,28 @@ export function WorkshopScreen({
               onClick={() => onOpenGarage(focusedSpec.id)}
               aria-label="Garage Overview"
               title={`Full Garage (${career.ownedCars.length}/${GLB_CAR_SPECS.length} owned)`}
-              className="inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-zinc-100 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-zinc-100 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer"
             >
               <ShoppingCart className="w-3.5 h-3.5 text-amber-400" />
               <span>Garage</span>
             </button>
             <button
               type="button"
+              data-testid="btn-open-multiplayer"
+              onClick={onOpenMultiplayer}
+              aria-label="Online Multiplayer"
+              title="Host or Join an Online Multiplayer Lobby"
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-amber-200 hover:bg-amber-400 hover:text-zinc-950 transition-colors cursor-pointer"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Multiplayer</span>
+            </button>
+            <button
+              type="button"
               onClick={onToggleMute}
               aria-label={career.muted ? 'Unmute audio' : 'Mute audio'}
               title={career.muted ? 'Unmute audio' : 'Mute audio'}
-              className="p-1.5 rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer"
+              className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer"
             >
               {career.muted ? (
                 <VolumeX className="w-4 h-4 text-rose-400" />
@@ -174,33 +219,126 @@ export function WorkshopScreen({
               onClick={onOpenSettings}
               aria-label="Settings"
               title="Settings, Time of Day & Career Reset"
-              className="p-1.5 rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer"
+              className="min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer"
             >
               <Settings className="w-4 h-4" />
             </button>
+            {showFullscreenButton && onRequestFullscreen && (
+              <button
+                type="button"
+                data-testid="btn-play-fullscreen"
+                onClick={onRequestFullscreen}
+                aria-label="Play Fullscreen"
+                title="Enter Fullscreen Landscape"
+                className="min-h-[38px] inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer"
+              >
+                <Maximize2 className="w-3.5 h-3.5 text-amber-300" />
+                <span>Fullscreen</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Large Prominent Gold Coins Balance */}
-        <div className="flex flex-col items-end gap-1.5">
-          <div
-            data-testid="workshop-coin-balance"
-            className="pointer-events-auto inline-flex items-center gap-2.5 rounded-md border border-amber-400/75 px-4 py-2 shadow-xl whitespace-nowrap"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(24, 26, 34, 0.94) 0%, rgba(12, 14, 18, 0.96) 100%)',
-            }}
-          >
-            <Coins className="w-6 h-6 text-amber-400 shrink-0" />
-            <div className="flex items-baseline gap-1.5 font-mono-tabular">
-              <span className="text-xl sm:text-2xl font-extrabold text-amber-300 leading-none">
-                {career.coins}
-              </span>
-              <span className="text-xs font-bold uppercase tracking-wider text-amber-200/85">
-                Coins
-              </span>
+        {/* Account Sign-In / Profile + Prominent Gold Coins Balance */}
+        <div className="flex flex-col items-end gap-1.5 ml-auto">
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
+            {authUser ? (
+              <div
+                data-testid="account-profile-badge"
+                className="inline-flex items-center gap-2 rounded-md border border-zinc-700/90 px-2.5 py-1.5 text-xs shadow-lg"
+                style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
+              >
+                {authUser.photoUrl ? (
+                  <img
+                    src={authUser.photoUrl}
+                    alt={authUser.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full object-cover border border-amber-400/60 shrink-0"
+                  />
+                ) : (
+                  <span className="w-6 h-6 rounded-full bg-amber-400/20 border border-amber-400/60 text-amber-300 font-bold text-[11px] inline-flex items-center justify-center shrink-0">
+                    {authUser.displayName.charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <div className="hidden sm:flex flex-col leading-tight max-w-[130px]">
+                  <span className="font-bold text-zinc-100 truncate">
+                    {authUser.displayName}
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
+                    <Cloud className="w-2.5 h-2.5" />
+                    {cloudSaving ? 'Saving...' : 'Cloud Sync'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-sign-out"
+                  onClick={onSignOut}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="min-h-[32px] inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 hover:text-amber-300 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden md:inline">Sign Out</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="btn-sign-in"
+                disabled={authLoading}
+                onClick={onSignIn}
+                title={
+                  firebaseConfigured
+                    ? 'Sign in with Google to save progress & play online'
+                    : 'Firebase configuration needed for Google Sign-In'
+                }
+                className="min-h-[42px] inline-flex items-center gap-1.5 rounded-md border border-zinc-600/90 hover:border-amber-400 px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-zinc-100 hover:text-amber-300 shadow-lg transition-colors cursor-pointer disabled:opacity-60"
+                style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
+              >
+                <LogIn className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>{authLoading ? 'Signing In...' : 'Sign Up / Log In'}</span>
+              </button>
+            )}
+
+            <div
+              data-testid="workshop-coin-balance"
+              className="inline-flex items-center gap-2 rounded-md border border-amber-400/75 px-3 sm:px-4 py-1.5 sm:py-2 shadow-xl whitespace-nowrap"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(24, 26, 34, 0.94) 0%, rgba(12, 14, 18, 0.96) 100%)',
+              }}
+            >
+              <Coins className="w-5 h-5 sm:w-6 sm:h-6 text-amber-400 shrink-0" />
+              <div className="flex items-baseline gap-1 font-mono-tabular">
+                <span className="text-lg sm:text-2xl font-extrabold text-amber-300 leading-none">
+                  {career.coins}
+                </span>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-200/85">
+                  Coins
+                </span>
+              </div>
             </div>
           </div>
+
+          {authError && (
+            <div
+              role="alert"
+              data-testid="auth-error-banner"
+              className="pointer-events-auto flex items-start gap-2 rounded border border-amber-500/70 px-3 py-2 text-xs text-amber-100 w-72 max-w-[90vw]"
+              style={{ backgroundColor: 'rgba(38, 26, 10, 0.94)' }}
+            >
+              <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div className="flex-1 min-w-0 leading-snug break-words">{authError}</div>
+              <button
+                type="button"
+                onClick={onDismissAuthError}
+                aria-label="Dismiss auth message"
+                className="p-0.5 rounded hover:bg-amber-800/40 text-amber-200 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {carLoadErrors.length > 0 && !carErrorDismissed && (
             <div
@@ -213,8 +351,16 @@ export function WorkshopScreen({
               <div className="flex-1 min-w-0 leading-snug break-words">
                 <div className="font-semibold text-red-200">Fallback car active</div>
                 <p className="mt-0.5 text-red-100/95">
-                  {carLoadErrors.map((e) => e.error ?? e.fileName).join(' · ')}
+                  {carLoadErrors.map((e) => e.fileName).join(', ')} could not load.
                 </p>
+                <button
+                  type="button"
+                  onClick={onRetryCarModels}
+                  className="mt-1.5 inline-flex items-center gap-1 rounded border border-red-300/60 bg-red-900/60 hover:bg-red-800 px-2 py-0.5 text-[11px] font-semibold text-white cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry Cars</span>
+                </button>
               </div>
               <button
                 type="button"
