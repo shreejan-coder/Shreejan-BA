@@ -449,7 +449,7 @@ export class RallyEngine {
     this.renderer.toneMappingExposure = 1.08;
     this.applyRendererResolution(width, height);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -566,6 +566,7 @@ export class RallyEngine {
       this.trackMarkCount
     );
     this.trackMarkMesh.frustumCulled = false;
+    this.trackMarkMesh.renderOrder = 2;
     this.resetTireTracks();
     this.scene.add(this.trackMarkMesh);
 

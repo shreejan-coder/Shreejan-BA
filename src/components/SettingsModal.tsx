@@ -17,6 +17,7 @@ import {
 import { EVENTS_META, TIME_OF_DAY_OPTIONS } from '../game/career';
 import { GLB_CAR_SPECS } from '../game/glbCarCatalog';
 import type { BotDifficulty, CameraViewId, CareerState, TimeOfDayId } from '../game/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const CAMERA_OPTIONS: { id: CameraViewId; label: string }[] = [
   { id: 'chase', label: 'Chase' },
@@ -291,8 +292,9 @@ export function SettingsModal({
           </div>
         </div>
 
-        {/* Reset Career */}
-        <div className="mt-3 pt-3 border-t border-stone-800">
+        {/* Home Screen Install & Reset Career */}
+        <div className="mt-3 pt-3 border-t border-stone-800 space-y-2">
+          <PWAInstallButton />
           {resetMessage && (
             <div
               data-testid="settings-reset-done"

@@ -1,17 +1,32 @@
 {
+  "id": "/",
   "name": "Drift Race Nepal",
   "short_name": "Drift Nepal",
   "description": "Prepare your rally machine in the garage and race terraced mid-hill stages across Nepal.",
   "start_url": "/",
+  "scope": "/",
   "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#0c0a09",
   "theme_color": "#0c0a09",
   "icons": [
     {
-      "src": "/images/cars/car_1.png",
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

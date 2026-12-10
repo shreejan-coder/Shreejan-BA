@@ -88,6 +88,7 @@ import type {
   HudSnapshot,
   TimeOfDayId,
 } from './game/types';
+import { TouchClickGuard } from './utils/touchGuards';
 
 interface AuthProfile {
   uid: string;
@@ -830,6 +831,129 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       mqCoarse?.removeEventListener?.('change', refreshViewportAndCaps);
       mqLandscape?.removeEventListener?.('change', scheduleResyncAfterRotate);
+    };
+  }, []);
+
+  // Prevent accidental long-press clicks, OS context callouts, and stuck button focus on mobile touch
+  useEffect(() => {
+    const touchGuard = new TouchClickGuard();
+
+    const findInteractiveEl = (target: EventTarget | null): HTMLElement | null => {
+      if (!(target instanceof Element)) return null;
+      return target.closest('button, [role="button"], a') as HTMLElement | null;
+    };
+
+    const getControlKey = (el: HTMLElement | null): string | null => {
+      if (!el) return null;
+      return (
+        el.dataset.testid ||
+        el.getAttribute('aria-label') ||
+        el.textContent?.trim().slice(0, 32) ||
+        el.tagName
+      );
+    };
+
+    const onCapturePointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      const interactive = findInteractiveEl(e.target);
+      touchGuard.onPointerDown({
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        x: e.clientX,
+        y: e.clientY,
+        nowMs: performance.now(),
+        allowLongPress: interactive?.dataset.allowLongpress === 'true',
+        targetControlKey: getControlKey(interactive),
+      });
+    };
+
+    const onCapturePointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      touchGuard.onPointerMove({
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        x: e.clientX,
+        y: e.clientY,
+      });
+    };
+
+    const onCapturePointerEnd = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+      const canceled = e.type === 'pointercancel';
+      const suppressed = touchGuard.onPointerEnd({
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        x: e.clientX,
+        y: e.clientY,
+        nowMs: performance.now(),
+        canceled,
+      });
+      const interactive = findInteractiveEl(e.target);
+      if (interactive) {
+        window.setTimeout(() => {
+          interactive.blur();
+        }, 0);
+      }
+      if (suppressed && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    };
+
+    const onCaptureClick = (e: MouseEvent) => {
+      const interactive = findInteractiveEl(e.target);
+      if (
+        touchGuard.shouldSuppressClick({
+          x: e.clientX,
+          y: e.clientY,
+          nowMs: performance.now(),
+          targetControlKey: getControlKey(interactive),
+        })
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (interactive) {
+          interactive.blur();
+        }
+      }
+    };
+
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return;
+      }
+      e.preventDefault();
+    };
+
+    const onDragStart = (e: DragEvent) => {
+      e.preventDefault();
+    };
+
+    const onWindowBlur = () => {
+      touchGuard.clearAll();
+    };
+
+    document.addEventListener('pointerdown', onCapturePointerDown, true);
+    document.addEventListener('pointermove', onCapturePointerMove, true);
+    document.addEventListener('pointerup', onCapturePointerEnd, true);
+    document.addEventListener('pointercancel', onCapturePointerEnd, true);
+    document.addEventListener('click', onCaptureClick, true);
+    document.addEventListener('contextmenu', onContextMenu, true);
+    document.addEventListener('dragstart', onDragStart, true);
+    window.addEventListener('blur', onWindowBlur);
+
+    return () => {
+      document.removeEventListener('pointerdown', onCapturePointerDown, true);
+      document.removeEventListener('pointermove', onCapturePointerMove, true);
+      document.removeEventListener('pointerup', onCapturePointerEnd, true);
+      document.removeEventListener('pointercancel', onCapturePointerEnd, true);
+      document.removeEventListener('click', onCaptureClick, true);
+      document.removeEventListener('contextmenu', onContextMenu, true);
+      document.removeEventListener('dragstart', onDragStart, true);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, []);
 

@@ -853,18 +853,21 @@ export function WorkshopScreen({
       <div
         className={`flex flex-col gap-1 shrink-0 ${
           compactLandscape
-            ? 'px-2 sm:px-4 pb-1.5 pt-0.5'
+            ? 'px-2 sm:px-4 pb-1 pt-0.5'
             : 'px-3 sm:px-5 md:px-6 pb-4 lg:pb-2.5 pt-3 lg:pt-1'
         }`}
       >
         <div
-          className={`pointer-events-auto max-w-6xl w-full mx-auto rounded-md border border-zinc-700/80 shadow-2xl overflow-x-hidden ${
-            compactLandscape ? 'p-1' : 'p-1.5'
+          className={`pointer-events-auto w-full mx-auto rounded-md border border-zinc-700/80 shadow-2xl overflow-x-hidden ${
+            compactLandscape ? 'max-w-3xl lg:max-w-6xl p-0.5 sm:p-1' : 'max-w-6xl p-1.5'
           }`}
           style={{ backgroundColor: 'rgba(16, 18, 24, 0.9)' }}
         >
           <div
-            className="flex lg:grid lg:grid-cols-7 gap-1.5 overflow-x-auto pb-0.5 lg:pb-0"
+            data-testid="workshop-car-dock-list"
+            className={`flex lg:grid lg:grid-cols-7 overflow-x-auto ${
+              compactLandscape ? 'gap-1 pb-0' : 'gap-1.5 pb-0.5 lg:pb-0'
+            }`}
             role="group"
             aria-label="Player car selection"
           >
@@ -893,8 +896,10 @@ export function WorkshopScreen({
                       onSelectGlbCar(spec.id);
                     }
                   }}
-                  className={`relative shrink-0 lg:shrink text-left rounded border transition-all cursor-pointer overflow-hidden ${
-                    compactLandscape ? 'min-w-[86px] sm:min-w-[102px]' : 'min-w-[122px] lg:min-w-0'
+                  className={`relative text-left rounded border transition-all cursor-pointer overflow-hidden ${
+                    compactLandscape
+                      ? 'flex-none w-[74px] min-w-[74px] max-w-[74px] sm:w-[82px] sm:min-w-[82px] sm:max-w-[82px] lg:flex-initial lg:w-auto lg:min-w-0 lg:max-w-none'
+                      : 'shrink-0 lg:shrink min-w-[122px] lg:min-w-0'
                   } ${
                     focused
                       ? isErr
@@ -912,14 +917,15 @@ export function WorkshopScreen({
                   }}
                 >
                   <div
-                    className={`relative flex items-center justify-center px-1.5 ${
-                      compactLandscape ? 'h-6 pt-0.5' : 'h-14 pt-1'
+                    className={`relative flex items-center justify-center w-full overflow-hidden ${
+                      compactLandscape ? 'h-5 sm:h-6 px-1 pt-0.5' : 'h-14 px-1.5 pt-1'
                     }`}
                   >
                     <img
                       src={spec.thumbnailUrl}
                       alt={spec.label}
-                      className={`h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(0,0,0,0.8)] ${
+                      draggable={false}
+                      className={`max-h-full max-w-full w-auto h-full object-contain pointer-events-none select-none drop-shadow-[0_4px_6px_rgba(0,0,0,0.8)] ${
                         !owned ? 'opacity-80' : ''
                       }`}
                     />
@@ -927,14 +933,20 @@ export function WorkshopScreen({
                       <span
                         data-testid={`workshop-lock-${spec.id}`}
                         aria-label="Locked"
-                        className="absolute top-1 right-1 inline-flex items-center justify-center rounded bg-zinc-950/90 border border-amber-400/75 p-0.5 text-amber-300 shadow"
+                        className={`absolute inline-flex items-center justify-center rounded bg-zinc-950/90 border border-amber-400/75 text-amber-300 shadow ${
+                          compactLandscape ? 'top-0.5 right-0.5 p-[1px]' : 'top-1 right-1 p-0.5'
+                        }`}
                       >
-                        <Lock className="w-2.5 h-2.5" />
+                        <Lock className={compactLandscape ? 'w-2 h-2' : 'w-2.5 h-2.5'} />
                       </span>
                     ) : (
                       equipped && (
-                        <span className="absolute top-1 right-1 inline-flex items-center justify-center rounded bg-amber-400 px-1 py-0.5 text-[9px] font-extrabold uppercase text-zinc-950 shadow">
-                          <Check className="w-2.5 h-2.5" />
+                        <span
+                          className={`absolute inline-flex items-center justify-center rounded bg-amber-400 font-extrabold uppercase text-zinc-950 shadow ${
+                            compactLandscape ? 'top-0.5 right-0.5 px-[2px] py-[1px]' : 'top-1 right-1 px-1 py-0.5'
+                          }`}
+                        >
+                          <Check className={compactLandscape ? 'w-2 h-2' : 'w-2.5 h-2.5'} />
                         </span>
                       )
                     )}
@@ -942,19 +954,19 @@ export function WorkshopScreen({
 
                   <div
                     className={`bg-zinc-950/92 border-t border-white/10 ${
-                      compactLandscape ? 'px-1.5 py-0.5' : 'px-2 py-1'
+                      compactLandscape ? 'px-1 py-[2px]' : 'px-2 py-1'
                     }`}
                   >
                     <div
                       className={`font-display font-extrabold italic tracking-wide text-white truncate leading-tight ${
-                        compactLandscape ? 'text-[10px]' : 'text-xs'
+                        compactLandscape ? 'text-[9px]' : 'text-xs'
                       }`}
                     >
                       {spec.label}
                     </div>
                     <div
-                      className={`flex items-center justify-between gap-1 leading-tight ${
-                        compactLandscape ? 'text-[9px]' : 'text-[10px] mt-0.5'
+                      className={`flex items-center justify-between gap-0.5 leading-tight ${
+                        compactLandscape ? 'text-[8px] mt-[1px]' : 'text-[10px] mt-0.5'
                       }`}
                     >
                       <span className="font-mono-tabular font-semibold text-zinc-300">

@@ -7,6 +7,10 @@ import {
   sampleFreeRoamSegment,
   sampleTrackAtWorld,
 } from './tracks';
+import {
+  evaluateSurfaceBlendAlpha,
+  SURFACE_BLEND_SPAN_M,
+} from './surfaceBlend';
 import { RALLY_TUNING, type SurfaceGripConfig } from './tuning';
 import type { CarState, EventId, InputState, SurfaceType, TrackData, UpgradeId } from './types';
 
@@ -44,16 +48,17 @@ function getBlendedSurfaceConfig(
     else hi = mid;
   }
 
-  const startIdx = Math.max(0, lo - 4);
-  const endIdx = Math.min(samples.length - 2, lo + 4);
+  const startIdx = Math.max(0, lo - 6);
+  const endIdx = Math.min(samples.length - 2, lo + 2);
   for (let i = startIdx; i <= endIdx; i++) {
     const a = samples[i];
     const b = samples[i + 1];
     if (a.surface === b.surface) continue;
     if (a.surface === 'bridge' || b.surface === 'bridge') continue;
-    const seamS = (a.s + b.s) * 0.5;
-    if (Math.abs(s - seamS) <= 7.0) {
-      const alpha = clamp(0.5 + (s - seamS) / 14.0, 0, 1);
+    const seamS = b.s;
+    const endS = Math.min(track.totalLength, seamS + SURFACE_BLEND_SPAN_M);
+    if (s >= seamS && s <= endS) {
+      const alpha = evaluateSurfaceBlendAlpha(s, seamS, endS);
       const cfgA = RALLY_TUNING.surfaces[a.surface];
       const cfgB = RALLY_TUNING.surfaces[b.surface];
       return {

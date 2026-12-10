@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Flame } from 'lucide-react';
@@ -18,6 +19,14 @@ interface TouchControlsOverlayProps {
   nitroActive: boolean;
   onChangeInputs: (inputs: MergedTouchInputs) => void;
 }
+
+const CONTROL_BUTTON_STYLE: CSSProperties = {
+  touchAction: 'none',
+  WebkitTouchCallout: 'none',
+  WebkitUserSelect: 'none',
+  userSelect: 'none',
+  WebkitTapHighlightColor: 'transparent',
+};
 
 export function TouchControlsOverlay({
   visible,
@@ -48,30 +57,41 @@ export function TouchControlsOverlay({
     });
   }, [onChangeInputs]);
 
-  const releaseAll = useCallback(() => {
-    if (trackerRef.current.getActiveCount() === 0) return;
+  const releaseAll = useCallback((forceFlush = false) => {
+    const hadActive = trackerRef.current.getActiveCount() > 0;
     trackerRef.current.releaseAll();
-    flushInputs();
+    if (hadActive || forceFlush) {
+      flushInputs();
+    }
   }, [flushInputs]);
 
   useEffect(() => {
     if (!visible) {
-      releaseAll();
+      releaseAll(true);
     }
   }, [visible, releaseAll]);
 
   useEffect(() => {
-    const onBlur = () => releaseAll();
+    const onBlur = () => releaseAll(true);
     const onVis = () => {
-      if (document.hidden) releaseAll();
+      if (document.hidden) releaseAll(true);
+    };
+    const onWindowPointerEnd = (e: PointerEvent) => {
+      if (trackerRef.current.releasePointer(e.pointerId)) {
+        flushInputs();
+      }
     };
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pointerup', onWindowPointerEnd, true);
+    window.addEventListener('pointercancel', onWindowPointerEnd, true);
     return () => {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pointerup', onWindowPointerEnd, true);
+      window.removeEventListener('pointercancel', onWindowPointerEnd, true);
     };
-  }, [releaseAll]);
+  }, [releaseAll, flushInputs]);
 
   if (!visible) return null;
 
@@ -86,6 +106,7 @@ export function TouchControlsOverlay({
     } catch {
       // Ignore capture unavailability
     }
+    e.currentTarget.blur();
   };
 
   const handleActionDown = (action: Exclude<TouchActionType, 'steer'>) => (
@@ -107,7 +128,11 @@ export function TouchControlsOverlay({
     <div
       data-testid="touch-controls-overlay"
       className="fixed inset-0 z-10 pointer-events-none select-none"
-      style={{ WebkitUserSelect: 'none', userSelect: 'none' }}
+      style={{
+        WebkitUserSelect: 'none',
+        userSelect: 'none',
+        WebkitTouchCallout: 'none',
+      }}
     >
       {/* Lower-Left Steering: Left & Right Arrow Buttons Only */}
       <div
@@ -121,16 +146,19 @@ export function TouchControlsOverlay({
         <button
           type="button"
           tabIndex={-1}
+          data-allow-longpress="true"
           data-testid="touch-btn-steer-left"
           aria-label="Steer Left"
           onPointerDown={handleActionDown('steer_left')}
           onPointerUp={handlePointerRelease}
           onPointerCancel={handlePointerRelease}
+          onLostPointerCapture={handlePointerRelease}
+          onDragStart={(e) => e.preventDefault()}
           onContextMenu={(e) => e.preventDefault()}
           className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
             activeButtons.left ? 'scale-90 brightness-90' : 'scale-100'
           }`}
-          style={{ touchAction: 'none' }}
+          style={CONTROL_BUTTON_STYLE}
         >
           <img
             src="/assets/controls/steer_left.png"
@@ -143,16 +171,19 @@ export function TouchControlsOverlay({
         <button
           type="button"
           tabIndex={-1}
+          data-allow-longpress="true"
           data-testid="touch-btn-steer-right"
           aria-label="Steer Right"
           onPointerDown={handleActionDown('steer_right')}
           onPointerUp={handlePointerRelease}
           onPointerCancel={handlePointerRelease}
+          onLostPointerCapture={handlePointerRelease}
+          onDragStart={(e) => e.preventDefault()}
           onContextMenu={(e) => e.preventDefault()}
           className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
             activeButtons.right ? 'scale-90 brightness-90' : 'scale-100'
           }`}
-          style={{ touchAction: 'none' }}
+          style={CONTROL_BUTTON_STYLE}
         >
           <img
             src="/assets/controls/steer_right.png"
@@ -177,11 +208,14 @@ export function TouchControlsOverlay({
           <button
             type="button"
             tabIndex={-1}
+            data-allow-longpress="true"
             data-testid="touch-btn-nitro"
             aria-label="Activate Nitro Boost"
             onPointerDown={handleActionDown('nitro')}
             onPointerUp={handlePointerRelease}
             onPointerCancel={handlePointerRelease}
+            onLostPointerCapture={handlePointerRelease}
+            onDragStart={(e) => e.preventDefault()}
             onContextMenu={(e) => e.preventDefault()}
             className={`w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] rounded-full border-[3px] flex flex-col items-center justify-center font-display text-[10px] font-extrabold italic tracking-wider uppercase shadow-xl transition-transform duration-75 cursor-pointer focus:outline-none ${
               nitroActive || activeButtons.nitro
@@ -191,7 +225,7 @@ export function TouchControlsOverlay({
                   : 'border-[#96a392]/70 text-zinc-400'
             }`}
             style={{
-              touchAction: 'none',
+              ...CONTROL_BUTTON_STYLE,
               backgroundColor:
                 nitroActive || activeButtons.nitro
                   ? undefined
@@ -205,16 +239,19 @@ export function TouchControlsOverlay({
           <button
             type="button"
             tabIndex={-1}
+            data-allow-longpress="true"
             data-testid="touch-btn-handbrake"
             aria-label="Handbrake Drift"
             onPointerDown={handleActionDown('handbrake')}
             onPointerUp={handlePointerRelease}
             onPointerCancel={handlePointerRelease}
+            onLostPointerCapture={handlePointerRelease}
+            onDragStart={(e) => e.preventDefault()}
             onContextMenu={(e) => e.preventDefault()}
             className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
               activeButtons.handbrake ? 'scale-90 brightness-90' : 'scale-100'
             }`}
-            style={{ touchAction: 'none' }}
+            style={CONTROL_BUTTON_STYLE}
           >
             <img
               src="/assets/controls/btn_drift.png"
@@ -230,16 +267,19 @@ export function TouchControlsOverlay({
           <button
             type="button"
             tabIndex={-1}
+            data-allow-longpress="true"
             data-testid="touch-btn-brake"
             aria-label="Brake or Reverse"
             onPointerDown={handleActionDown('brake')}
             onPointerUp={handlePointerRelease}
             onPointerCancel={handlePointerRelease}
+            onLostPointerCapture={handlePointerRelease}
+            onDragStart={(e) => e.preventDefault()}
             onContextMenu={(e) => e.preventDefault()}
             className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
               activeButtons.brake ? 'scale-95 brightness-90 opacity-90' : 'scale-100'
             }`}
-            style={{ touchAction: 'none' }}
+            style={CONTROL_BUTTON_STYLE}
           >
             <img
               src="/assets/controls/pedal_brake.png"
@@ -252,16 +292,19 @@ export function TouchControlsOverlay({
           <button
             type="button"
             tabIndex={-1}
+            data-allow-longpress="true"
             data-testid="touch-btn-throttle"
             aria-label="Accelerate Gas"
             onPointerDown={handleActionDown('throttle')}
             onPointerUp={handlePointerRelease}
             onPointerCancel={handlePointerRelease}
+            onLostPointerCapture={handlePointerRelease}
+            onDragStart={(e) => e.preventDefault()}
             onContextMenu={(e) => e.preventDefault()}
             className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
               activeButtons.throttle ? 'scale-95 brightness-90 opacity-90' : 'scale-100'
             }`}
-            style={{ touchAction: 'none' }}
+            style={CONTROL_BUTTON_STYLE}
           >
             <img
               src="/assets/controls/pedal_gas.png"

@@ -33,6 +33,13 @@ import {
   getSegmentData,
   STAGE_EVENT_IDS,
 } from './tracks';
+import {
+  collectSurfaceTransitions,
+  smoothstep01,
+  SURFACE_BLEND_LEAD_IN_M,
+  SURFACE_BLEND_SPAN_M,
+  SURFACE_BLEND_STEPS,
+} from './surfaceBlend';
 import type { CareerState, EventId, TrackData, TrackSample } from './types';
 
 export interface SkyAnimationOptions {
@@ -289,7 +296,7 @@ export function buildHighlandsWorld(
     root.add(mesh);
   });
 
-  // 1b. Feathered 14m Surface Seam Blend Strips across paved/wet/gravel/mud transitions
+  // 1b. Seam-anchored 16m smoothstep gradient overlays across paved/wet/gravel transitions
   {
     const getBucketKey = (seg: TrackData, surf: TrackSample['surface']): keyof typeof roadMaterials => {
       if (surf === 'dry_pavement' || surf === 'wet_pavement' || surf === 'bridge') return surf;
@@ -305,8 +312,8 @@ export function buildHighlandsWorld(
         m.transparent = true;
         m.depthWrite = false;
         m.polygonOffset = true;
-        m.polygonOffsetFactor = -2;
-        m.polygonOffsetUnits = -2;
+        m.polygonOffsetFactor = -4;
+        m.polygonOffsetUnits = -4;
         m.onBeforeCompile = (shader) => {
           shader.vertexShader = shader.vertexShader
             .replace(
@@ -339,78 +346,88 @@ export function buildHighlandsWorld(
       bridge: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
     };
 
-    const pushBlendStrip = (
+    const pushBlendQuad = (
+      bucket: (typeof transBuckets)[keyof typeof roadMaterials],
+      sa: TrackSample,
+      sb: TrackSample,
+      a0: number,
+      a1: number
+    ) => {
+      const ha = sa.width * 0.5;
+      const hb = sb.width * 0.5;
+      const yLa = getRoadSurfaceY(sa, -ha) + 0.029;
+      const yRa = getRoadSurfaceY(sa, ha) + 0.029;
+      const yLb = getRoadSurfaceY(sb, -hb) + 0.029;
+      const yRb = getRoadSurfaceY(sb, hb) + 0.029;
+
+      bucket.pos.push(
+        sa.point.x - sa.right.x * ha,
+        yLa,
+        sa.point.z - sa.right.z * ha,
+        sa.point.x + sa.right.x * ha,
+        yRa,
+        sa.point.z + sa.right.z * ha,
+        sb.point.x - sb.right.x * hb,
+        yLb,
+        sb.point.z - sb.right.z * hb,
+        sb.point.x + sb.right.x * hb,
+        yRb,
+        sb.point.z + sb.right.z * hb
+      );
+      const va = sa.s / 14;
+      const vb = sb.s / 14;
+      bucket.uv.push(0, va, 1, va, 0, vb, 1, vb);
+      bucket.alpha.push(a0, a0, a1, a1);
+      const v = bucket.cursor;
+      bucket.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      bucket.cursor += 4;
+    };
+
+    const pushOutgoingGradientStrip = (
       seg: TrackData,
       bucketKey: keyof typeof roadMaterials,
-      sStart: number,
-      sEnd: number,
-      alphaStart: number,
-      alphaEnd: number
+      seamS: number,
+      endS: number
     ) => {
-      if (sEnd <= sStart + 0.5) return;
+      if (endS <= seamS + 0.5) return;
       const bucket = transBuckets[bucketKey];
-      const steps = 7;
+
+      // Tiny full-opacity collar across seamS guarantees zero sub-pixel gap right where base buckets swap
+      const leadStart = Math.max(0, seamS - SURFACE_BLEND_LEAD_IN_M);
+      if (seamS - leadStart > 0.02) {
+        pushBlendQuad(
+          bucket,
+          getSampleAtS(seg, leadStart),
+          getSampleAtS(seg, seamS),
+          1.0,
+          1.0
+        );
+      }
+
+      const steps = SURFACE_BLEND_STEPS;
       for (let st = 0; st < steps; st++) {
         const t0 = st / steps;
         const t1 = (st + 1) / steps;
-        const sa = getSampleAtS(seg, sStart + (sEnd - sStart) * t0);
-        const sb = getSampleAtS(seg, sStart + (sEnd - sStart) * t1);
-        const ha = sa.width * 0.5;
-        const hb = sb.width * 0.5;
-        const yLa = getRoadSurfaceY(sa, -ha) + 0.032;
-        const yRa = getRoadSurfaceY(sa, ha) + 0.032;
-        const yLb = getRoadSurfaceY(sb, -hb) + 0.032;
-        const yRb = getRoadSurfaceY(sb, hb) + 0.032;
-        const a0 = alphaStart + (alphaEnd - alphaStart) * t0;
-        const a1 = alphaStart + (alphaEnd - alphaStart) * t1;
-
-        bucket.pos.push(
-          sa.point.x - sa.right.x * ha,
-          yLa,
-          sa.point.z - sa.right.z * ha,
-          sa.point.x + sa.right.x * ha,
-          yRa,
-          sa.point.z + sa.right.z * ha,
-          sb.point.x - sb.right.x * hb,
-          yLb,
-          sb.point.z - sb.right.z * hb,
-          sb.point.x + sb.right.x * hb,
-          yRb,
-          sb.point.z + sb.right.z * hb
-        );
-        const va = sa.s / 14;
-        const vb = sb.s / 14;
-        bucket.uv.push(0, va, 1, va, 0, vb, 1, vb);
-        bucket.alpha.push(a0, a0, a1, a1);
-        const v = bucket.cursor;
-        bucket.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
-        bucket.cursor += 4;
+        const sa = getSampleAtS(seg, seamS + (endS - seamS) * t0);
+        const sb = getSampleAtS(seg, seamS + (endS - seamS) * t1);
+        const a0 = 1.0 - smoothstep01(t0);
+        const a1 = 1.0 - smoothstep01(t1);
+        pushBlendQuad(bucket, sa, sb, a0, a1);
       }
     };
 
     for (const seg of allSegments) {
-      for (let i = 0; i < seg.samples.length - 1; i++) {
-        const a = seg.samples[i];
-        const b = seg.samples[i + 1];
-        if (a.surface === b.surface) continue;
-        if (a.surface === 'bridge' || b.surface === 'bridge') continue;
-        const seamS = (a.s + b.s) * 0.5;
-        // Fade incoming surface in before seam, outgoing surface out after seam
-        pushBlendStrip(
+      const transitions = collectSurfaceTransitions(
+        seg.samples,
+        seg.totalLength,
+        SURFACE_BLEND_SPAN_M
+      );
+      for (const tr of transitions) {
+        pushOutgoingGradientStrip(
           seg,
-          getBucketKey(seg, b.surface),
-          Math.max(0, seamS - 7),
-          seamS,
-          0.0,
-          0.95
-        );
-        pushBlendStrip(
-          seg,
-          getBucketKey(seg, a.surface),
-          seamS,
-          Math.min(seg.totalLength, seamS + 7),
-          0.95,
-          0.0
+          getBucketKey(seg, tr.fromSurface),
+          tr.seamS,
+          tr.endS
         );
       }
     }
@@ -427,6 +444,7 @@ export function buildHighlandsWorld(
       disposables.push(geo);
       const m = new THREE.Mesh(geo, getTransMat(key));
       m.receiveShadow = true;
+      m.renderOrder = 1;
       root.add(m);
     });
   }
