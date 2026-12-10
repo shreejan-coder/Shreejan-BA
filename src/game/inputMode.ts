@@ -61,50 +61,174 @@ export function shouldRequireLandscape(params: {
   return height > width;
 }
 
+export function shouldUseCompactWorkshopLandscape(params: {
+  width: number;
+  height: number;
+}): boolean {
+  const { width, height } = params;
+  if (width <= 0 || height <= 0 || width <= height) {
+    return false;
+  }
+  // Phones and short browser-chrome landscape viewports sit below desktop `lg` width or 560px height
+  return height <= 560 || width < 1024;
+}
+
 export function readViewportSize(): { width: number; height: number } {
   if (typeof window === 'undefined') {
     return { width: 1280, height: 720 };
   }
   const vv = window.visualViewport;
-  const width = Math.round(vv?.width || window.innerWidth || document.documentElement.clientWidth || 0);
-  const height = Math.round(vv?.height || window.innerHeight || document.documentElement.clientHeight || 0);
+  const useVv = vv && Math.abs((vv.scale || 1) - 1) < 0.05;
+  const width = Math.round(
+    (useVv ? vv.width : 0) ||
+      window.innerWidth ||
+      document.documentElement.clientWidth ||
+      0
+  );
+  const height = Math.round(
+    (useVv ? vv.height : 0) ||
+      window.innerHeight ||
+      document.documentElement.clientHeight ||
+      0
+  );
   return { width, height };
+}
+
+type FullscreenDocument = Document & {
+  webkitFullscreenElement?: Element | null;
+  mozFullScreenElement?: Element | null;
+  msFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  mozFullScreenEnabled?: boolean;
+  webkitExitFullscreen?: () => Promise<void> | void;
+  mozCancelFullScreen?: () => Promise<void> | void;
+  msExitFullscreen?: () => Promise<void> | void;
+};
+
+type FullscreenElement = HTMLElement & {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+  mozRequestFullScreen?: () => Promise<void> | void;
+  msRequestFullscreen?: () => Promise<void> | void;
+};
+
+export function isIphoneBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /iPhone|iPod/i.test(ua);
+}
+
+export function isStandaloneAppMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & { standalone?: boolean };
+  if (nav.standalone === true) return true;
+  if (typeof window.matchMedia === 'function') {
+    if (window.matchMedia('(display-mode: standalone)').matches) {
+      return true;
+    }
+    if (
+      window.matchMedia('(display-mode: fullscreen)').matches &&
+      !isFullscreenActive()
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isFullscreenActive(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as FullscreenDocument;
+  return Boolean(
+    doc.fullscreenElement ||
+      doc.webkitFullscreenElement ||
+      doc.mozFullScreenElement ||
+      doc.msFullscreenElement
+  );
+}
+
+export function isFullscreenSupported(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as FullscreenDocument;
+  if (
+    doc.fullscreenEnabled === false &&
+    doc.webkitFullscreenEnabled !== true &&
+    doc.mozFullScreenEnabled !== true
+  ) {
+    return false;
+  }
+  const candidates = [document.documentElement, document.body] as Array<
+    FullscreenElement | null | undefined
+  >;
+  return candidates.some(
+    (el) =>
+      Boolean(el) &&
+      (typeof el?.requestFullscreen === 'function' ||
+        typeof el?.webkitRequestFullscreen === 'function' ||
+        typeof el?.mozRequestFullScreen === 'function' ||
+        typeof el?.msRequestFullscreen === 'function')
+  );
 }
 
 export interface FullscreenAttemptResult {
   fullscreenGranted: boolean;
   orientationLocked: boolean;
+  supported: boolean;
 }
 
-export async function tryEnterLandscapeFullscreen(): Promise<FullscreenAttemptResult> {
-  let fullscreenGranted = false;
+export async function tryEnterLandscapeFullscreen(
+  preferredElement?: HTMLElement | null
+): Promise<FullscreenAttemptResult> {
+  let fullscreenGranted = isFullscreenActive();
   let orientationLocked = false;
+  const supported = isFullscreenSupported();
 
-  if (typeof document !== 'undefined') {
-    const rootEl = document.documentElement as HTMLElement & {
-      webkitRequestFullscreen?: () => Promise<void> | void;
-    };
-    const isAlreadyFullscreen = Boolean(
-      document.fullscreenElement ||
-        (document as Document & { webkitFullscreenElement?: Element | null })
-          .webkitFullscreenElement
-    );
-
-    if (isAlreadyFullscreen) {
-      fullscreenGranted = true;
-    } else if (typeof rootEl?.requestFullscreen === 'function') {
-      try {
-        await rootEl.requestFullscreen();
-        fullscreenGranted = true;
-      } catch {
-        fullscreenGranted = false;
+  if (!fullscreenGranted && typeof document !== 'undefined') {
+    const seen = new Set<HTMLElement>();
+    const targets: FullscreenElement[] = [];
+    for (const candidate of [
+      preferredElement,
+      document.documentElement,
+      document.body,
+    ]) {
+      if (candidate && !seen.has(candidate)) {
+        seen.add(candidate);
+        targets.push(candidate as FullscreenElement);
       }
-    } else if (typeof rootEl?.webkitRequestFullscreen === 'function') {
+    }
+
+    for (const target of targets) {
       try {
-        await Promise.resolve(rootEl.webkitRequestFullscreen());
-        fullscreenGranted = true;
+        if (typeof target.requestFullscreen === 'function') {
+          await target.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+          fullscreenGranted = isFullscreenActive();
+          if (fullscreenGranted) break;
+        }
+        if (typeof target.webkitRequestFullscreen === 'function') {
+          await Promise.resolve(target.webkitRequestFullscreen());
+          if (!isFullscreenActive()) {
+            await new Promise((r) => setTimeout(r, 120));
+          }
+          fullscreenGranted = isFullscreenActive();
+          if (fullscreenGranted) break;
+        }
+        if (typeof target.mozRequestFullScreen === 'function') {
+          await Promise.resolve(target.mozRequestFullScreen());
+          if (!isFullscreenActive()) {
+            await new Promise((r) => setTimeout(r, 120));
+          }
+          fullscreenGranted = isFullscreenActive();
+          if (fullscreenGranted) break;
+        }
+        if (typeof target.msRequestFullscreen === 'function') {
+          await Promise.resolve(target.msRequestFullscreen());
+          if (!isFullscreenActive()) {
+            await new Promise((r) => setTimeout(r, 120));
+          }
+          fullscreenGranted = isFullscreenActive();
+          if (fullscreenGranted) break;
+        }
       } catch {
-        fullscreenGranted = false;
+        fullscreenGranted = isFullscreenActive();
       }
     }
   }
@@ -123,7 +247,46 @@ export async function tryEnterLandscapeFullscreen(): Promise<FullscreenAttemptRe
     }
   }
 
-  return { fullscreenGranted, orientationLocked };
+  return { fullscreenGranted, orientationLocked, supported };
+}
+
+export async function exitLandscapeFullscreen(): Promise<void> {
+  if (typeof document !== 'undefined') {
+    const doc = document as FullscreenDocument;
+    try {
+      if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') {
+        await doc.exitFullscreen();
+      } else if (
+        doc.webkitFullscreenElement &&
+        typeof doc.webkitExitFullscreen === 'function'
+      ) {
+        await Promise.resolve(doc.webkitExitFullscreen());
+      } else if (
+        doc.mozFullScreenElement &&
+        typeof doc.mozCancelFullScreen === 'function'
+      ) {
+        await Promise.resolve(doc.mozCancelFullScreen());
+      } else if (
+        doc.msFullscreenElement &&
+        typeof doc.msExitFullscreen === 'function'
+      ) {
+        await Promise.resolve(doc.msExitFullscreen());
+      }
+    } catch {
+      // Ignore exit errors
+    }
+  }
+
+  if (typeof screen !== 'undefined') {
+    const orientation = screen.orientation as ScreenOrientation & {
+      unlock?: () => void;
+    };
+    try {
+      orientation?.unlock?.();
+    } catch {
+      // Ignore unlock errors
+    }
+  }
 }
 
 export function shouldShowTouchControls(params: {

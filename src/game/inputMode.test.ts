@@ -5,6 +5,7 @@ import {
   MultiTouchInputState,
   shouldRequireLandscape,
   shouldShowTouchControls,
+  shouldUseCompactWorkshopLandscape,
   type DeviceCapabilities,
 } from './inputMode';
 
@@ -72,6 +73,19 @@ test('shouldRequireLandscape activates only on mobile/touch portrait viewports',
     }),
     false
   );
+});
+
+test('shouldUseCompactWorkshopLandscape activates on phone/short landscape viewports only', () => {
+  // iPhone Safari landscape with browser tabs bar
+  assert.equal(shouldUseCompactWorkshopLandscape({ width: 844, height: 320 }), true);
+  // Standard phone landscape
+  assert.equal(shouldUseCompactWorkshopLandscape({ width: 844, height: 390 }), true);
+  assert.equal(shouldUseCompactWorkshopLandscape({ width: 667, height: 375 }), true);
+  // Portrait viewports never use compact landscape
+  assert.equal(shouldUseCompactWorkshopLandscape({ width: 390, height: 844 }), false);
+  // Standard desktop & full iPad landscape stay on full desktop workshop layout
+  assert.equal(shouldUseCompactWorkshopLandscape({ width: 1024, height: 768 }), false);
+  assert.equal(shouldUseCompactWorkshopLandscape({ width: 1440, height: 900 }), false);
 });
 
 test('shouldShowTouchControls hides touch on desktop mouse/keyboard and active gamepad', () => {

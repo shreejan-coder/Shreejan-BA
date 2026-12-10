@@ -43,10 +43,15 @@ import {
 } from './game/glbCarCatalog';
 import {
   detectDeviceCapabilities,
+  exitLandscapeFullscreen,
+  isFullscreenActive,
+  isIphoneBrowser,
   isMobileTouchDevice,
+  isStandaloneAppMode,
   readViewportSize,
   shouldRequireLandscape,
   shouldShowTouchControls,
+  shouldUseCompactWorkshopLandscape,
   tryEnterLandscapeFullscreen,
   type DeviceCapabilities,
   type InputSourceKind,
@@ -209,6 +214,7 @@ export default function App() {
     useState<MultiplayerResultsSummary | null>(null);
 
   // Responsive / Capability Touch Detection & Orientation State
+  const appShellRef = useRef<HTMLElement | null>(null);
   const [deviceCapabilities, setDeviceCapabilities] = useState<DeviceCapabilities>(
     () => detectDeviceCapabilities()
   );
@@ -216,9 +222,8 @@ export default function App() {
     () => readViewportSize()
   );
   const [pausedByOrientation, setPausedByOrientation] = useState(false);
-  const [fullscreenActive, setFullscreenActive] = useState(() =>
-    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
-  );
+  const [fullscreenActive, setFullscreenActive] = useState(() => isFullscreenActive());
+  const [standaloneMode, setStandaloneMode] = useState(() => isStandaloneAppMode());
   const [orientationHint, setOrientationHint] = useState<string | null>(null);
   const [lastInputSource, setLastInputSource] = useState<InputSourceKind>(() => {
     const caps = detectDeviceCapabilities();
@@ -750,14 +755,40 @@ export default function App() {
 
   // Monitor capability, viewport size, orientation & input mode changes
   useEffect(() => {
+    let settleTimers: number[] = [];
+    const clearSettleTimers = () => {
+      for (const id of settleTimers) {
+        window.clearTimeout(id);
+      }
+      settleTimers = [];
+    };
+
     const refreshViewportAndCaps = () => {
       setDeviceCapabilities(detectDeviceCapabilities());
       setViewportSize(readViewportSize());
-      setFullscreenActive(Boolean(document.fullscreenElement));
+      setFullscreenActive(isFullscreenActive());
+      setStandaloneMode(isStandaloneAppMode());
+      engineRef.current?.forceResize();
     };
-    const mq =
+
+    // iOS Safari and Android Chrome update innerWidth/innerHeight asynchronously after orientationchange/fullscreenchange
+    const scheduleResyncAfterRotate = () => {
+      refreshViewportAndCaps();
+      clearSettleTimers();
+      settleTimers = [80, 240, 480].map((delay) =>
+        window.setTimeout(() => {
+          refreshViewportAndCaps();
+        }, delay)
+      );
+    };
+
+    const mqCoarse =
       typeof window.matchMedia === 'function'
         ? window.matchMedia('(pointer: coarse)')
+        : null;
+    const mqLandscape =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(orientation: landscape)')
         : null;
 
     const onPointerDown = (e: PointerEvent) => {
@@ -778,20 +809,27 @@ export default function App() {
     };
 
     window.addEventListener('resize', refreshViewportAndCaps);
-    window.addEventListener('orientationchange', refreshViewportAndCaps);
+    window.addEventListener('orientationchange', scheduleResyncAfterRotate);
     window.visualViewport?.addEventListener('resize', refreshViewportAndCaps);
-    document.addEventListener('fullscreenchange', refreshViewportAndCaps);
+    document.addEventListener('fullscreenchange', scheduleResyncAfterRotate);
+    document.addEventListener('webkitfullscreenchange', scheduleResyncAfterRotate);
+    document.addEventListener('mozfullscreenchange', scheduleResyncAfterRotate);
     window.addEventListener('pointerdown', onPointerDown, { passive: true });
     window.addEventListener('keydown', onKeyDown, { passive: true });
-    mq?.addEventListener?.('change', refreshViewportAndCaps);
+    mqCoarse?.addEventListener?.('change', refreshViewportAndCaps);
+    mqLandscape?.addEventListener?.('change', scheduleResyncAfterRotate);
     return () => {
+      clearSettleTimers();
       window.removeEventListener('resize', refreshViewportAndCaps);
-      window.removeEventListener('orientationchange', refreshViewportAndCaps);
+      window.removeEventListener('orientationchange', scheduleResyncAfterRotate);
       window.visualViewport?.removeEventListener('resize', refreshViewportAndCaps);
-      document.removeEventListener('fullscreenchange', refreshViewportAndCaps);
+      document.removeEventListener('fullscreenchange', scheduleResyncAfterRotate);
+      document.removeEventListener('webkitfullscreenchange', scheduleResyncAfterRotate);
+      document.removeEventListener('mozfullscreenchange', scheduleResyncAfterRotate);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
-      mq?.removeEventListener?.('change', refreshViewportAndCaps);
+      mqCoarse?.removeEventListener?.('change', refreshViewportAndCaps);
+      mqLandscape?.removeEventListener?.('change', scheduleResyncAfterRotate);
     };
   }, []);
 
@@ -1285,11 +1323,48 @@ export default function App() {
     }
   }, []);
 
-  const handleEnterFullscreen = useCallback(async (showFallbackHint: boolean) => {
-    const res = await tryEnterLandscapeFullscreen();
+  const handleToggleFullscreen = useCallback(async (showFallbackHint: boolean) => {
+    if (isFullscreenActive()) {
+      await exitLandscapeFullscreen();
+      setFullscreenActive(isFullscreenActive());
+      setOrientationHint(null);
+      engineRef.current?.forceResize();
+      return;
+    }
+
+    const res = await tryEnterLandscapeFullscreen(appShellRef.current);
     setFullscreenActive(res.fullscreenGranted);
-    if (showFallbackHint && !res.fullscreenGranted && !res.orientationLocked) {
-      setOrientationHint('Rotate your phone sideways if fullscreen is unavailable.');
+    engineRef.current?.forceResize();
+    if (res.fullscreenGranted) {
+      setOrientationHint(null);
+      return;
+    }
+
+    // Attempt subtle Safari scroll nudge cleanly before giving accurate fallback guidance
+    if (isIphoneBrowser()) {
+      try {
+        window.scrollTo(0, 1);
+      } catch {
+        // Ignore
+      }
+    }
+
+    if (showFallbackHint) {
+      const vp = readViewportSize();
+      const inLandscape = vp.width > vp.height;
+      if (isIphoneBrowser() || !res.supported) {
+        setOrientationHint(
+          'iPhone Safari does not allow tab fullscreen. Tap Share -> Add to Home Screen to launch fullscreen.'
+        );
+      } else if (inLandscape) {
+        setOrientationHint(
+          'Fullscreen was blocked by your browser or embed window.'
+        );
+      } else {
+        setOrientationHint(
+          'Rotate your phone sideways for fullscreen landscape view.'
+        );
+      }
     }
   }, []);
 
@@ -1299,8 +1374,8 @@ export default function App() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      if (isMobileTouchDevice(deviceCapabilities)) {
-        void handleEnterFullscreen(false);
+      if (isMobileTouchDevice(deviceCapabilities) && !isFullscreenActive()) {
+        void handleToggleFullscreen(false);
       }
       setGarageOpen(false);
       setSettingsOpen(false);
@@ -1311,7 +1386,7 @@ export default function App() {
       updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startStage(eventId);
     },
-    [deviceCapabilities, handleEnterFullscreen, updateAndSaveCareer]
+    [deviceCapabilities, handleToggleFullscreen, updateAndSaveCareer]
   );
 
   const handleStartFreeRoam = useCallback(
@@ -1320,8 +1395,8 @@ export default function App() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
-      if (isMobileTouchDevice(deviceCapabilities)) {
-        void handleEnterFullscreen(false);
+      if (isMobileTouchDevice(deviceCapabilities) && !isFullscreenActive()) {
+        void handleToggleFullscreen(false);
       }
       setGarageOpen(false);
       setSettingsOpen(false);
@@ -1332,7 +1407,7 @@ export default function App() {
       updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startFreeRoam(eventId);
     },
-    [deviceCapabilities, handleEnterFullscreen, updateAndSaveCareer]
+    [deviceCapabilities, handleToggleFullscreen, updateAndSaveCareer]
   );
 
   const handleStartNearbyStage = useCallback(() => {
@@ -1502,6 +1577,8 @@ export default function App() {
   const carLoadErrors = glbCarStatuses.filter((s) => s.status === 'error');
   const multiplayerActive = Boolean(activeMpRunIdRef.current);
   const mobileTouchDevice = isMobileTouchDevice(deviceCapabilities);
+  const compactWorkshopLandscape = shouldUseCompactWorkshopLandscape(viewportSize);
+  const showFullscreenControl = mobileTouchDevice && !standaloneMode;
   const touchControlsVisible =
     screen === 'playing' &&
     !requiresLandscape &&
@@ -1512,7 +1589,10 @@ export default function App() {
     });
 
   return (
-    <main className="relative w-full h-full overflow-hidden bg-stone-950 select-none">
+    <main
+      ref={appShellRef}
+      className="relative w-full h-full overflow-hidden bg-stone-950 select-none"
+    >
       {/* Isolated WebGL canvas container */}
       <div
         ref={canvasMountRef}
@@ -1531,8 +1611,10 @@ export default function App() {
           authError={authError}
           cloudSaving={cloudSaving}
           firebaseConfigured={firebaseAvailability.configured}
-          showFullscreenButton={mobileTouchDevice && !fullscreenActive}
-          onRequestFullscreen={() => void handleEnterFullscreen(true)}
+          compactLandscape={compactWorkshopLandscape}
+          showFullscreenButton={showFullscreenControl}
+          fullscreenActive={fullscreenActive}
+          onRequestFullscreen={() => void handleToggleFullscreen(true)}
           onSignIn={() => void handleSignIn()}
           onSignOut={() => void handleSignOut()}
           onDismissAuthError={() => setAuthError(null)}
@@ -1703,11 +1785,20 @@ export default function App() {
 
       {orientationHint && (
         <div
+          role="status"
           data-testid="orientation-hint-toast"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-40 rounded-md border border-amber-400/70 px-4 py-1.5 text-xs font-semibold tracking-wide text-amber-100 shadow-lg pointer-events-none max-w-[90vw] text-center"
-          style={{ backgroundColor: 'rgba(14, 16, 22, 0.92)' }}
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-md border border-amber-400/75 px-3.5 py-2 text-xs font-semibold tracking-wide text-amber-100 shadow-2xl max-w-[92vw]"
+          style={{ backgroundColor: 'rgba(14, 16, 22, 0.95)' }}
         >
-          {orientationHint}
+          <span className="leading-snug">{orientationHint}</span>
+          <button
+            type="button"
+            onClick={() => setOrientationHint(null)}
+            aria-label="Dismiss fullscreen notice"
+            className="p-0.5 rounded hover:bg-amber-400/20 text-amber-200 shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -1722,6 +1813,9 @@ export default function App() {
           freeRoam={hud.freeRoam}
           multiplayerActive={multiplayerActive}
           orientationPaused={pausedByOrientation}
+          showFullscreenButton={showFullscreenControl}
+          fullscreenActive={fullscreenActive}
+          onToggleFullscreen={() => void handleToggleFullscreen(true)}
           career={career}
           onResume={() => {
             setPausedByOrientation(false);

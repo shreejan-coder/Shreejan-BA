@@ -604,9 +604,11 @@ export class RallyEngine {
     this.resizeObserver = new ResizeObserver(this.handleResize);
     this.resizeObserver.observe(this.container);
     window.addEventListener('resize', this.handleResize);
-    window.addEventListener('orientationchange', this.handleResize);
+    window.addEventListener('orientationchange', this.handleOrientationOrFullscreenResize);
     window.visualViewport?.addEventListener('resize', this.handleResize);
-    document.addEventListener('fullscreenchange', this.handleResize);
+    document.addEventListener('fullscreenchange', this.handleOrientationOrFullscreenResize);
+    document.addEventListener('webkitfullscreenchange', this.handleOrientationOrFullscreenResize);
+    document.addEventListener('mozfullscreenchange', this.handleOrientationOrFullscreenResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleWindowBlur);
@@ -1789,9 +1791,35 @@ export class RallyEngine {
     return snap;
   }
 
+  private resizeFollowUpTimers: number[] = [];
+
+  public forceResize(): void {
+    this.handleOrientationOrFullscreenResize();
+  }
+
+  private handleOrientationOrFullscreenResize = (): void => {
+    this.handleResize();
+    for (const id of this.resizeFollowUpTimers) {
+      window.clearTimeout(id);
+    }
+    this.resizeFollowUpTimers = [80, 240, 480].map((delay) =>
+      window.setTimeout(() => {
+        if (!this.disposed) {
+          this.handleResize();
+        }
+      }, delay)
+    );
+  };
+
   private handleResize = (): void => {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const vv = window.visualViewport;
+    const vvUse = vv && Math.abs((vv.scale || 1) - 1) < 0.05;
+    const w =
+      this.container.clientWidth ||
+      Math.round((vvUse ? vv.width : 0) || window.innerWidth);
+    const h =
+      this.container.clientHeight ||
+      Math.round((vvUse ? vv.height : 0) || window.innerHeight);
     if (w <= 0 || h <= 0) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -3055,11 +3083,17 @@ export class RallyEngine {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    for (const id of this.resizeFollowUpTimers) {
+      window.clearTimeout(id);
+    }
+    this.resizeFollowUpTimers = [];
     this.resizeObserver.disconnect();
     window.removeEventListener('resize', this.handleResize);
-    window.removeEventListener('orientationchange', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleOrientationOrFullscreenResize);
     window.visualViewport?.removeEventListener('resize', this.handleResize);
-    document.removeEventListener('fullscreenchange', this.handleResize);
+    document.removeEventListener('fullscreenchange', this.handleOrientationOrFullscreenResize);
+    document.removeEventListener('webkitfullscreenchange', this.handleOrientationOrFullscreenResize);
+    document.removeEventListener('mozfullscreenchange', this.handleOrientationOrFullscreenResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleWindowBlur);

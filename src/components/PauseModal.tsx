@@ -1,4 +1,4 @@
-import { Camera, Clock, Moon, Play, RotateCcw, Sun, Sunrise, Sunset, Volume2, VolumeX } from 'lucide-react';
+import { Camera, Clock, Maximize2, Minimize2, Moon, Play, RotateCcw, Sun, Sunrise, Sunset, Volume2, VolumeX } from 'lucide-react';
 import { TIME_OF_DAY_OPTIONS } from '../game/career';
 import type { CameraViewId, CareerState, TimeOfDayId } from '../game/types';
 
@@ -13,6 +13,9 @@ interface PauseModalProps {
   freeRoam?: boolean;
   multiplayerActive?: boolean;
   orientationPaused?: boolean;
+  showFullscreenButton?: boolean;
+  fullscreenActive?: boolean;
+  onToggleFullscreen?: () => void;
   career: CareerState;
   onResume: () => void;
   onRetry: () => void;
@@ -28,6 +31,9 @@ export function PauseModal({
   freeRoam = false,
   multiplayerActive = false,
   orientationPaused = false,
+  showFullscreenButton = false,
+  fullscreenActive = false,
+  onToggleFullscreen,
   career,
   onResume,
   onRetry,
@@ -205,6 +211,21 @@ export function PauseModal({
             >
               <RotateCcw className="w-4 h-4" />
               {freeRoam ? 'Restart Free Roam' : 'Retry Stage'}
+            </button>
+          )}
+          {showFullscreenButton && onToggleFullscreen && (
+            <button
+              type="button"
+              data-testid="pause-btn-fullscreen"
+              onClick={onToggleFullscreen}
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-amber-300 font-semibold text-sm py-2 cursor-pointer"
+            >
+              {fullscreenActive ? (
+                <Minimize2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <Maximize2 className="w-4 h-4 shrink-0" />
+              )}
+              <span>{fullscreenActive ? 'Exit Fullscreen' : 'Enter Fullscreen'}</span>
             </button>
           )}
           <button
