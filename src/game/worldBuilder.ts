@@ -770,19 +770,15 @@ export function buildHighlandsWorld(
       roughness: 0.88,
       flatShading: true,
     });
-    const peakMat = new THREE.MeshStandardMaterial({
-      color: 0x496d99,
-      roughness: 0.86,
+    const horizonMountainMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.04,
       flatShading: true,
       fog: false,
     });
-    const snowMat = new THREE.MeshStandardMaterial({
-      color: 0xf8fcff,
-      roughness: 0.5,
-      flatShading: true,
-      fog: false,
-    });
-    disposables.push(hillGreenMat, hillSageMat, hillBlueMat, peakMat, snowMat);
+    disposables.push(hillGreenMat, hillSageMat, hillBlueMat, horizonMountainMat);
 
     // Outer forested & misty blue ridgelines placed strictly outside the 6 km x 4 km playable basin
     for (let i = 0; i < 36; i++) {
@@ -793,10 +789,9 @@ export function buildHighlandsWorld(
       const h = (ring === 0 ? 340 : 520) + (i % 4) * 85;
       const mat =
         ring === 1 ? hillBlueMat : Math.sin(ang) < 0 ? hillSageMat : hillGreenMat;
-      const ridge = new THREE.Mesh(
-        new THREE.ConeGeometry(700 + (i % 3) * 140, h, 6),
-        mat
-      );
+      const ridgeGeo = new THREE.ConeGeometry(700 + (i % 3) * 140, h, 6);
+      disposables.push(ridgeGeo);
+      const ridge = new THREE.Mesh(ridgeGeo, mat);
       ridge.position.set(Math.cos(ang) * distX, h * 0.36, Math.sin(ang) * distZ);
       ridge.rotation.y = i * 0.55;
       root.add(ridge);
@@ -807,8 +802,10 @@ export function buildHighlandsWorld(
       const fx = -3100 + i * 560;
       const fz = -2550 - (i % 2) * 320;
       const fh = 320 + (i % 3) * 85;
+      const foothillGeo = new THREE.ConeGeometry(620 + (i % 2) * 120, fh, 6);
+      disposables.push(foothillGeo);
       const foothill = new THREE.Mesh(
-        new THREE.ConeGeometry(620 + (i % 2) * 120, fh, 6),
+        foothillGeo,
         i % 2 === 0 ? hillSageMat : hillBlueMat
       );
       foothill.position.set(fx, fh * 0.34, fz);
@@ -816,7 +813,37 @@ export function buildHighlandsWorld(
       root.add(foothill);
     }
 
-    // Grand snow-capped Himalayan skyline massifs across the northern (-Z) horizon
+    const createHorizonPeakGeometry = (
+      radius: number,
+      height: number,
+      radialSegments: number
+    ) => {
+      const geo = new THREE.ConeGeometry(radius, height, radialSegments, 4, false);
+      const pos = geo.attributes.position;
+      const colors = new Float32Array(pos.count * 3);
+      const rockCol = new THREE.Color(0x496d99);
+      const midCol = new THREE.Color(0x7c9cbe);
+      const snowCol = new THREE.Color(0xf8fcff);
+      const cTmp = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const hFrac = Math.max(0, Math.min(1, (y + height * 0.5) / height));
+        if (hFrac >= 0.6) {
+          cTmp.copy(snowCol);
+        } else if (hFrac >= 0.42) {
+          cTmp.lerpColors(midCol, snowCol, (hFrac - 0.42) / 0.18);
+        } else {
+          cTmp.lerpColors(rockCol, midCol, hFrac / 0.42);
+        }
+        colors[i * 3] = cTmp.r;
+        colors[i * 3 + 1] = cTmp.g;
+        colors[i * 3 + 2] = cTmp.b;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return geo;
+    };
+
+    // Grand snow-capped Himalayan skyline massifs across the northern (-Z) horizon (single-mesh vertex-colored -> zero Z-fighting)
     const peaks = [
       { x: -3250, z: -3350, r: 780, h: 920 },
       { x: -2350, z: -3480, r: 860, h: 1120 },
@@ -829,28 +856,20 @@ export function buildHighlandsWorld(
     ];
     for (let idx = 0; idx < peaks.length; idx++) {
       const pk = peaks[idx];
-      const base = new THREE.Mesh(new THREE.ConeGeometry(pk.r, pk.h, 7), peakMat);
-      base.position.set(pk.x, pk.h * 0.42 + 40, pk.z);
-      base.rotation.y = pk.x * 0.005;
-      root.add(base);
+      const peakGeo = createHorizonPeakGeometry(pk.r, pk.h, 7);
+      disposables.push(peakGeo);
+      const peakMesh = new THREE.Mesh(peakGeo, horizonMountainMat);
+      peakMesh.position.set(pk.x, pk.h * 0.42 + 40, pk.z);
+      peakMesh.rotation.y = pk.x * 0.005;
+      root.add(peakMesh);
 
-      const snow = new THREE.Mesh(
-        new THREE.ConeGeometry(pk.r * 0.56, pk.h * 0.54, 7),
-        snowMat
-      );
-      snow.position.set(pk.x, pk.h * 0.42 + 40 + pk.h * 0.26, pk.z);
-      snow.rotation.y = pk.x * 0.005;
-      root.add(snow);
-
-      // Flanking alpine shoulder ridges for rugged multi-peak silhouette
-      const shoulder = new THREE.Mesh(
-        new THREE.ConeGeometry(pk.r * 0.62, pk.h * 0.72, 6),
-        snowMat
-      );
+      const shoulderGeo = createHorizonPeakGeometry(pk.r * 0.62, pk.h * 0.72, 6);
+      disposables.push(shoulderGeo);
+      const shoulder = new THREE.Mesh(shoulderGeo, horizonMountainMat);
       shoulder.position.set(
-        pk.x + (idx % 2 === 0 ? 340 : -340),
+        pk.x + (idx % 2 === 0 ? 440 : -440),
         pk.h * 0.34 + 30,
-        pk.z + 180
+        pk.z + 240
       );
       shoulder.rotation.y = idx * 0.7;
       root.add(shoulder);
@@ -858,11 +877,12 @@ export function buildHighlandsWorld(
   }
 
   // 5b. Moving Himalayan Sky Dome, Sun Disc & Halo, and Stylized Drifting 3D Clouds
-  const skyDomeGeo = new THREE.SphereGeometry(4950, 28, 16);
+  const skyDomeGeo = new THREE.SphereGeometry(5200, 28, 16);
   const skyDomeMat = new THREE.MeshBasicMaterial({
     map: textures.skyCloudLayer,
     color: 0xffffff,
     side: THREE.BackSide,
+    depthTest: false,
     depthWrite: false,
     fog: false,
   });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   computeRenderResolution,
   computeSteerAmountFromPad,
+  hasRenderResolutionChanged,
   MultiTouchInputState,
   shouldRequireLandscape,
   shouldShowTouchControls,
@@ -274,4 +275,22 @@ test('computeRenderResolution targets 1920x1080 across desktop and mobile while 
     isSoftwareGl: true,
   });
   assert.equal(swGl.pixelRatio, 0.85);
+});
+
+test('hasRenderResolutionChanged suppresses redundant setSize clears while catching real viewport shifts', () => {
+  const initial = { cssWidth: 844, cssHeight: 390, pixelRatio: 2.275 };
+  assert.equal(hasRenderResolutionChanged(null, initial), true);
+  assert.equal(hasRenderResolutionChanged(initial, { ...initial }), false);
+  assert.equal(
+    hasRenderResolutionChanged(initial, { cssWidth: 844, cssHeight: 390, pixelRatio: 2.2754 }),
+    false
+  );
+  assert.equal(
+    hasRenderResolutionChanged(initial, { cssWidth: 844, cssHeight: 320, pixelRatio: 2.275 }),
+    true
+  );
+  assert.equal(
+    hasRenderResolutionChanged(initial, { cssWidth: 844, cssHeight: 390, pixelRatio: 2.0 }),
+    true
+  );
 });

@@ -13,7 +13,7 @@ test('hasMeaningfulGuestProgress detects default vs progressed guest state', () 
   const fresh = createDefaultCareerState();
   assert.equal(hasMeaningfulGuestProgress(fresh), false);
 
-  assert.equal(hasMeaningfulGuestProgress({ ...fresh, coins: 150 }), true);
+  assert.equal(hasMeaningfulGuestProgress({ ...fresh, coins: 450 }), true);
   assert.equal(
     hasMeaningfulGuestProgress({ ...fresh, ownedCars: ['car_1', 'car_2'] }),
     true

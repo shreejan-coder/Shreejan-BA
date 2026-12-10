@@ -242,7 +242,7 @@ export function createDefaultCareerState(): CareerState {
     muted: false,
     effectsVolume: 0.75,
     botDifficulty: 'medium',
-    timeOfDay: 'morning',
+    timeOfDay: 'auto',
     cameraMode: 'chase',
     selectedColor: 'crimson',
     selectedCarModel: 'hatchback',

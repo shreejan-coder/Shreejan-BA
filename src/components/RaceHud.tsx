@@ -301,9 +301,9 @@ export function RaceHud({
               }}
               aria-label={`Camera View: ${cameraLabel} (Press C)`}
               title="Switch Camera (C / Xbox Y)"
-              className="pointer-events-auto min-w-[36px] min-h-[36px] lg:min-w-[40px] lg:min-h-[40px] px-1 lg:px-1.5 bg-transparent border-0 inline-flex items-center justify-center gap-1 text-xs font-semibold text-zinc-100 hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
+              className="pointer-events-auto min-w-[46px] min-h-[46px] sm:min-w-[52px] sm:min-h-[52px] px-1.5 lg:px-2 bg-transparent border-0 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-zinc-100 hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
             >
-              <Camera className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-amber-300 shrink-0" />
+              <Camera className="w-7 h-7 sm:w-8 sm:h-8 text-amber-300 shrink-0" strokeWidth={2.2} />
               <span className="hidden lg:inline font-display tracking-wide">{cameraLabel}</span>
               <span className="hidden lg:inline text-[10px] text-zinc-200 font-mono-tabular">[C]</span>
             </button>

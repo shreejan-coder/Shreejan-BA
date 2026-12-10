@@ -14,7 +14,9 @@ import { GlbCarLibrary } from './glbCarLoader';
 import {
   computeRenderResolution,
   detectDeviceCapabilities,
+  hasRenderResolutionChanged,
   shouldUseMobilePerformanceProfile,
+  type AppliedRendererMetrics,
   type MergedTouchInputs,
 } from './inputMode';
 import {
@@ -407,6 +409,8 @@ export class RallyEngine {
   private trackMarkCursor = 0;
   private trackMarkMesh: THREE.InstancedMesh;
   private trackEmitDist = 0;
+  private lastAppliedRenderMetrics: AppliedRendererMetrics | null = null;
+  private shadowTexelWorld = 84 / 2048;
 
   private resizeObserver: ResizeObserver;
 
@@ -447,6 +451,7 @@ export class RallyEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
+    this.renderer.domElement.style.display = 'block';
     this.applyRendererResolution(width, height);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -459,8 +464,8 @@ export class RallyEngine {
     this.camera = new THREE.PerspectiveCamera(
       RALLY_TUNING.camera.fovBase,
       width / height,
-      0.25,
-      6200
+      0.65,
+      6400
     );
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -480,6 +485,7 @@ export class RallyEngine {
     this.sunLight.position.set(152, 46, -54);
     this.sunLight.castShadow = false;
     const shadowSize = this.isSoftwareGl || this.isMobilePerf ? 1024 : 2048;
+    this.shadowTexelWorld = 84 / shadowSize;
     this.sunLight.shadow.mapSize.width = shadowSize;
     this.sunLight.shadow.mapSize.height = shadowSize;
     const d = 42;
@@ -1820,15 +1826,29 @@ export class RallyEngine {
   };
 
   private applyRendererResolution(width: number, height: number): void {
+    const safeW = Math.max(1, Math.round(width));
+    const safeH = Math.max(1, Math.round(height));
     const res = computeRenderResolution({
-      cssWidth: width,
-      cssHeight: height,
+      cssWidth: safeW,
+      cssHeight: safeH,
       devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
       isSoftwareGl: this.isSoftwareGl,
       qualityScale: this.adaptiveQualityScale,
     });
+    const nextMetrics: AppliedRendererMetrics = {
+      cssWidth: safeW,
+      cssHeight: safeH,
+      pixelRatio: res.pixelRatio,
+    };
+    if (!hasRenderResolutionChanged(this.lastAppliedRenderMetrics, nextMetrics)) {
+      return;
+    }
+    this.lastAppliedRenderMetrics = nextMetrics;
     this.renderer.setPixelRatio(res.pixelRatio);
-    this.renderer.setSize(width, height);
+    this.renderer.setSize(safeW, safeH);
+    if (this.scene && this.camera) {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   private handleResize = (): void => {
@@ -1841,8 +1861,11 @@ export class RallyEngine {
       this.container.clientHeight ||
       Math.round((vvUse ? vv.height : 0) || window.innerHeight);
     if (w <= 0 || h <= 0) return;
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    const nextAspect = w / h;
+    if (Math.abs(this.camera.aspect - nextAspect) > 0.0005) {
+      this.camera.aspect = nextAspect;
+      this.camera.updateProjectionMatrix();
+    }
     this.applyRendererResolution(w, h);
   };
 
@@ -1973,18 +1996,14 @@ export class RallyEngine {
     this.perfStats.triangles = this.renderer.info.render.triangles;
     this.perfStats.loadedChunks = this.world?.chunkManager.getLoadedChunkCount() ?? 0;
 
-    // Adaptive quality scaling on slower mobile/hardware GPUs (never lowers road or collision fidelity)
+    // Adaptive prop density scaling on slower mobile/hardware GPUs (never reallocates WebGL canvas mid-race)
     if (!this.isSoftwareGl) {
-      if (this.smoothedFrameMs > 26 && this.adaptiveQualityScale > 0.72) {
+      if (this.smoothedFrameMs > 28 && !this.adaptiveLowQuality) {
         this.slowFrameSeconds += rawFrameMs / 1000;
         if (this.slowFrameSeconds > 2.5) {
           this.slowFrameSeconds = 0;
-          this.adaptiveQualityScale = this.adaptiveQualityScale > 0.9 ? 0.85 : 0.72;
-          if (!this.adaptiveLowQuality) {
-            this.adaptiveLowQuality = true;
-            this.world?.chunkManager.setLowQuality(true);
-          }
-          this.handleResize();
+          this.adaptiveLowQuality = true;
+          this.world?.chunkManager.setLowQuality(true);
         }
       } else {
         this.slowFrameSeconds = 0;
@@ -2490,6 +2509,9 @@ export class RallyEngine {
       this.updateWorkshopShowcaseCamera(dt);
     } else {
       this.audio.silence();
+      if (!this.isSoftwareGl) {
+        this.renderer.render(this.scene, this.camera);
+      }
       this.scheduleNextTick();
       return;
     }
@@ -2654,17 +2676,20 @@ export class RallyEngine {
   private updateSunFollow(lighting?: EvaluatedTimeLighting): void {
     const preset = lighting ?? this.getLighting();
     const [sx, sy, sz] = preset.sunDir;
-    const anchorX = this.screen === 'title' ? 0 : this.car.x;
+    const rawX = this.screen === 'title' ? 0 : this.car.x;
     const anchorY = this.screen === 'title' ? 0 : this.car.y;
-    const anchorZ = this.screen === 'title' ? 0 : this.car.z;
+    const rawZ = this.screen === 'title' ? 0 : this.car.z;
+    const texel = this.shadowTexelWorld || 84 / 1024;
+    const anchorX = Math.round(rawX / texel) * texel;
+    const anchorZ = Math.round(rawZ / texel) * texel;
     this.sunLight.position.set(anchorX + sx, anchorY + sy, anchorZ + sz);
     this.sunLight.target.position.set(anchorX, anchorY, anchorZ);
     this.sunLight.target.updateMatrixWorld();
 
     this.rimLight.position.set(
-      anchorX - sx * 0.75,
+      rawX - sx * 0.75,
       anchorY + Math.max(36, sy * 0.9),
-      anchorZ - sz * 0.75
+      rawZ - sz * 0.75
     );
   }
 

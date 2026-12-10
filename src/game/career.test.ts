@@ -19,9 +19,10 @@ import {
 } from './career';
 import { PROGRESSION_CONFIG } from './progressionConfig';
 
-test('new career starts with Gold Mustang, Ridge Road unlocked, 0 Coins, and all other items locked', () => {
+test('new career starts with Gold Mustang, Ridge Road unlocked, 300 Coins, Auto time of day, and all other items locked', () => {
   const career = createDefaultCareerState();
-  assert.equal(career.coins, 0);
+  assert.equal(career.coins, 300);
+  assert.equal(career.timeOfDay, 'auto');
   assert.deepEqual(career.ownedCars, ['car_1']);
   assert.equal(career.selectedGlbCar, 'car_1');
   assert.deepEqual(career.unlockedEvents, ['ridge_road']);
@@ -76,6 +77,7 @@ test('difficulty base rewards and placement multipliers calculate exact rounded 
 
 test('2nd-6th place award placement Coins without unlocking next location; only 1st place unlocks', () => {
   let career = createDefaultCareerState();
+  const startCoins = career.coins;
 
   // 2nd place on Medium awards +143 Coins, does NOT unlock After the Rain
   const p2Res = applyStageCompletion(career, 'ridge_road', 110.5, {
@@ -92,7 +94,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   assert.equal(p2Res.summary.reductionPercent, 5);
   assert.equal(p2Res.summary.coinsEarned, 143);
   assert.equal(p2Res.summary.newlyUnlockedEvent, null);
-  assert.equal(career.coins, 143);
+  assert.equal(career.coins, startCoins + 143);
   assert.deepEqual(career.unlockedEvents, ['ridge_road']);
   assert.deepEqual(career.wonEvents, []);
   assert.equal(career.bestTimes.ridge_road, 110.5);
@@ -108,8 +110,8 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   career = p7Res.nextCareer;
 
   assert.equal(p7Res.summary.coinsEarned, 0);
-  assert.equal(p7Res.summary.totalCoinsAfter, 143);
-  assert.equal(career.coins, 143);
+  assert.equal(p7Res.summary.totalCoinsAfter, startCoins + 143);
+  assert.equal(career.coins, startCoins + 143);
   assert.deepEqual(career.unlockedEvents, ['ridge_road']);
 
   // 1st place on Hard awards +250 Coins and unlocks After the Rain
@@ -125,7 +127,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   assert.equal(win1Res.summary.wonRace, true);
   assert.equal(win1Res.summary.isFirstWin, true);
   assert.equal(win1Res.summary.coinsEarned, PROGRESSION_CONFIG.rewards.baseByDifficulty.hard);
-  assert.equal(career.coins, 143 + 250);
+  assert.equal(career.coins, startCoins + 143 + 250);
   assert.equal(win1Res.summary.newlyUnlockedEvent, 'after_the_rain');
   assert.deepEqual(career.unlockedEvents, ['ridge_road', 'after_the_rain']);
   assert.deepEqual(career.wonEvents, ['ridge_road']);
@@ -143,7 +145,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   assert.equal(win2Res.summary.wonRace, true);
   assert.equal(win2Res.summary.isFirstWin, false);
   assert.equal(win2Res.summary.coinsEarned, 100);
-  assert.equal(career.coins, 493);
+  assert.equal(career.coins, startCoins + 493);
   assert.equal(win2Res.summary.newlyUnlockedEvent, null);
   assert.deepEqual(career.unlockedEvents, ['ridge_road', 'after_the_rain']);
 
@@ -172,7 +174,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
 
   assert.equal(winAfterRain.summary.newlyUnlockedEvent, 'wind_valley');
   assert.equal(winAfterRain.summary.coinsEarned, 150);
-  assert.equal(career.coins, 493 + 213 + 150);
+  assert.equal(career.coins, startCoins + 493 + 213 + 150);
   assert.deepEqual(career.unlockedEvents, ['ridge_road', 'after_the_rain', 'wind_valley']);
 });
 
@@ -196,7 +198,7 @@ test('duplicate runId reward protection prevents double-awarding Coins', () => {
     standings: [],
     botDifficulty: 'medium',
   });
-  assert.equal(first.nextCareer.coins, 143);
+  assert.equal(first.nextCareer.coins, career.coins + 143);
 
   const duplicate = applyStageCompletion(first.nextCareer, 'ridge_road', 101.0, {
     runId: 'run_unique_99',
@@ -207,7 +209,7 @@ test('duplicate runId reward protection prevents double-awarding Coins', () => {
   });
   assert.equal(duplicate.summary.alreadyAwarded, true);
   assert.equal(duplicate.summary.coinsEarned, 0);
-  assert.equal(duplicate.nextCareer.coins, 143);
+  assert.equal(duplicate.nextCareer.coins, career.coins + 143);
 });
 
 test('car purchasing checks affordability, deducts once, blocks unowned selection, and never double-charges', () => {
@@ -258,7 +260,8 @@ test('localStorage persistence validates corrupted saves and resetCareerProgress
   // Corrupted JSON falls back cleanly to starter state
   store.set(CAREER_STORAGE_KEY, '{invalid-json');
   const fromInvalid = loadCareerState(mockStorage);
-  assert.equal(fromInvalid.coins, 0);
+  assert.equal(fromInvalid.coins, 300);
+  assert.equal(fromInvalid.timeOfDay, 'auto');
   assert.deepEqual(fromInvalid.ownedCars, ['car_1']);
   assert.deepEqual(fromInvalid.unlockedEvents, ['ridge_road']);
 
@@ -270,21 +273,21 @@ test('localStorage persistence validates corrupted saves and resetCareerProgress
     totalRacers: 7,
     standings: [],
     botDifficulty: 'easy',
-  }).nextCareer; // +100
+  }).nextCareer; // +100 -> 400
   progressed = applyStageCompletion(progressed, 'ridge_road', 97.1, {
     runId: 'run_save_2',
     racePosition: 5,
     totalRacers: 7,
     standings: [],
     botDifficulty: 'easy',
-  }).nextCareer; // +50 -> 150 total
-  progressed = purchaseGlbCar(progressed, 'car_2').career; // -150 -> 0
+  }).nextCareer; // +50 -> 450 total
+  progressed = purchaseGlbCar(progressed, 'car_2').career; // -150 -> 300
   progressed = selectUnlockedEvent(progressed, 'after_the_rain');
   progressed = { ...progressed, muted: true, effectsVolume: 0.4 };
   saveCareerState(progressed, mockStorage);
 
   const reloaded = loadCareerState(mockStorage);
-  assert.equal(reloaded.coins, 0);
+  assert.equal(reloaded.coins, 300);
   assert.deepEqual(reloaded.ownedCars, ['car_1', 'car_2']);
   assert.equal(reloaded.selectedGlbCar, 'car_2');
   assert.deepEqual(reloaded.unlockedEvents, ['ridge_road', 'after_the_rain']);
@@ -297,7 +300,8 @@ test('localStorage persistence validates corrupted saves and resetCareerProgress
   const reset = resetCareerProgress(reloaded);
   saveCareerState(reset, mockStorage);
   const afterReset = loadCareerState(mockStorage);
-  assert.equal(afterReset.coins, 0);
+  assert.equal(afterReset.coins, 300);
+  assert.equal(afterReset.timeOfDay, 'auto');
   assert.deepEqual(afterReset.ownedCars, ['car_1']);
   assert.equal(afterReset.selectedGlbCar, 'car_1');
   assert.deepEqual(afterReset.unlockedEvents, ['ridge_road']);

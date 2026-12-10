@@ -7,7 +7,7 @@ import type { EventId, GlbCarId } from './types';
  */
 export const PROGRESSION_CONFIG = {
   currencyName: 'Coins',
-  startingCoins: 0,
+  startingCoins: 300,
   starterCarId: 'car_1' as GlbCarId,
   starterEventId: 'ridge_road' as EventId,
   locationOrder: [

@@ -3,6 +3,7 @@ import { AlertCircle, RefreshCw, X } from 'lucide-react';
 import { FinishModal } from './components/FinishModal';
 import { GarageModal } from './components/GarageModal';
 import { GuestMigrationModal } from './components/GuestMigrationModal';
+import { MapMenuModal } from './components/MapMenuModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { OrientationOverlay } from './components/OrientationOverlay';
 import { PauseModal } from './components/PauseModal';
@@ -188,6 +189,7 @@ export default function App() {
   const [focusedCarId, setFocusedCarId] = useState<GlbCarId>(
     () => loadCareerState().selectedGlbCar
   );
+  const [mapOpen, setMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [padToast, setPadToast] = useState<string | null>(null);
 
@@ -250,13 +252,15 @@ export default function App() {
   focusedCarIdRef.current = focusedCarId;
   const garageOpenRef = useRef(false);
   garageOpenRef.current = garageOpen;
+  const mapOpenRef = useRef(false);
+  mapOpenRef.current = mapOpen;
   const settingsOpenRef = useRef(false);
   settingsOpenRef.current = settingsOpen;
   const multiplayerOpenRef = useRef(false);
   multiplayerOpenRef.current = multiplayerOpen;
   const overlayOpenRef = useRef(false);
   overlayOpenRef.current =
-    garageOpen || settingsOpen || multiplayerOpen || Boolean(pendingMigration);
+    garageOpen || mapOpen || settingsOpen || multiplayerOpen || Boolean(pendingMigration);
   const prevPadConnectedRef = useRef(false);
 
   const authUserRef = useRef<AuthProfile | null>(null);
@@ -499,6 +503,8 @@ export default function App() {
             setGarageOpen(false);
             setGarageFocusCarId(null);
             setFocusedCarId(careerRef.current.selectedGlbCar);
+          } else if (mapOpenRef.current) {
+            setMapOpen(false);
           } else if (settingsOpenRef.current) {
             setSettingsOpen(false);
           }
@@ -516,6 +522,7 @@ export default function App() {
         const eventId = careerRef.current.selectedEvent;
         if (!careerRef.current.unlockedEvents.includes(eventId)) return;
         setGarageOpen(false);
+        setMapOpen(false);
         setSettingsOpen(false);
         setFinishSummary(null);
         setFocusedCarId(careerRef.current.selectedGlbCar);
@@ -579,6 +586,7 @@ export default function App() {
               setMpFinalStandings(null);
               setMultiplayerOpen(false);
               setGarageOpen(false);
+              setMapOpen(false);
               setSettingsOpen(false);
               setFinishSummary(null);
 
@@ -1502,6 +1510,7 @@ export default function App() {
         void handleToggleFullscreen(false);
       }
       setGarageOpen(false);
+      setMapOpen(false);
       setSettingsOpen(false);
       setMultiplayerOpen(false);
       setFinishSummary(null);
@@ -1523,6 +1532,7 @@ export default function App() {
         void handleToggleFullscreen(false);
       }
       setGarageOpen(false);
+      setMapOpen(false);
       setSettingsOpen(false);
       setMultiplayerOpen(false);
       setFinishSummary(null);
@@ -1745,7 +1755,6 @@ export default function App() {
           onDismissAuthError={() => setAuthError(null)}
           onOpenMultiplayer={() => setMultiplayerOpen(true)}
           onRetryCarModels={() => engineRef.current?.retryCarModels()}
-          onSelectEvent={handleSelectEvent}
           onSelectDifficulty={handleSelectDifficulty}
           onFocusCar={handleFocusCar}
           onSelectGlbCar={handleSelectGlbCar}
@@ -1754,6 +1763,7 @@ export default function App() {
             setGarageFocusCarId(focusId ?? focusedCarId);
             setGarageOpen(true);
           }}
+          onOpenMap={() => setMapOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onStartStage={handleStartStage}
           onStartFreeRoam={handleStartFreeRoam}
@@ -1775,6 +1785,16 @@ export default function App() {
             setGarageFocusCarId(null);
             setFocusedCarId(careerRef.current.selectedGlbCar);
           }}
+        />
+      )}
+
+      {screen === 'title' && mapOpen && (
+        <MapMenuModal
+          career={career}
+          onSelectEvent={handleSelectEvent}
+          onStartStage={handleStartStage}
+          onStartFreeRoam={handleStartFreeRoam}
+          onClose={() => setMapOpen(false)}
         />
       )}
 

@@ -69,7 +69,7 @@ export function SettingsModal({
   const handleConfirmReset = () => {
     onResetCareer();
     setConfirmReset(false);
-    setResetMessage('Career reset to Gold Mustang, Ridge Road unlocked, and 0 Coins.');
+    setResetMessage('Career reset to Gold Mustang, Ridge Road unlocked, and 300 Coins.');
   };
 
   return (

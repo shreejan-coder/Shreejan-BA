@@ -142,6 +142,24 @@ export function computeRenderResolution(params: {
   };
 }
 
+export interface AppliedRendererMetrics {
+  cssWidth: number;
+  cssHeight: number;
+  pixelRatio: number;
+}
+
+export function hasRenderResolutionChanged(
+  prev: AppliedRendererMetrics | null,
+  next: AppliedRendererMetrics
+): boolean {
+  if (!prev) return true;
+  return (
+    prev.cssWidth !== next.cssWidth ||
+    prev.cssHeight !== next.cssHeight ||
+    Math.abs(prev.pixelRatio - next.pixelRatio) > 0.001
+  );
+}
+
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
   mozFullScreenElement?: Element | null;
