@@ -1803,7 +1803,53 @@ export default function App() {
         if (targetIdx >= 0 && entries[targetIdx]) {
           const targetEl = entries[targetIdx].el;
           applyGamepadFocus(targetEl);
+          if (targetEl instanceof HTMLSelectElement) {
+            const enabledOpts = Array.from(targetEl.options).filter((o) => !o.disabled);
+            if (enabledOpts.length > 0) {
+              const curPos = enabledOpts.findIndex((o) => o.value === targetEl.value);
+              const nextOpt = enabledOpts[(curPos + 1) % enabledOpts.length];
+              const setter = Object.getOwnPropertyDescriptor(
+                HTMLSelectElement.prototype,
+                'value'
+              )?.set;
+              setter?.call(targetEl, nextOpt.value);
+              targetEl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            return;
+          }
+          const prevRect = targetEl.getBoundingClientRect();
+          const prevRoot = root;
           targetEl.click();
+          window.requestAnimationFrame(() => {
+            if (screenRef.current === 'playing' || requiresLandscapeRef.current) return;
+            const nextRoot = getActiveMenuContainer();
+            if (!nextRoot || nextRoot !== prevRoot) return;
+            const focused = gamepadFocusedElRef.current;
+            const stillUsable = Boolean(
+              focused &&
+                nextRoot.contains(focused) &&
+                document.body.contains(focused) &&
+                !(focused as HTMLButtonElement).disabled
+            );
+            if (stillUsable) return;
+            const nextEntries = collectFocusEntries(nextRoot);
+            if (nextEntries.length === 0) return;
+            const prevCx = prevRect.left + prevRect.width * 0.5;
+            const prevCy = prevRect.top + prevRect.height * 0.5;
+            let nearestEl = nextEntries[0].el;
+            let bestDist = Infinity;
+            for (const entry of nextEntries) {
+              const r = entry.candidate.rect;
+              const cx = r.left + r.width * 0.5;
+              const cy = r.top + r.height * 0.5;
+              const dist = Math.hypot(cx - prevCx, cy - prevCy);
+              if (dist < bestDist) {
+                bestDist = dist;
+                nearestEl = entry.el;
+              }
+            }
+            applyGamepadFocus(nearestEl);
+          });
         }
         return;
       }

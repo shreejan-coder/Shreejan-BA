@@ -1540,15 +1540,15 @@ export function createDetailedCar(
     new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.92,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     })
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.018;
+  shadowDisc.position.y = 0.044;
   shadowDisc.renderOrder = 3;
   group.add(shadowDisc);
 

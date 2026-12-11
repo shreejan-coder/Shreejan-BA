@@ -53,3 +53,60 @@ test('sampleStandardGamepad detects Xbox Y camera toggle from analog value > 0.5
   });
   assert.equal(snap.cameraToggle, true);
 });
+
+test('sampleStandardGamepad reads Xbox D-pad arrow buttons from POV hat axes[9] and axes[6..7]', () => {
+  const emptyButtons = Array.from({ length: 12 }, () => ({ pressed: false, value: 0 }));
+
+  const neutralHat = sampleStandardGamepad({
+    connected: true,
+    axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 3.2857],
+    buttons: emptyButtons,
+  });
+  assert.equal(neutralHat.navUp, false);
+  assert.equal(neutralHat.navRight, false);
+  assert.equal(neutralHat.navDown, false);
+  assert.equal(neutralHat.navLeft, false);
+
+  const hatUp = sampleStandardGamepad({
+    connected: true,
+    axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, -1],
+    buttons: emptyButtons,
+  });
+  assert.equal(hatUp.navUp, true);
+  assert.equal(hatUp.navDown, false);
+
+  const hatRight = sampleStandardGamepad({
+    connected: true,
+    axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, -0.429],
+    buttons: emptyButtons,
+  });
+  assert.equal(hatRight.navRight, true);
+  assert.equal(hatRight.navLeft, false);
+
+  const hatDown = sampleStandardGamepad({
+    connected: true,
+    axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.143],
+    buttons: emptyButtons,
+  });
+  assert.equal(hatDown.navDown, true);
+  assert.equal(hatDown.navUp, false);
+
+  const hatLeft = sampleStandardGamepad({
+    connected: true,
+    axes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.714],
+    buttons: emptyButtons,
+  });
+  assert.equal(hatLeft.navLeft, true);
+  assert.equal(hatLeft.navRight, false);
+
+  const axisDpad = sampleStandardGamepad({
+    connected: true,
+    axes: [0, 0, 0, 0, 0, 0, 1, -1],
+    buttons: emptyButtons,
+  });
+  assert.equal(axisDpad.navRight, true);
+  assert.equal(axisDpad.navUp, true);
+  assert.equal(axisDpad.prevCar, false);
+  assert.equal(axisDpad.nextCar, false);
+});
+

@@ -29,6 +29,7 @@ export const RALLY_TUNING = {
   worldDepth: 4000,
   chunkSize: 250,
   streamRadiusDesktop: 860,
+  streamRadiusMobile: 620,
   streamRadiusSoftwareGl: 620,
   preloadLookAheadDist: 260,
 

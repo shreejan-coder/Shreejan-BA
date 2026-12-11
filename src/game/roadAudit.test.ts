@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { auditAllRoadsAndChunks } from './roadAudit';
-import { getAllSegments } from './tracks';
+import { getAllSegments, getSegmentData } from './tracks';
 
 test('all 5 routes have zero chunk or macroMesh intrusions across roads and shoulders (desktop segs=44)', () => {
   const report = auditAllRoadsAndChunks(44);
@@ -99,5 +99,45 @@ test('all 5 road corridors never pinch or overlap each other outside shared endp
     }
   }
   assert.equal(overlaps.length, 0, `Unexpected road overlaps: ${overlaps.slice(0, 5).join('; ')}`);
+});
+
+test('all 4 road segment junctions match endpoint widths, surfaces, and collinear tangents with zero V-wedge gap', () => {
+  const ridge = getSegmentData('ridge_road');
+  const rain = getSegmentData('after_the_rain');
+  const wind = getSegmentData('wind_valley');
+  const connS = getSegmentData('connector_south');
+  const connN = getSegmentData('connector_north');
+
+  const pairs = [
+    {
+      label: 'Bhaktapur end -> connector_south start',
+      a: ridge.samples[ridge.samples.length - 1],
+      b: connS.samples[0],
+    },
+    {
+      label: 'Pokhara end -> connector_south end',
+      a: rain.samples[rain.samples.length - 1],
+      b: connS.samples[connS.samples.length - 1],
+    },
+    {
+      label: 'Mustang end -> connector_north start',
+      a: wind.samples[wind.samples.length - 1],
+      b: connN.samples[0],
+    },
+    {
+      label: 'Pokhara start -> connector_north end',
+      a: rain.samples[0],
+      b: connN.samples[connN.samples.length - 1],
+    },
+  ];
+
+  for (const { label, a, b } of pairs) {
+    const posGap = Math.hypot(a.point.x - b.point.x, a.point.y - b.point.y, a.point.z - b.point.z);
+    assert.ok(posGap < 0.05, `${label}: position gap ${posGap.toFixed(3)}m`);
+    assert.ok(Math.abs(a.width - b.width) < 0.05, `${label}: width mismatch ${a.width} vs ${b.width}`);
+    assert.equal(a.surface, b.surface, `${label}: surface mismatch ${a.surface} vs ${b.surface}`);
+    const dotRight = Math.abs(a.right.x * b.right.x + a.right.z * b.right.z);
+    assert.ok(dotRight > 0.999, `${label}: horizontal edge kink dotRight=${dotRight.toFixed(6)}`);
+  }
 });
 

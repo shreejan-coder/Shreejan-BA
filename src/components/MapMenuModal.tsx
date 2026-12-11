@@ -214,6 +214,7 @@ export function MapMenuModal({
             </button>
             <button
               type="button"
+              data-start="true"
               data-testid="map-btn-race"
               onClick={() => onStartStage(activeMeta.id)}
               className="min-h-[44px] inline-flex items-center gap-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 px-5 py-2 font-display text-sm font-extrabold italic tracking-wider cursor-pointer"

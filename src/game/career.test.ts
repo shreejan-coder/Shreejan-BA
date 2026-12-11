@@ -19,7 +19,7 @@ import {
 } from './career';
 import { PROGRESSION_CONFIG } from './progressionConfig';
 
-test('new career starts with Gold Mustang, Ridge Road unlocked, 300 Coins, Auto time of day, and all other items locked', () => {
+test('new career starts with Gold Mustang, Bhaktapur unlocked, 300 Coins, Auto time of day, and all other items locked', () => {
   const career = createDefaultCareerState();
   assert.equal(career.coins, 300);
   assert.equal(career.timeOfDay, 'auto');
@@ -30,8 +30,8 @@ test('new career starts with Gold Mustang, Ridge Road unlocked, 300 Coins, Auto 
   assert.deepEqual(career.wonEvents, []);
   assert.deepEqual(career.raceResults, []);
   assert.equal(getLocationUnlockRequirement('ridge_road'), null);
-  assert.equal(getLocationUnlockRequirement('after_the_rain'), 'Win Ridge Road to unlock');
-  assert.equal(getLocationUnlockRequirement('wind_valley'), 'Win After the Rain to unlock');
+  assert.equal(getLocationUnlockRequirement('after_the_rain'), 'Win Bhaktapur to unlock');
+  assert.equal(getLocationUnlockRequirement('wind_valley'), 'Win Pokhara to unlock');
 });
 
 test('difficulty base rewards and placement multipliers calculate exact rounded Coins', () => {
@@ -79,7 +79,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   let career = createDefaultCareerState();
   const startCoins = career.coins;
 
-  // 2nd place on Medium awards +143 Coins, does NOT unlock After the Rain
+  // 2nd place on Medium awards +143 Coins, does NOT unlock Pokhara
   const p2Res = applyStageCompletion(career, 'ridge_road', 110.5, {
     runId: 'run_p2',
     racePosition: 2,
@@ -114,7 +114,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   assert.equal(career.coins, startCoins + 143);
   assert.deepEqual(career.unlockedEvents, ['ridge_road']);
 
-  // 1st place on Hard awards +250 Coins and unlocks After the Rain
+  // 1st place on Hard awards +250 Coins and unlocks Pokhara
   const win1Res = applyStageCompletion(career, 'ridge_road', 105.2, {
     runId: 'run_win_1',
     racePosition: 1,
@@ -132,7 +132,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   assert.deepEqual(career.unlockedEvents, ['ridge_road', 'after_the_rain']);
   assert.deepEqual(career.wonEvents, ['ridge_road']);
 
-  // Replay 1st place on Easy awards +100 Coins and never relocks After the Rain
+  // Replay 1st place on Easy awards +100 Coins and never relocks Pokhara
   const win2Res = applyStageCompletion(career, 'ridge_road', 102.0, {
     runId: 'run_win_2',
     racePosition: 1,
@@ -149,7 +149,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   assert.equal(win2Res.summary.newlyUnlockedEvent, null);
   assert.deepEqual(career.unlockedEvents, ['ridge_road', 'after_the_rain']);
 
-  // 3rd place on After the Rain on Hard awards +213 Coins, does NOT unlock Wind Valley, keeps After the Rain unlocked
+  // 3rd place on Pokhara on Hard awards +213 Coins, does NOT unlock Mustang, keeps Pokhara unlocked
   const rainP3 = applyStageCompletion(career, 'after_the_rain', 89.5, {
     runId: 'run_rain_p3',
     racePosition: 3,
@@ -162,7 +162,7 @@ test('2nd-6th place award placement Coins without unlocking next location; only 
   assert.equal(rainP3.summary.newlyUnlockedEvent, null);
   assert.deepEqual(career.unlockedEvents, ['ridge_road', 'after_the_rain']);
 
-  // 1st place on After the Rain unlocks Wind Valley
+  // 1st place on Pokhara unlocks Mustang
   const winAfterRain = applyStageCompletion(career, 'after_the_rain', 88.4, {
     runId: 'run_win_3',
     racePosition: 1,

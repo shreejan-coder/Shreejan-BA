@@ -82,11 +82,30 @@ export function sampleStandardGamepad(
   const axisX = pad.axes[0] ?? 0;
   const axisY = pad.axes[1] ?? 0;
 
-  // D-Pad (buttons 12-15 on standard mapping)
-  const dpadUpBtn = isPressed(12);
-  const dpadDownBtn = isPressed(13);
-  const dpadLeft = isPressed(14);
-  const dpadRight = isPressed(15);
+  // D-Pad (standard buttons 12-15, plus POV hat axes[9] or 8-axis axes[6..7] fallback)
+  let dpadUpBtn = isPressed(12);
+  let dpadDownBtn = isPressed(13);
+  let dpadLeft = isPressed(14);
+  let dpadRight = isPressed(15);
+
+  if (pad.axes.length > 9) {
+    const hat = pad.axes[9];
+    if (Number.isFinite(hat) && hat >= -1.05 && hat <= 1.05) {
+      if (hat <= -0.57 || hat > 0.86) dpadUpBtn = true;
+      if (hat >= -0.86 && hat <= -0.01) dpadRight = true;
+      if (hat > -0.28 && hat <= 0.57) dpadDownBtn = true;
+      if (hat >= 0.29) dpadLeft = true;
+    }
+  }
+  if (pad.axes.length >= 8) {
+    const dpadAxisX = pad.axes[6] ?? 0;
+    const dpadAxisY = pad.axes[7] ?? 0;
+    if (dpadAxisX < -0.5) dpadLeft = true;
+    if (dpadAxisX > 0.5) dpadRight = true;
+    if (dpadAxisY < -0.5) dpadUpBtn = true;
+    if (dpadAxisY > 0.5) dpadDownBtn = true;
+  }
+
   let steer = -applyAnalogDeadzone(axisX, 0.14);
   if (dpadLeft && !dpadRight) steer = 1;
   else if (dpadRight && !dpadLeft) steer = -1;
@@ -120,8 +139,8 @@ export function sampleStandardGamepad(
     recover: isPressed(8) || isPressed(10), // View / L3
     pause: isPressed(9), // Menu / Start
     back: Boolean(lt > 0.55 || isPressed(1)), // L2 or B = Back
-    prevCar: Boolean(lb || navLeft),
-    nextCar: Boolean(rb || navRight),
+    prevCar: lb,
+    nextCar: rb,
     confirm: Boolean(isPressed(0) || rt > 0.55 || isPressed(9)),
     navUp,
     navDown,

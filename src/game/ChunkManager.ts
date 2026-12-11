@@ -488,7 +488,9 @@ export class ChunkManager {
     const radius =
       this.isSoftwareGl || this.lowQualityMode
         ? RALLY_TUNING.streamRadiusSoftwareGl
-        : RALLY_TUNING.streamRadiusDesktop;
+        : this.isMobilePerf
+          ? RALLY_TUNING.streamRadiusMobile
+          : RALLY_TUNING.streamRadiusDesktop;
     const unloadRadius = radius + 160;
 
     // Preload ahead along velocity vector when moving fast
@@ -833,7 +835,7 @@ export class ChunkManager {
         wGeo.computeVertexNormals();
         disposables.push(wGeo);
         const wallMesh = new THREE.Mesh(wGeo, this.assets.wallMat);
-        wallMesh.castShadow = true;
+        wallMesh.castShadow = !this.isSoftwareGl && !this.isMobilePerf;
         wallMesh.receiveShadow = true;
         group.add(wallMesh);
       }
@@ -883,7 +885,7 @@ export class ChunkManager {
         });
         bInst.instanceMatrix.needsUpdate = true;
         bInst.computeBoundingSphere();
-        bInst.castShadow = !this.isSoftwareGl;
+        bInst.castShadow = !this.isSoftwareGl && !this.isMobilePerf;
         group.add(bInst);
       }
 

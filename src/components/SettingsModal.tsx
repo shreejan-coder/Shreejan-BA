@@ -69,7 +69,7 @@ export function SettingsModal({
   const handleConfirmReset = () => {
     onResetCareer();
     setConfirmReset(false);
-    setResetMessage('Career reset to Gold Mustang, Ridge Road unlocked, and 300 Coins.');
+    setResetMessage('Career reset to Gold Mustang, Bhaktapur unlocked, and 300 Coins.');
   };
 
   return (
@@ -155,11 +155,12 @@ export function SettingsModal({
                             ? Sunset
                             : Moon;
                   return (
-                    <button
-                      key={tod.id}
-                      type="button"
-                      data-testid={`btn-time-${tod.id}`}
-                      aria-pressed={active}
+                      <button
+                        key={tod.id}
+                        type="button"
+                        data-start={tod.id === 'auto' ? 'true' : undefined}
+                        data-testid={`btn-time-${tod.id}`}
+                        aria-pressed={active}
                       onClick={() => onSelectTimeOfDay(tod.id)}
                       className={`flex-1 min-w-[84px] min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded border py-1 px-2 text-xs font-semibold cursor-pointer ${
                         active

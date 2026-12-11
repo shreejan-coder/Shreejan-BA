@@ -281,6 +281,7 @@ export function MultiplayerModal({
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
+                data-start="true"
                 data-testid="mp-btn-retry-connection"
                 onClick={onRetryAvailability}
                 className="min-h-[44px] inline-flex items-center gap-2 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-xs px-4 py-2 cursor-pointer"
@@ -312,6 +313,7 @@ export function MultiplayerModal({
             <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
+                data-start="true"
                 data-testid="mp-btn-google-signin"
                 disabled={authLoading}
                 onClick={onSignIn}
@@ -761,6 +763,7 @@ export function MultiplayerModal({
 
               <button
                 type="button"
+                data-start="true"
                 data-testid="mp-btn-host-lobby"
                 disabled={busyAction}
                 onClick={() =>

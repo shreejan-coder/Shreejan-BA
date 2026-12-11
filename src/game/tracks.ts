@@ -308,9 +308,9 @@ function buildRidgeRoadTrack(): TrackData {
 
   const base = buildTrackFromNodes({
     id: 'ridge_road',
-    name: 'Ridge Road',
+    name: 'Bhaktapur',
     subtitle: 'Village Start · Terraced Hairpin · Gorge Bridge',
-    locationLabel: 'Sindhuli Ridge, Nepal Highlands',
+    locationLabel: 'Bhaktapur Ridge, Nepal Highlands',
     storyNote:
       'Roll out past the blue workshop shutter and tea shop at sunrise. Climb the terraced fields to the Himalayan crest, dive through the stacked downhill hairpin around the flowering tree, and cross the steel river bridge.',
     targetTimeSec: 124,
@@ -405,9 +405,9 @@ function buildAfterTheRainTrack(): TrackData {
 
   const base = buildTrackFromNodes({
     id: 'after_the_rain',
-    name: 'After the Rain',
+    name: 'Pokhara',
     subtitle: 'Monsoon Forest Bends & Uphill Village Climb',
-    locationLabel: 'Eastern Forest Ridge, Nepal Highlands',
+    locationLabel: 'Pokhara Ridge, Nepal Highlands',
     storyNote:
       'Fresh monsoon rain leaves dark slick asphalt, muddy shoulders, and active roadside drains. Thread the tight tree-lined bends past the slate-roofed hillside village and nail traction through the tightening uphill finish.',
     targetTimeSec: 94,
@@ -483,9 +483,9 @@ function buildWindValleyTrack(): TrackData {
 
   const base = buildTrackFromNodes({
     id: 'wind_valley',
-    name: 'Wind Valley',
+    name: 'Mustang',
     subtitle: 'Braided Riverbed & Canyon Turn',
-    locationLabel: 'Dry Western Valley, Nepal Highlands',
+    locationLabel: 'Mustang Valley, Nepal Highlands',
     storyNote:
       'Leave the flat-roofed mud-brick settlement behind and open the throttle across broad pale gravel sweepers beside the braided riverbed. Spot the tightening turn early against the northern peaks.',
     targetTimeSec: 86,
@@ -535,10 +535,12 @@ function buildWindValleyTrack(): TrackData {
 }
 
 function buildConnectorSouthTrack(): TrackData {
-  // Cream two-way transfer road linking Ridge Road finish (+720, +1160) -> After the Rain finish (+2580, +120)
-  // Curves cleanly around the outer eastern ridge to meet After the Rain finish collinearly with zero terrace pinch
+  // Cream two-way transfer road linking Bhaktapur finish (+720, +1160) -> Pokhara finish (+2580, +120)
+  // Matches both neighbor endpoint tangents collinearly and transitions surface smoothly away from junctions
   const nodes: TrackNode[] = [
-    { x: 720, y: 46.0, z: 1160, width: 9.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 720, y: 46.0, z: 1160, width: 9.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 745, y: 46.0, z: 1161.07, width: 9.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 785, y: 46.2, z: 1160.0, width: 9.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
     { x: 890, y: 47.0, z: 1125, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 965, y: 52.0, z: 950, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 1090, y: 58.0, z: 720, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
@@ -547,8 +549,10 @@ function buildConnectorSouthTrack(): TrackData {
     { x: 2240, y: 69.5, z: 335, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 2490, y: 71.5, z: 315, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 2635, y: 73.2, z: 225, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
-    { x: 2658, y: 74.2, z: 120, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
-    { x: 2622, y: 74.4, z: 82, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    { x: 2658, y: 74.1, z: 120, width: 9.1, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
+    { x: 2642, y: 74.4, z: 76, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    { x: 2615.5, y: 74.35, z: 84.78, width: 9.3, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    { x: 2597.75, y: 74.2, z: 102.39, width: 9.4, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
     { x: 2580, y: 74.0, z: 120, width: 9.4, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
   ];
 
@@ -556,8 +560,8 @@ function buildConnectorSouthTrack(): TrackData {
     id: 'connector_south',
     name: 'East Gorge Transfer',
     subtitle: 'Two-Way Highland Liaison Road',
-    locationLabel: 'Gorge-to-Monsoon Link',
-    storyNote: 'Cream liaison road linking Ridge Road finish to After the Rain.',
+    locationLabel: 'Bhaktapur-to-Pokhara Link',
+    storyNote: 'Cream liaison road linking Bhaktapur finish to Pokhara.',
     targetTimeSec: 100,
     routeColor: '#efe4c4',
     theme: 'morning_hills',
@@ -571,14 +575,21 @@ function buildConnectorSouthTrack(): TrackData {
 }
 
 function buildConnectorNorthTrack(): TrackData {
-  // Cream two-way transfer road linking Wind Valley finish (-120, -1240) -> After the Rain start (+1080, -600)
+  // Cream two-way transfer road linking Mustang finish (-120, -1240) -> Pokhara start (+1080, -600)
+  // Matches both neighbor endpoint tangents collinearly and transitions surface smoothly away from junctions
   const nodes: TrackNode[] = [
-    { x: -120, y: 84.0, z: -1240, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 95, y: 88.5, z: -1220, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: -120, y: 84.0, z: -1240, width: 9.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -95.02, y: 84.73, z: -1239.08, width: 9.7, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -70.03, y: 85.45, z: -1238.16, width: 9.5, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 10, y: 86.9, z: -1232, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 115, y: 89.2, z: -1216, width: 8.9, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 350, y: 95.0, z: -1145, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 475, y: 101.0, z: -975, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 645, y: 107.0, z: -835, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
     { x: 875, y: 113.5, z: -725, width: 9.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 965, y: 115.4, z: -610, width: 9.1, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1030.75, y: 116.7, z: -591.39, width: 9.2, surface: 'gravel', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 1055.37, y: 117.35, z: -595.69, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
     { x: 1080, y: 118.0, z: -600, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
   ];
 
@@ -586,8 +597,8 @@ function buildConnectorNorthTrack(): TrackData {
     id: 'connector_north',
     name: 'High Pass Transfer',
     subtitle: 'Two-Way Highland Liaison Road',
-    locationLabel: 'Mustang-to-Monsoon Pass',
-    storyNote: 'Cream liaison road linking Wind Valley finish to After the Rain start.',
+    locationLabel: 'Mustang-to-Pokhara Pass',
+    storyNote: 'Cream liaison road linking Mustang finish to Pokhara start.',
     targetTimeSec: 90,
     routeColor: '#efe4c4',
     theme: 'morning_hills',

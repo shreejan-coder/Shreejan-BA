@@ -78,6 +78,7 @@ export function GuestMigrationModal({
         <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
           <button
             type="button"
+            data-start="true"
             data-testid="btn-migration-merge"
             onClick={onImportAndMerge}
             className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 font-display text-sm sm:text-base font-extrabold italic tracking-wide px-3.5 py-2 cursor-pointer"

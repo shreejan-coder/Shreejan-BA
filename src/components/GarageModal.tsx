@@ -164,6 +164,7 @@ export function GarageModal({
                 <button
                   key={spec.id}
                   type="button"
+                  data-start={equipped ? 'true' : undefined}
                   data-testid={`garage-car-${spec.id}`}
                   aria-pressed={focused}
                   onClick={() => handleInspectCar(spec.id)}

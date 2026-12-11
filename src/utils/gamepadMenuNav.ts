@@ -41,61 +41,86 @@ export function findNextFocusableIndex(
     return pickInitialFocusableIndex(candidates);
   }
 
-  const origin = centerOf(candidates[currentIndex].rect);
+  const o = candidates[currentIndex].rect;
+  const origin = centerOf(o);
+  const oRight = o.left + o.width;
+  const oBottom = o.top + o.height;
   let bestIdx = -1;
   let bestScore = Infinity;
 
   for (let i = 0; i < candidates.length; i++) {
     if (i === currentIndex) continue;
-    const cand = centerOf(candidates[i].rect);
+    const c = candidates[i].rect;
+    const cand = centerOf(c);
+    const cRight = c.left + c.width;
+    const cBottom = c.top + c.height;
     const dx = cand.cx - origin.cx;
     const dy = cand.cy - origin.cy;
 
-    let primaryDist = 0;
-    let crossDist = 0;
     let inDirection = false;
+    let score = Infinity;
 
     switch (direction) {
-      case 'left':
-        inDirection = dx < -4;
-        primaryDist = -dx;
-        crossDist = Math.abs(dy);
+      case 'left': {
+        inDirection = dx < -3;
+        if (!inDirection) break;
+        const vOverlap = Math.min(oBottom, cBottom) - Math.max(o.top, c.top);
+        const edgeDist = Math.max(0, o.left - cRight);
+        if (vOverlap > 0) {
+          score = edgeDist + Math.abs(dy) * 0.2 + -dx * 0.05;
+        } else {
+          const perpGap = c.top >= oBottom ? c.top - oBottom : o.top - cBottom;
+          score = 10000 + edgeDist + perpGap * 2.2 + Math.abs(dy) * 0.1;
+        }
         break;
-      case 'right':
-        inDirection = dx > 4;
-        primaryDist = dx;
-        crossDist = Math.abs(dy);
+      }
+      case 'right': {
+        inDirection = dx > 3;
+        if (!inDirection) break;
+        const vOverlap = Math.min(oBottom, cBottom) - Math.max(o.top, c.top);
+        const edgeDist = Math.max(0, c.left - oRight);
+        if (vOverlap > 0) {
+          score = edgeDist + Math.abs(dy) * 0.2 + dx * 0.05;
+        } else {
+          const perpGap = c.top >= oBottom ? c.top - oBottom : o.top - cBottom;
+          score = 10000 + edgeDist + perpGap * 2.2 + Math.abs(dy) * 0.1;
+        }
         break;
-      case 'up':
-        inDirection = dy < -4;
-        primaryDist = -dy;
-        crossDist = Math.abs(dx);
+      }
+      case 'up': {
+        inDirection = dy < -3;
+        if (!inDirection) break;
+        const hOverlap = Math.min(oRight, cRight) - Math.max(o.left, c.left);
+        const edgeDist = Math.max(0, o.top - cBottom);
+        if (hOverlap > 0) {
+          score = edgeDist + Math.abs(dx) * 0.2 + -dy * 0.05;
+        } else {
+          const perpGap = c.left >= oRight ? c.left - oRight : o.left - cRight;
+          score = 10000 + edgeDist + perpGap * 2.2 + Math.abs(dx) * 0.1;
+        }
         break;
-      case 'down':
-        inDirection = dy > 4;
-        primaryDist = dy;
-        crossDist = Math.abs(dx);
+      }
+      case 'down': {
+        inDirection = dy > 3;
+        if (!inDirection) break;
+        const hOverlap = Math.min(oRight, cRight) - Math.max(o.left, c.left);
+        const edgeDist = Math.max(0, c.top - oBottom);
+        if (hOverlap > 0) {
+          score = edgeDist + Math.abs(dx) * 0.2 + dy * 0.05;
+        } else {
+          const perpGap = c.left >= oRight ? c.left - oRight : o.left - cRight;
+          score = 10000 + edgeDist + perpGap * 2.2 + Math.abs(dx) * 0.1;
+        }
         break;
+      }
     }
 
     if (!inDirection) continue;
-    const score = primaryDist + crossDist * 2.4;
     if (score < bestScore) {
       bestScore = score;
       bestIdx = i;
     }
   }
 
-  if (bestIdx >= 0) {
-    return bestIdx;
-  }
-
-  // Soft wrap only for linear single-row or single-column navigation edge cases
-  if (direction === 'right') {
-    return currentIndex;
-  }
-  if (direction === 'left') {
-    return currentIndex;
-  }
-  return currentIndex;
+  return bestIdx >= 0 ? bestIdx : currentIndex;
 }

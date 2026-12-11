@@ -465,7 +465,7 @@ export class RallyEngine {
     const height = container.clientHeight || window.innerHeight;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobilePerf,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: this.isSoftwareGl,
     });
@@ -506,19 +506,19 @@ export class RallyEngine {
     this.sunLight.position.set(152, 46, -54);
     this.sunLight.castShadow = false;
     const shadowSize = this.isSoftwareGl || this.isMobilePerf ? 1024 : 2048;
-    this.shadowTexelWorld = 84 / shadowSize;
+    const d = this.isMobilePerf ? 22 : 28;
+    this.shadowTexelWorld = (d * 2) / shadowSize;
     this.sunLight.shadow.mapSize.width = shadowSize;
     this.sunLight.shadow.mapSize.height = shadowSize;
-    const d = 42;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 340;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.025;
-    this.sunLight.shadow.radius = 2.5;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.012;
+    this.sunLight.shadow.radius = 1.25;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -2560,7 +2560,8 @@ export class RallyEngine {
       }
 
       this.hudTimer += dt;
-      if (this.hudTimer >= 0.066) {
+      const hudInterval = this.isMobilePerf ? 0.1 : 0.066;
+      if (this.hudTimer >= hudInterval) {
         this.hudTimer = 0;
         this.emitHud();
       }
@@ -2630,7 +2631,7 @@ export class RallyEngine {
     }
 
     const clampedSusp = Math.max(-0.08, Math.min(0.08, pose.suspensionOffset));
-    rig.shadowDisc.position.y = 0.016 - clampedSusp;
+    rig.shadowDisc.position.y = Math.max(0.038, 0.044 - clampedSusp);
   }
 
   private getTitleShowcasePose(): CarRenderPose {
@@ -2757,7 +2758,7 @@ export class RallyEngine {
     const rawX = this.screen === 'title' ? 0 : this.car.x;
     const anchorY = this.screen === 'title' ? 0 : this.car.y;
     const rawZ = this.screen === 'title' ? 0 : this.car.z;
-    const texel = this.shadowTexelWorld || 84 / 1024;
+    const texel = this.shadowTexelWorld || 56 / 1024;
     const anchorX = Math.round(rawX / texel) * texel;
     const anchorZ = Math.round(rawZ / texel) * texel;
     this.sunLight.position.set(anchorX + sx, anchorY + sy, anchorZ + sz);

@@ -554,18 +554,18 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const [csC, csCtx] = makeCanvas(256, 256);
   csCtx.clearRect(0, 0, 256, 256);
   // Outer soft ambient shadow falloff
-  const outerGrad = csCtx.createRadialGradient(128, 128, 36, 128, 128, 124);
-  outerGrad.addColorStop(0, 'rgba(2, 4, 9, 0.78)');
-  outerGrad.addColorStop(0.55, 'rgba(2, 4, 9, 0.44)');
-  outerGrad.addColorStop(0.84, 'rgba(2, 4, 9, 0.12)');
+  const outerGrad = csCtx.createRadialGradient(128, 128, 34, 128, 128, 126);
+  outerGrad.addColorStop(0, 'rgba(2, 4, 9, 0.88)');
+  outerGrad.addColorStop(0.55, 'rgba(2, 4, 9, 0.56)');
+  outerGrad.addColorStop(0.84, 'rgba(2, 4, 9, 0.2)');
   outerGrad.addColorStop(1, 'rgba(2, 4, 9, 0)');
   csCtx.fillStyle = outerGrad;
   csCtx.fillRect(0, 0, 256, 256);
   // Crisp inner chassis footprint shadow so wheels and underbody look planted
   csCtx.save();
-  csCtx.filter = 'blur(12px)';
-  csCtx.fillStyle = 'rgba(2, 4, 9, 0.92)';
-  drawRoundedRectPath(csCtx, 42, 26, 172, 204, 34);
+  csCtx.filter = 'blur(9px)';
+  csCtx.fillStyle = 'rgba(2, 4, 9, 0.96)';
+  drawRoundedRectPath(csCtx, 38, 22, 180, 212, 30);
   csCtx.fill();
   csCtx.restore();
   const contactShadow = finalizeTexture(csC, 1, 1, 1);
