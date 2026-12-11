@@ -363,30 +363,13 @@ export function RaceHud({
             className="px-2 py-0.5 text-[11px] font-bold text-amber-200"
             style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.95)' }}
           >
-            {touchControlsVisible
-              ? 'Use Pause -> Retry if stuck off-road'
-              : 'Press R to reset cleanly onto the road'}
+            {touchControlsVisible ? 'Pause -> Retry if stuck' : 'R to recover'}
           </div>
         )}
       </div>
 
-      {/* Bottom Row: Desktop Hints (left) & Desktop GPS Radar Minimap (right); omitted when touch controls active */}
-      <div className="flex items-end justify-between gap-4">
-        {!touchControlsVisible && hud.screen === 'playing' ? (
-          <div
-            data-testid="desktop-controls-hint"
-            className="hidden sm:inline-flex items-center text-[11px] font-semibold tracking-wider uppercase text-zinc-100"
-            style={{
-              textShadow: '0 2px 6px rgba(0,0,0,0.95), 0 0 3px rgba(0,0,0,0.85)',
-            }}
-          >
-            {hud.gamepadConnected
-              ? 'LS Steer · RT Gas · LT Brake · A Drift · B Nitro · Y Camera · Menu Pause'
-              : 'WASD / Arrows Drive · Space Drift · Shift Nitro · C Camera · R Recover · Esc Pause'}
-          </div>
-        ) : (
-          <div />
-        )}
+      {/* Bottom Row: Desktop GPS Radar Minimap (right); omitted when touch controls active */}
+      <div className="flex items-end justify-end gap-4">
 
         {!touchControlsVisible && (
           <UpcomingRoadMap

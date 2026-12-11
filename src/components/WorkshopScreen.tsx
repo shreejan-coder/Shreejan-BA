@@ -29,6 +29,7 @@ import {
   getCarShortfall,
 } from '../game/career';
 import { GLB_CAR_SPEC_BY_ID, GLB_CAR_SPECS } from '../game/glbCarCatalog';
+import { STAGE_THUMBNAIL_BY_EVENT } from '../game/mapThumbnails';
 import type {
   BotDifficulty,
   CareerState,
@@ -129,8 +130,6 @@ export function WorkshopScreen({
     GLB_CAR_SPECS.findIndex((s) => s.id === focusedCarId)
   );
   const focusedSpec = GLB_CAR_SPECS[focusedIdx] ?? GLB_CAR_SPECS[0];
-  const equippedSpec =
-    GLB_CAR_SPEC_BY_ID[career.selectedGlbCar] ?? GLB_CAR_SPECS[0];
   const focusedOwned = career.ownedCars.includes(focusedSpec.id);
   const focusedSelected = focusedOwned && career.selectedGlbCar === focusedSpec.id;
   const focusedShortfall = getCarShortfall(career, focusedSpec.id);
@@ -653,15 +652,6 @@ export function WorkshopScreen({
               )}
             </div>
           </div>
-
-          {!focusedOwned && (
-            <div
-              className="text-center text-[11px] font-semibold text-amber-200 rounded border border-amber-400/35 px-2.5 py-1"
-              style={{ backgroundColor: 'rgba(16, 18, 24, 0.85)' }}
-            >
-              Previewing locked car · Race uses {equippedSpec.label}
-            </div>
-          )}
         </div>
 
         {/* Center Showroom Viewport Carousel Arrows Flanking the Car (Desktop & Compact Landscape) */}
@@ -702,55 +692,67 @@ export function WorkshopScreen({
             compactLandscape ? 'w-[164px] sm:w-[194px] md:w-[218px] gap-1' : 'w-full lg:w-[290px] gap-2 justify-between'
           }`}
         >
-          {/* Separate Clickable Map Section */}
+          {/* Separate Clickable Map Section with Preview Image */}
           <button
             type="button"
             data-testid="btn-open-map-card"
             onClick={onOpenMap}
             aria-label={`Open Map Selection (Active: ${selectedMeta.name})`}
-            className={`pointer-events-auto w-full rounded-md border border-zinc-700/85 hover:border-amber-400 text-left text-zinc-100 shadow-2xl transition-colors cursor-pointer ${
-              compactLandscape ? 'p-1.5 sm:p-2' : 'p-3'
-            }`}
-            style={{ backgroundColor: 'rgba(16, 18, 24, 0.9)' }}
+            className="pointer-events-auto relative w-full rounded-md border border-zinc-700/85 hover:border-amber-400 text-left text-zinc-100 shadow-2xl transition-colors cursor-pointer overflow-hidden bg-zinc-950"
           >
+            <img
+              src={STAGE_THUMBNAIL_BY_EVENT[selectedMeta.id]}
+              alt=""
+              draggable={false}
+              className="absolute inset-0 w-full h-full object-cover opacity-50 pointer-events-none select-none"
+            />
             <div
-              className={`flex items-center justify-between font-bold uppercase tracking-wider ${
-                compactLandscape ? 'text-[8px] sm:text-[9px]' : 'text-[10px]'
-              }`}
+              className="relative z-10 w-full"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(12,14,20,0.92) 0%, rgba(12,14,20,0.68) 100%)',
+              }}
             >
-              <span className="inline-flex items-center gap-1 text-amber-300">
-                <MapPin className="w-3 h-3 shrink-0" />
-                <span>Map</span>
-              </span>
-              <span className="font-mono-tabular text-zinc-300">
-                {career.wonEvents.length}/{EVENTS_META.length} Won
-              </span>
-            </div>
-            <div className="mt-1 flex items-center justify-between gap-1.5">
-              <div className="min-w-0">
+              <div className={compactLandscape ? 'p-1.5 sm:p-2' : 'p-3'}>
                 <div
-                  data-testid="workshop-selected-map-name"
-                  className={`font-display font-extrabold italic tracking-wide text-white truncate ${
-                    compactLandscape ? 'text-xs sm:text-sm' : 'text-base'
+                  className={`flex items-center justify-between font-bold uppercase tracking-wider ${
+                    compactLandscape ? 'text-[8px] sm:text-[9px]' : 'text-[10px]'
                   }`}
                 >
-                  {selectedMeta.order}. {selectedMeta.name}
+                  <span className="inline-flex items-center gap-1 text-amber-300">
+                    <MapPin className="w-3 h-3 shrink-0" />
+                    <span>Map</span>
+                  </span>
+                  <span className="font-mono-tabular text-zinc-200">
+                    {career.wonEvents.length}/{EVENTS_META.length}
+                  </span>
                 </div>
-                <div
-                  className={`text-zinc-400 truncate ${
-                    compactLandscape ? 'text-[9px]' : 'text-[11px]'
-                  }`}
-                >
-                  {career.bestTimes[selectedMeta.id] !== undefined
-                    ? `Best ${formatRallyTime(career.bestTimes[selectedMeta.id]!).slice(0, 5)}`
-                    : selectedMeta.lengthLabel}{' '}
-                  · {selectedMeta.surfaceSummary.split(' · ')[0]}
+                <div className="mt-1 flex items-center justify-between gap-1.5">
+                  <div className="min-w-0">
+                    <div
+                      data-testid="workshop-selected-map-name"
+                      className={`font-display font-extrabold italic tracking-wide text-white truncate ${
+                        compactLandscape ? 'text-xs sm:text-sm' : 'text-base'
+                      }`}
+                    >
+                      {selectedMeta.order}. {selectedMeta.name}
+                    </div>
+                    <div
+                      className={`text-zinc-300 truncate ${
+                        compactLandscape ? 'text-[9px]' : 'text-[11px]'
+                      }`}
+                    >
+                      {career.bestTimes[selectedMeta.id] !== undefined
+                        ? `Best ${formatRallyTime(career.bestTimes[selectedMeta.id]!).slice(0, 5)}`
+                        : selectedMeta.lengthLabel}
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-0.5 rounded border border-amber-400/50 bg-zinc-950/75 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200 shrink-0">
+                    <span>Change</span>
+                    <ChevronRight className="w-3 h-3" />
+                  </span>
                 </div>
               </div>
-              <span className="inline-flex items-center gap-0.5 rounded border border-amber-400/50 bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-200 shrink-0">
-                <span>Change</span>
-                <ChevronRight className="w-3 h-3" />
-              </span>
             </div>
           </button>
 
@@ -770,7 +772,7 @@ export function WorkshopScreen({
                     data-testid="workshop-base-reward"
                     className="font-mono-tabular text-amber-300"
                   >
-                    Base: {activeBaseReward} C
+                    {activeBaseReward} C
                   </span>
                 </div>
               )}
@@ -810,7 +812,7 @@ export function WorkshopScreen({
             </div>
           </div>
 
-          <div className="pointer-events-auto flex flex-col gap-1">
+          <div className="pointer-events-auto flex flex-col gap-1.5">
             <button
               type="button"
               data-start="true"
@@ -830,13 +832,15 @@ export function WorkshopScreen({
               type="button"
               data-testid="btn-free-roam"
               onClick={() => onStartFreeRoam(career.selectedEvent)}
-              className={`w-full inline-flex items-center justify-center gap-1 rounded border border-zinc-600/80 hover:border-amber-400/70 text-zinc-200 hover:text-white font-semibold transition-colors cursor-pointer ${
-                compactLandscape ? 'text-[10px] px-2 py-[3px]' : 'gap-1.5 text-xs px-3 py-1.5'
+              className={`w-full inline-flex items-center justify-center gap-2 rounded-md border border-amber-400/55 hover:border-amber-400 text-white font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-lg ${
+                compactLandscape
+                  ? 'min-h-[34px] text-xs px-2.5 py-1'
+                  : 'min-h-[44px] text-sm px-4 py-2.5'
               }`}
-              style={{ backgroundColor: 'rgba(16, 18, 24, 0.88)' }}
+              style={{ backgroundColor: 'rgba(20, 24, 32, 0.94)' }}
             >
-              <Compass className="w-3 h-3 text-amber-400 shrink-0" />
-              <span className="truncate">Free Roam · {selectedMeta.name}</span>
+              <Compass className={compactLandscape ? 'w-3.5 h-3.5 text-amber-400 shrink-0' : 'w-4 h-4 text-amber-400 shrink-0'} />
+              <span className="truncate">Free Roam</span>
             </button>
           </div>
         </div>
@@ -990,13 +994,6 @@ export function WorkshopScreen({
               );
             })}
           </div>
-        </div>
-
-        <div
-          className="hidden lg:block text-center text-[11px] font-medium text-zinc-200/90 tracking-wider uppercase"
-          style={{ textShadow: '0 1px 6px rgba(0,0,0,0.95)' }}
-        >
-          WASD / Arrows Drive · Space Drift · Shift Nitro · R Recover · Esc Pause · Controller Supported
         </div>
       </div>
     </div>

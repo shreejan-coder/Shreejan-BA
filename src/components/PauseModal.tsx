@@ -80,12 +80,7 @@ export function PauseModal({
             data-testid="pause-orientation-notice"
             className="mt-1.5 rounded border border-amber-400/50 bg-amber-400/10 px-2.5 py-1 text-[11px] font-medium text-amber-200"
           >
-            Paused automatically when phone turned portrait. Tap Resume when ready to drive.
-          </p>
-        )}
-        {multiplayerActive && (
-          <p className="mt-1 text-[11px] text-zinc-400">
-            Live opponents continue racing on track while your local menu is open.
+            Auto-paused in portrait.
           </p>
         )}
 
@@ -197,24 +192,21 @@ export function PauseModal({
           <div className="flex flex-col gap-2">
             <button
               type="button"
+              data-start="true"
               onClick={onResume}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-md bg-amber-400 hover:bg-amber-300 text-stone-950 font-display text-base sm:text-lg font-extrabold tracking-wide py-2 cursor-pointer"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-md bg-amber-400 hover:bg-amber-300 text-stone-950 font-display text-base sm:text-lg font-extrabold tracking-wide py-2 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
-              {multiplayerActive
-                ? 'Resume Race'
-                : freeRoam
-                  ? 'Resume Drive'
-                  : 'Resume Stage'}
+              Resume
             </button>
             {!multiplayerActive && (
               <button
                 type="button"
                 onClick={onRetry}
-                className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-xs sm:text-sm py-2 cursor-pointer"
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-xs sm:text-sm py-2 cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
-                {freeRoam ? 'Restart Free Roam' : 'Retry Stage'}
+                Retry
               </button>
             )}
             {showFullscreenButton && onToggleFullscreen && (
@@ -222,22 +214,22 @@ export function PauseModal({
                 type="button"
                 data-testid="pause-btn-fullscreen"
                 onClick={onToggleFullscreen}
-                className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-amber-300 font-semibold text-xs sm:text-sm py-2 cursor-pointer"
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-amber-300 font-semibold text-xs sm:text-sm py-2 cursor-pointer"
               >
                 {fullscreenActive ? (
                   <Minimize2 className="w-4 h-4 shrink-0" />
                 ) : (
                   <Maximize2 className="w-4 h-4 shrink-0" />
                 )}
-                <span>{fullscreenActive ? 'Exit Fullscreen' : 'Enter Fullscreen'}</span>
+                <span>{fullscreenActive ? 'Exit Fullscreen' : 'Fullscreen'}</span>
               </button>
             )}
             <button
               type="button"
               onClick={onReturnToWorkshop}
-              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-300 font-semibold text-xs sm:text-sm py-2 cursor-pointer"
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-300 font-semibold text-xs sm:text-sm py-2 cursor-pointer"
             >
-              {multiplayerActive ? 'Leave Multiplayer Race' : 'Main Menu'}
+              Main Menu
             </button>
           </div>
         </div>

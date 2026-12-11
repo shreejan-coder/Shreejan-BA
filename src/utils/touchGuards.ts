@@ -1,4 +1,3 @@
-export const LONG_PRESS_CANCEL_MS = 450;
 export const TOUCH_MOVE_CANCEL_PX = 14;
 export const SUPPRESS_CLICK_WINDOW_MS = 650;
 
@@ -20,10 +19,12 @@ export interface SuppressedTouchClick {
 }
 
 /**
- * Pure state machine preventing unintended clicks, frozen active highlights,
- * and phantom synthetic clicks when a mobile user long-presses or drags across
- * UI buttons. Driving controls marked with `data-allow-longpress="true"` are
- * intentionally excluded so holding Gas/Brake/Steer works continuously.
+ * Pure state machine preventing accidental phantom clicks when scrolling/dragging
+ * across UI buttons or when touch input is interrupted (`pointercancel`).
+ *
+ * Stationary presses on a UI button — even if held > 450ms — are NEVER discarded
+ * when released on the same button so menu clicks never feel frozen/ignored.
+ * Driving controls marked `data-allow-longpress="true"` bypass suppression completely.
  */
 export class TouchClickGuard {
   private activePresses = new Map<number, ActiveTouchPress>();
@@ -88,11 +89,8 @@ export class TouchClickGuard {
       return false;
     }
 
-    const heldMs = params.nowMs - entry.startTimeMs;
     const shouldSuppress =
-      Boolean(params.canceled) ||
-      entry.movedBeyondThreshold ||
-      heldMs >= LONG_PRESS_CANCEL_MS;
+      Boolean(params.canceled) || entry.movedBeyondThreshold;
 
     if (shouldSuppress) {
       this.pruneExpired(params.nowMs);
@@ -120,9 +118,7 @@ export class TouchClickGuard {
         s.targetControlKey !== null &&
         params.targetControlKey !== null &&
         s.targetControlKey === params.targetControlKey;
-      const coordMatch =
-        Math.hypot(params.x - s.x, params.y - s.y) <= 44 ||
-        (params.x === 0 && params.y === 0);
+      const coordMatch = Math.hypot(params.x - s.x, params.y - s.y) <= 36;
       if (keyMatch || coordMatch) {
         this.suppressedClicks.splice(i, 1);
         return true;

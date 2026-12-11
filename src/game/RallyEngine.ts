@@ -147,6 +147,18 @@ export interface StageFinishPayload {
   playerCarName: string;
 }
 
+export type GamepadMenuAction =
+  | 'prev_car'
+  | 'next_car'
+  | 'confirm'
+  | 'back'
+  | 'nav_up'
+  | 'nav_down'
+  | 'nav_left'
+  | 'nav_right'
+  | 'lb'
+  | 'rb';
+
 export interface RallyEngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onStageFinished: (payload: StageFinishPayload) => void;
@@ -158,7 +170,7 @@ export interface RallyEngineCallbacks {
   onCameraModeChange?: (mode: CameraViewId) => void;
   onTogglePerf?: () => void;
   onCarModelsStatusChange?: (statuses: GlbCarLoadInfo[]) => void;
-  onGamepadMenuAction?: (action: 'prev_car' | 'next_car' | 'confirm' | 'back') => void;
+  onGamepadMenuAction?: (action: GamepadMenuAction) => void;
 }
 
 interface RemoteVisualRacer {
@@ -369,6 +381,15 @@ export class RallyEngine {
   private prevPadPrev = false;
   private prevPadNext = false;
   private prevPadConfirm = false;
+  private prevPadNavUp = false;
+  private prevPadNavDown = false;
+  private prevPadNavLeft = false;
+  private prevPadNavRight = false;
+  private prevPadLb = false;
+  private prevPadRb = false;
+  private menuNavHoldDir: 'nav_up' | 'nav_down' | 'nav_left' | 'nav_right' | null = null;
+  private menuNavNextRepeatAtMs = 0;
+  private lastScreenChangeAtMs = 0;
   private playerStuckTimer = 0;
   private nitroRumbleCooldown = 0;
   private impactRumbleCooldown = 0;
@@ -1399,6 +1420,7 @@ export class RallyEngine {
     this.clearInputs();
     this.countdownTimer = skipCountdown ? 0 : 3.0;
     this.lastBeepSecond = skipCountdown ? 0 : 4;
+    this.lastScreenChangeAtMs = performance.now();
     document.body.dataset.state = 'playing';
     this.callbacks.onScreenChange('playing');
     this.emitHud();
@@ -1425,6 +1447,7 @@ export class RallyEngine {
     this.clearInputs();
     this.countdownTimer = 0;
     this.lastBeepSecond = 0;
+    this.lastScreenChangeAtMs = performance.now();
     document.body.dataset.state = 'playing';
     this.callbacks.onScreenChange('playing');
     this.emitHud();
@@ -1653,6 +1676,7 @@ export class RallyEngine {
   public pause(): void {
     if (this.screen !== 'playing') return;
     this.screen = 'paused';
+    this.lastScreenChangeAtMs = performance.now();
     this.clearInputs();
     this.audio.silence();
     document.body.dataset.state = 'paused';
@@ -1665,6 +1689,7 @@ export class RallyEngine {
     this.audio.unlock();
     this.clearInputs();
     this.screen = 'playing';
+    this.lastScreenChangeAtMs = performance.now();
     document.body.dataset.state = 'playing';
     this.callbacks.onScreenChange('playing');
     this.emitHud();
@@ -1677,6 +1702,7 @@ export class RallyEngine {
     this.clearRemoteRacers();
     this.freeRoam = false;
     this.screen = 'title';
+    this.lastScreenChangeAtMs = performance.now();
     document.body.dataset.state = 'title';
     this.resetRunState();
     this.callbacks.onScreenChange('title');
@@ -1764,35 +1790,79 @@ export class RallyEngine {
     const pads = typeof navigator !== 'undefined' ? navigator.getGamepads?.() : null;
     const firstPad = pads ? Array.from(pads).find((p) => p && p.connected) ?? null : null;
     const snap = sampleStandardGamepad(firstPad);
+    const prevConnected = this.gamepadConnected;
     this.gamepadConnected = snap.connected;
+    if (snap.connected !== prevConnected) {
+      this.emitHud();
+    }
+    const nowMs = performance.now();
+    const pastTransitionCooldown = nowMs - this.lastScreenChangeAtMs > 280;
 
     if (snap.connected) {
-      if (snap.pause && !this.prevPadPause) {
+      if (snap.pause && !this.prevPadPause && pastTransitionCooldown) {
         if (this.screen === 'playing') this.pause();
         else if (this.screen === 'paused') this.resume();
       }
-      if (snap.back && !this.prevPadBack) {
-        if (this.screen === 'paused') {
-          this.resume();
-        } else if (this.screen === 'title' || this.screen === 'gameover') {
-          this.callbacks.onGamepadMenuAction?.('back');
-        }
-      }
-      if (snap.cameraToggle && !this.prevPadCameraToggle && this.screen === 'playing') {
+      if (
+        snap.cameraToggle &&
+        !this.prevPadCameraToggle &&
+        (this.screen === 'playing' || this.screen === 'paused')
+      ) {
         this.cycleCameraMode();
       }
       if (snap.recover && !this.prevPadRecover && this.screen === 'playing') {
         this.triggerRecover();
       }
-      if (this.screen === 'title') {
-        if (snap.prevCar && !this.prevPadPrev) {
-          this.callbacks.onGamepadMenuAction?.('prev_car');
-        } else if (snap.nextCar && !this.prevPadNext) {
-          this.callbacks.onGamepadMenuAction?.('next_car');
-        } else if (snap.confirm && !this.prevPadConfirm) {
-          this.callbacks.onGamepadMenuAction?.('confirm');
+
+      if (this.screen !== 'playing') {
+        if (pastTransitionCooldown) {
+          if (snap.back && !this.prevPadBack) {
+            this.callbacks.onGamepadMenuAction?.('back');
+          } else if (snap.confirm && !this.prevPadConfirm) {
+            this.callbacks.onGamepadMenuAction?.('confirm');
+          } else if (snap.lb && !this.prevPadLb) {
+            this.callbacks.onGamepadMenuAction?.('lb');
+          } else if (snap.rb && !this.prevPadRb) {
+            this.callbacks.onGamepadMenuAction?.('rb');
+          }
+
+          let activeDir: 'nav_up' | 'nav_down' | 'nav_left' | 'nav_right' | null = null;
+          let freshDir = false;
+          if (snap.navUp) {
+            activeDir = 'nav_up';
+            freshDir = !this.prevPadNavUp;
+          } else if (snap.navDown) {
+            activeDir = 'nav_down';
+            freshDir = !this.prevPadNavDown;
+          } else if (snap.navLeft) {
+            activeDir = 'nav_left';
+            freshDir = !this.prevPadNavLeft;
+          } else if (snap.navRight) {
+            activeDir = 'nav_right';
+            freshDir = !this.prevPadNavRight;
+          }
+
+          if (activeDir) {
+            if (freshDir) {
+              this.menuNavHoldDir = activeDir;
+              this.menuNavNextRepeatAtMs = nowMs + 340;
+              this.callbacks.onGamepadMenuAction?.(activeDir);
+            } else if (
+              this.menuNavHoldDir === activeDir &&
+              nowMs >= this.menuNavNextRepeatAtMs
+            ) {
+              this.menuNavNextRepeatAtMs = nowMs + 135;
+              this.callbacks.onGamepadMenuAction?.(activeDir);
+            }
+          } else {
+            this.menuNavHoldDir = null;
+          }
         }
+      } else {
+        this.menuNavHoldDir = null;
       }
+    } else {
+      this.menuNavHoldDir = null;
     }
 
     this.prevPadPause = snap.pause;
@@ -1802,6 +1872,12 @@ export class RallyEngine {
     this.prevPadPrev = snap.prevCar;
     this.prevPadNext = snap.nextCar;
     this.prevPadConfirm = snap.confirm;
+    this.prevPadNavUp = snap.navUp;
+    this.prevPadNavDown = snap.navDown;
+    this.prevPadNavLeft = snap.navLeft;
+    this.prevPadNavRight = snap.navRight;
+    this.prevPadLb = snap.lb;
+    this.prevPadRb = snap.rb;
     return snap;
   }
 
@@ -2378,7 +2454,9 @@ export class RallyEngine {
           );
           this.audio.playFinishFanfare();
           this.audio.silence();
+          this.clearInputs();
           this.screen = 'gameover';
+          this.lastScreenChangeAtMs = performance.now();
           document.body.dataset.state = 'gameover';
           this.callbacks.onStageFinished({
             runId: this.activeRunId,

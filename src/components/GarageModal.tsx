@@ -416,24 +416,18 @@ export function GarageModal({
         </div>
       </div>
 
-      <div className="flex flex-col items-center gap-1 shrink-0">
-        {!isOwned && (
+      {!isOwned && (
+        <div className="flex flex-col items-center shrink-0">
           <div
             data-testid="garage-preview-lock-badge"
             className="pointer-events-auto inline-flex items-center gap-1.5 rounded-md border border-amber-400/60 px-2.5 py-1 text-[11px] font-bold text-amber-300"
             style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
           >
             <Lock className="w-3 h-3 text-amber-400 shrink-0" />
-            <span>Locked · {focusedSpec.price} Coins to Unlock</span>
+            <span>Locked · {focusedSpec.price} Coins</span>
           </div>
-        )}
-        <div
-          className="hidden md:block text-center text-[11px] text-stone-300 tracking-wide"
-          style={{ textShadow: '0 1px 6px rgba(0,0,0,0.9)' }}
-        >
-          Preview any rally car rotating 360° · Purchased cars unlock permanently
         </div>
-      </div>
+      )}
     </div>
   );
 }

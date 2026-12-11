@@ -76,7 +76,11 @@ import type {
   MultiplayerStandingsEntry,
   RemoteRacerState,
 } from './game/multiplayerTypes';
-import { RallyEngine, type StageFinishPayload } from './game/RallyEngine';
+import {
+  RallyEngine,
+  type GamepadMenuAction,
+  type StageFinishPayload,
+} from './game/RallyEngine';
 import type {
   BotDifficulty,
   CameraViewId,
@@ -89,6 +93,12 @@ import type {
   HudSnapshot,
   TimeOfDayId,
 } from './game/types';
+import {
+  findNextFocusableIndex,
+  pickInitialFocusableIndex,
+  type FocusCandidate,
+  type MenuNavDirection,
+} from './utils/gamepadMenuNav';
 import { TouchClickGuard } from './utils/touchGuards';
 
 interface AuthProfile {
@@ -262,6 +272,8 @@ export default function App() {
   overlayOpenRef.current =
     garageOpen || mapOpen || settingsOpen || multiplayerOpen || Boolean(pendingMigration);
   const prevPadConnectedRef = useRef(false);
+  const gamepadFocusedElRef = useRef<HTMLElement | null>(null);
+  const requiresLandscapeRef = useRef(false);
 
   const authUserRef = useRef<AuthProfile | null>(null);
   authUserRef.current = authUser;
@@ -344,28 +356,26 @@ export default function App() {
 
   const handleStageFinished = useCallback(
     (payload: StageFinishPayload) => {
-      setCareer((prev) => {
-        const { nextCareer, summary } = applyStageCompletion(
-          prev,
-          payload.eventId,
-          payload.stageTime,
-          {
-            runId: payload.runId,
-            racePosition: payload.racePosition,
-            totalRacers: payload.totalRacers,
-            standings: payload.standings,
-            botDifficulty: payload.botDifficulty,
-            playerCarId: payload.playerCarId,
-            playerCarName: payload.playerCarName,
-          }
-        );
-        careerRef.current = nextCareer;
-        saveCareerState(nextCareer);
-        engineRef.current?.updateCareer(nextCareer);
-        scheduleCloudSave(nextCareer, true);
-        setFinishSummary(summary);
-        return nextCareer;
-      });
+      const { nextCareer, summary } = applyStageCompletion(
+        careerRef.current,
+        payload.eventId,
+        payload.stageTime,
+        {
+          runId: payload.runId,
+          racePosition: payload.racePosition,
+          totalRacers: payload.totalRacers,
+          standings: payload.standings,
+          botDifficulty: payload.botDifficulty,
+          playerCarId: payload.playerCarId,
+          playerCarName: payload.playerCarName,
+        }
+      );
+      careerRef.current = nextCareer;
+      setCareer(nextCareer);
+      saveCareerState(nextCareer);
+      engineRef.current?.updateCareer(nextCareer);
+      scheduleCloudSave(nextCareer, true);
+      setFinishSummary(summary);
     },
     [scheduleCloudSave]
   );
@@ -493,63 +503,8 @@ export default function App() {
     setShowPerf((v) => !v);
   }, []);
 
-  const handleGamepadMenuAction = useCallback(
-    (action: 'prev_car' | 'next_car' | 'confirm' | 'back') => {
-      if (action === 'back') {
-        if (screenRef.current === 'title') {
-          if (multiplayerOpenRef.current) {
-            setMultiplayerOpen(false);
-          } else if (garageOpenRef.current) {
-            setGarageOpen(false);
-            setGarageFocusCarId(null);
-            setFocusedCarId(careerRef.current.selectedGlbCar);
-          } else if (mapOpenRef.current) {
-            setMapOpen(false);
-          } else if (settingsOpenRef.current) {
-            setSettingsOpen(false);
-          }
-        } else if (screenRef.current === 'gameover') {
-          setFinishSummary(null);
-          setFocusedCarId(careerRef.current.selectedGlbCar);
-          engineRef.current?.setPreviewGlbCar(null);
-          engineRef.current?.returnToWorkshop();
-        }
-        return;
-      }
-
-      if (screenRef.current !== 'title' || overlayOpenRef.current) return;
-      if (action === 'confirm') {
-        const eventId = careerRef.current.selectedEvent;
-        if (!careerRef.current.unlockedEvents.includes(eventId)) return;
-        setGarageOpen(false);
-        setMapOpen(false);
-        setSettingsOpen(false);
-        setFinishSummary(null);
-        setFocusedCarId(careerRef.current.selectedGlbCar);
-        engineRef.current?.setPreviewGlbCar(null);
-        updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
-        engineRef.current?.startStage(eventId);
-        return;
-      }
-      const delta = action === 'prev_car' ? -1 : 1;
-      const curIdx = Math.max(
-        0,
-        GLB_CAR_SPECS.findIndex((s) => s.id === focusedCarIdRef.current)
-      );
-      const nextIdx =
-        (curIdx + delta + GLB_CAR_SPECS.length) % GLB_CAR_SPECS.length;
-      const nextSpec = GLB_CAR_SPECS[nextIdx];
-      if (!nextSpec) return;
-      setFocusedCarId(nextSpec.id);
-      focusedCarIdRef.current = nextSpec.id;
-      if (careerRef.current.ownedCars.includes(nextSpec.id)) {
-        engineRef.current?.setPreviewGlbCar(null);
-        updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, nextSpec.id));
-      } else {
-        engineRef.current?.setPreviewGlbCar(nextSpec.id);
-      }
-    },
-    [updateAndSaveCareer]
+  const handleGamepadMenuActionRef = useRef<(action: GamepadMenuAction) => void>(
+    () => {}
   );
 
   const handleSelectCameraMode = useCallback(
@@ -733,7 +688,8 @@ export default function App() {
       updateAndSaveCareer((prev) => ({ ...prev, cameraMode: mode }));
     },
     onTogglePerf: handleTogglePerf,
-    onGamepadMenuAction: handleGamepadMenuAction,
+    onGamepadMenuAction: (action: GamepadMenuAction) =>
+      handleGamepadMenuActionRef.current(action),
     onCarModelsStatusChange: (statuses: GlbCarLoadInfo[]) => {
       setGlbCarStatuses(statuses);
       if (statuses.some((s) => s.status === 'error')) {
@@ -748,7 +704,8 @@ export default function App() {
     updateAndSaveCareer((prev) => ({ ...prev, cameraMode: mode }));
   };
   callbacksRef.current.onTogglePerf = handleTogglePerf;
-  callbacksRef.current.onGamepadMenuAction = handleGamepadMenuAction;
+  callbacksRef.current.onGamepadMenuAction = (action: GamepadMenuAction) =>
+    handleGamepadMenuActionRef.current(action);
 
   useEffect(() => {
     if (!padToast) return;
@@ -801,6 +758,10 @@ export default function App() {
         : null;
 
     const onPointerDown = (e: PointerEvent) => {
+      if (gamepadFocusedElRef.current) {
+        gamepadFocusedElRef.current.classList.remove('gamepad-focus');
+        gamepadFocusedElRef.current = null;
+      }
       if (e.pointerType === 'touch') {
         setLastInputSource('touch');
       } else if (e.pointerType === 'mouse') {
@@ -908,6 +869,10 @@ export default function App() {
     };
 
     const onCaptureClick = (e: MouseEvent) => {
+      // Never suppress synthetic clicks (keyboard Enter/Space or Xbox controller confirm)
+      const isSyntheticClick =
+        e.detail === 0 && e.clientX === 0 && e.clientY === 0;
+      if (isSyntheticClick) return;
       const interactive = findInteractiveEl(e.target);
       if (
         touchGuard.shouldSuppressClick({
@@ -1674,11 +1639,265 @@ export default function App() {
     engineRef.current?.setTouchInputs(inputs);
   }, []);
 
+  const clearGamepadFocus = useCallback(() => {
+    if (gamepadFocusedElRef.current) {
+      gamepadFocusedElRef.current.classList.remove('gamepad-focus');
+      gamepadFocusedElRef.current = null;
+    }
+    for (const stale of document.querySelectorAll<HTMLElement>('.gamepad-focus')) {
+      stale.classList.remove('gamepad-focus');
+    }
+  }, []);
+
+  const getActiveMenuContainer = useCallback((): HTMLElement | null => {
+    if (screenRef.current === 'playing' || requiresLandscapeRef.current) {
+      return null;
+    }
+    const dialogs = Array.from(
+      document.querySelectorAll<HTMLElement>('[role="dialog"]')
+    );
+    if (dialogs.length > 0) {
+      return dialogs[dialogs.length - 1];
+    }
+    return appShellRef.current;
+  }, []);
+
+  const collectFocusEntries = useCallback((root: HTMLElement) => {
+    const raw = Array.from(
+      root.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])'
+      )
+    );
+    const entries: { el: HTMLElement; candidate: FocusCandidate }[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const el = raw[i];
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.display === 'none') continue;
+      if (el.offsetParent === null && style.position !== 'fixed') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) continue;
+      entries.push({
+        el,
+        candidate: {
+          id:
+            el.dataset.testid ||
+            el.getAttribute('aria-label') ||
+            `focus-${i}`,
+          rect: {
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+          },
+          isPrimary: el.dataset.start === 'true',
+        },
+      });
+    }
+    return entries;
+  }, []);
+
+  const applyGamepadFocus = useCallback(
+    (el: HTMLElement | null) => {
+      clearGamepadFocus();
+      if (!el) return;
+      el.classList.add('gamepad-focus');
+      gamepadFocusedElRef.current = el;
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        // Ignore non-focusable fallback
+      }
+    },
+    [clearGamepadFocus]
+  );
+
+  const cycleFocusedCarByDelta = useCallback(
+    (delta: number) => {
+      const curIdx = Math.max(
+        0,
+        GLB_CAR_SPECS.findIndex((s) => s.id === focusedCarIdRef.current)
+      );
+      const nextIdx =
+        (curIdx + delta + GLB_CAR_SPECS.length) % GLB_CAR_SPECS.length;
+      const nextSpec = GLB_CAR_SPECS[nextIdx];
+      if (!nextSpec) return;
+      setFocusedCarId(nextSpec.id);
+      focusedCarIdRef.current = nextSpec.id;
+      if (careerRef.current.ownedCars.includes(nextSpec.id)) {
+        engineRef.current?.setPreviewGlbCar(null);
+        updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, nextSpec.id));
+      } else {
+        engineRef.current?.setPreviewGlbCar(nextSpec.id);
+      }
+    },
+    [updateAndSaveCareer]
+  );
+
+  const handleGamepadMenuAction = useCallback(
+    (action: GamepadMenuAction) => {
+      if (requiresLandscapeRef.current) return;
+
+      if (action === 'back') {
+        clearGamepadFocus();
+        if (screenRef.current === 'title') {
+          if (multiplayerOpenRef.current) {
+            setMultiplayerOpen(false);
+          } else if (garageOpenRef.current) {
+            setGarageOpen(false);
+            setGarageFocusCarId(null);
+            setFocusedCarId(careerRef.current.selectedGlbCar);
+          } else if (mapOpenRef.current) {
+            setMapOpen(false);
+          } else if (settingsOpenRef.current) {
+            setSettingsOpen(false);
+          }
+        } else if (screenRef.current === 'paused') {
+          setPausedByOrientation(false);
+          engineRef.current?.resume();
+        } else if (screenRef.current === 'gameover') {
+          handleReturnToWorkshop();
+        }
+        return;
+      }
+
+      if (
+        action === 'lb' ||
+        action === 'rb' ||
+        action === 'prev_car' ||
+        action === 'next_car'
+      ) {
+        if (
+          screenRef.current === 'title' &&
+          !multiplayerOpenRef.current &&
+          !mapOpenRef.current &&
+          !settingsOpenRef.current &&
+          !pendingMigrationRef.current
+        ) {
+          cycleFocusedCarByDelta(
+            action === 'lb' || action === 'prev_car' ? -1 : 1
+          );
+        }
+        return;
+      }
+
+      const root = getActiveMenuContainer();
+      if (!root) return;
+      const entries = collectFocusEntries(root);
+      if (entries.length === 0) return;
+
+      const curEl =
+        gamepadFocusedElRef.current && root.contains(gamepadFocusedElRef.current)
+          ? gamepadFocusedElRef.current
+          : document.activeElement instanceof HTMLElement &&
+              root.contains(document.activeElement)
+            ? document.activeElement
+            : null;
+      const curIdx = curEl ? entries.findIndex((entry) => entry.el === curEl) : -1;
+
+      if (action === 'confirm') {
+        const targetIdx =
+          curIdx >= 0
+            ? curIdx
+            : pickInitialFocusableIndex(entries.map((entry) => entry.candidate));
+        if (targetIdx >= 0 && entries[targetIdx]) {
+          const targetEl = entries[targetIdx].el;
+          applyGamepadFocus(targetEl);
+          targetEl.click();
+        }
+        return;
+      }
+
+      // Support Left/Right stepping when a volume range slider is focused
+      if (
+        curEl instanceof HTMLInputElement &&
+        curEl.type === 'range' &&
+        (action === 'nav_left' || action === 'nav_right')
+      ) {
+        const curVal = Number(curEl.value);
+        const step = Number(curEl.step) || 0.05;
+        const delta = action === 'nav_left' ? -step * 2 : step * 2;
+        const nextVal = Math.max(0, Math.min(1, Math.round((curVal + delta) * 100) / 100));
+        handleChangeVolume(nextVal);
+        return;
+      }
+
+      const dirMap: Record<
+        'nav_up' | 'nav_down' | 'nav_left' | 'nav_right',
+        MenuNavDirection
+      > = {
+        nav_up: 'up',
+        nav_down: 'down',
+        nav_left: 'left',
+        nav_right: 'right',
+      };
+      const dir = dirMap[action];
+      const candidates = entries.map((entry) => entry.candidate);
+      const nextIdx =
+        curIdx < 0
+          ? pickInitialFocusableIndex(candidates)
+          : findNextFocusableIndex(candidates, curIdx, dir);
+      if (nextIdx >= 0 && entries[nextIdx]) {
+        applyGamepadFocus(entries[nextIdx].el);
+      }
+    },
+    [
+      applyGamepadFocus,
+      clearGamepadFocus,
+      collectFocusEntries,
+      cycleFocusedCarByDelta,
+      getActiveMenuContainer,
+      handleChangeVolume,
+      handleReturnToWorkshop,
+    ]
+  );
+  handleGamepadMenuActionRef.current = handleGamepadMenuAction;
+
   const requiresLandscape = shouldRequireLandscape({
     capabilities: deviceCapabilities,
     width: viewportSize.width,
     height: viewportSize.height,
   });
+  requiresLandscapeRef.current = requiresLandscape;
+
+  // Automatically clear or initialize Xbox gamepad menu focus on modal / screen transitions
+  useEffect(() => {
+    if (screen === 'playing' || requiresLandscape) {
+      clearGamepadFocus();
+      return;
+    }
+    if (!hud.gamepadConnected) return;
+    const raf = window.requestAnimationFrame(() => {
+      const root = getActiveMenuContainer();
+      if (!root) return;
+      if (
+        gamepadFocusedElRef.current &&
+        root.contains(gamepadFocusedElRef.current) &&
+        document.body.contains(gamepadFocusedElRef.current)
+      ) {
+        return;
+      }
+      const entries = collectFocusEntries(root);
+      const idx = pickInitialFocusableIndex(entries.map((e) => e.candidate));
+      if (idx >= 0 && entries[idx]) {
+        applyGamepadFocus(entries[idx].el);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    screen,
+    requiresLandscape,
+    hud.gamepadConnected,
+    garageOpen,
+    mapOpen,
+    settingsOpen,
+    multiplayerOpen,
+    pendingMigration,
+    applyGamepadFocus,
+    clearGamepadFocus,
+    collectFocusEntries,
+    getActiveMenuContainer,
+  ]);
 
   // Automatically pause active driving cleanly if phone turns back to portrait (preserves race & multiplayer)
   useEffect(() => {
@@ -1921,7 +2140,7 @@ export default function App() {
       {padToast && (
         <div
           data-testid="gamepad-toast"
-          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 rounded-md border border-emerald-400/70 px-4 py-1.5 text-xs font-semibold tracking-wider uppercase text-emerald-100 shadow-lg pointer-events-none"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 rounded-md border border-emerald-400/70 px-4 py-1.5 text-xs font-semibold tracking-wider uppercase text-emerald-100 shadow-lg pointer-events-none"
           style={{ backgroundColor: 'rgba(12, 18, 24, 0.92)' }}
         >
           {padToast}

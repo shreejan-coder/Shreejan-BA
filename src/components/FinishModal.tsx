@@ -1,5 +1,5 @@
 import { ArrowRight, CheckCircle2, Coins, Lock, RotateCcw, Trophy } from 'lucide-react';
-import { EVENTS_META, formatRallyTime } from '../game/career';
+import { EVENTS_META, formatRallyTime, getNextEventId } from '../game/career';
 import type { EventId, FinishSummary } from '../game/types';
 
 function formatOrdinal(n: number): string {
@@ -28,6 +28,12 @@ export function FinishModal({
   const newlyUnlockedMeta = summary.newlyUnlockedEvent
     ? EVENTS_META.find((e) => e.id === summary.newlyUnlockedEvent)
     : null;
+  const continueEventId = summary.wonRace
+    ? getNextEventId(summary.eventId) ?? EVENTS_META[0].id
+    : null;
+  const continueEventMeta = continueEventId
+    ? EVENTS_META.find((e) => e.id === continueEventId) ?? EVENTS_META[0]
+    : null;
 
   return (
     <div
@@ -45,7 +51,7 @@ export function FinishModal({
         {/* Top Meta + Coin Balance */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] sm:text-xs font-semibold uppercase tracking-wider text-amber-400">
-            {summary.eventName} · {summary.playerCarName} · {summary.botDifficulty.toUpperCase()}
+            {summary.eventName} · {summary.playerCarName}
           </span>
           <span
             data-testid="finish-coin-balance"
@@ -58,25 +64,18 @@ export function FinishModal({
 
         {/* Win / Loss Headline */}
         <div className="flex items-center justify-between gap-3 mt-1">
-          <div>
-            <h2
-              data-testid="finish-placement-heading"
-              className="font-display text-2xl sm:text-3xl font-extrabold italic tracking-wide"
-            >
-              {summary.totalRacers > 1
-                ? summary.wonRace
-                  ? 'RACE WON · 1ST PLACE'
-                  : `FINISHED ${formatOrdinal(summary.racePosition).toUpperCase()} OF ${summary.totalRacers}`
-                : summary.wonRace
-                  ? 'STAGE WON'
-                  : 'STAGE COMPLETE'}
-            </h2>
-            {!summary.wonRace && summary.totalRacers > 1 && (
-              <div className="text-[11px] sm:text-xs text-stone-400 mt-0.5">
-                Finish 1st for 100% Coins and to unlock the next location.
-              </div>
-            )}
-          </div>
+          <h2
+            data-testid="finish-placement-heading"
+            className="font-display text-2xl sm:text-3xl font-extrabold italic tracking-wide"
+          >
+            {summary.totalRacers > 1
+              ? summary.wonRace
+                ? 'RACE WON · 1ST'
+                : `${formatOrdinal(summary.racePosition).toUpperCase()} / ${summary.totalRacers}`
+              : summary.wonRace
+                ? 'STAGE WON'
+                : 'COMPLETE'}
+          </h2>
           {summary.totalRacers > 1 && (
             <span
               className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-bold uppercase tracking-wide shrink-0 ${
@@ -91,14 +90,14 @@ export function FinishModal({
           )}
         </div>
 
-        {/* Responsive 2-column grid for stats + standings on phone landscape */}
+        {/* Responsive 2-column grid */}
         <div
           className={`mt-2.5 grid gap-2.5 sm:gap-3 ${
             summary.standings.length > 1 ? 'grid-cols-1 sm:grid-cols-2 items-start' : 'grid-cols-1'
           }`}
         >
           <div className="space-y-2.5">
-            {/* Coins Earned Banner & Formula Breakdown */}
+            {/* Coins Earned */}
             <div
               data-testid="finish-coins-earned"
               className={`rounded-md border px-3 py-2 ${
@@ -114,31 +113,11 @@ export function FinishModal({
                       summary.coinsEarned > 0 ? 'text-amber-400' : 'text-stone-400'
                     }`}
                   />
-                  <span>
-                    {summary.alreadyAwarded
-                      ? 'Reward already claimed for this race'
-                      : summary.coinsEarned > 0
-                        ? summary.reductionPercent === 0
-                          ? `${formatOrdinal(summary.racePosition)} place · 100% reward · +${summary.coinsEarned} Coins`
-                          : `${formatOrdinal(summary.racePosition)} place · ${summary.reductionPercent}% reduction · +${summary.coinsEarned} Coins`
-                        : 'No Coins earned for this placement'}
-                  </span>
+                  <span>{summary.alreadyAwarded ? 'Claimed' : 'Reward'}</span>
                 </div>
                 <span className="font-mono-tabular text-sm font-extrabold text-amber-300 shrink-0">
                   +{summary.coinsEarned} Coins
                 </span>
-              </div>
-              <div
-                data-testid="finish-reward-breakdown"
-                className="mt-1 text-[10px] sm:text-[11px] font-mono-tabular text-stone-300/90"
-              >
-                {summary.alreadyAwarded
-                  ? `Balance unchanged (${summary.totalCoinsAfter} Coins)`
-                  : summary.coinsEarned > 0
-                    ? summary.reductionPercent === 0
-                      ? `${summary.botDifficulty[0].toUpperCase()}${summary.botDifficulty.slice(1)} · ${formatOrdinal(summary.racePosition)} Place · ${summary.baseRewardCoins} base · 100% · +${summary.coinsEarned} Coins`
-                      : `${summary.botDifficulty[0].toUpperCase()}${summary.botDifficulty.slice(1)} · ${formatOrdinal(summary.racePosition)} Place · ${summary.baseRewardCoins} base − ${summary.reductionPercent}% · +${summary.coinsEarned} Coins`
-                    : `${summary.botDifficulty[0].toUpperCase()}${summary.botDifficulty.slice(1)} · ${formatOrdinal(summary.racePosition)} Place · ${summary.baseRewardCoins} base · 0% · +0 Coins`}
               </div>
             </div>
 
@@ -146,11 +125,10 @@ export function FinishModal({
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5">
                 <div className="flex items-center justify-between text-[11px] text-stone-400">
-                  <span>Stage Time</span>
+                  <span>Time</span>
                   {summary.beatTarget && (
                     <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-400">
                       <CheckCircle2 className="w-3 h-3" />
-                      Target
                     </span>
                   )}
                 </div>
@@ -163,7 +141,7 @@ export function FinishModal({
               </div>
               <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5">
                 <div className="text-[11px] text-stone-400">
-                  {summary.isNewBest ? 'New Personal Best' : 'Personal Best'}
+                  {summary.isNewBest ? 'New Best' : 'Best'}
                 </div>
                 <div
                   data-testid="finish-best-time"
@@ -185,20 +163,20 @@ export function FinishModal({
               !summary.wonRace && (
                 <div className="flex items-center gap-2 rounded-md border border-stone-800 bg-stone-900/70 px-3 py-1.5 text-[11px] text-stone-400">
                   <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Win 1st place on {summary.eventName} to unlock the next location.</span>
+                  <span>Finish 1st to unlock the next map.</span>
                 </div>
               )
             )}
           </div>
 
-          {/* Full Race Standings with Display Car Names */}
+          {/* Full Race Standings */}
           {summary.standings.length > 1 && (
             <div
               data-testid="finish-standings"
               className="rounded-md border border-stone-800 bg-stone-900/70 p-2.5"
             >
               <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5 px-1">
-                Race Classification
+                Standings
               </div>
               <div className="space-y-1 max-h-32 sm:max-h-44 overflow-y-auto">
                 {summary.standings.map((entry, idx) => (
@@ -231,14 +209,19 @@ export function FinishModal({
           )}
         </div>
 
-        {/* Action buttons */}
-        <div className="mt-3 sm:mt-4 flex flex-wrap items-center justify-between gap-2">
+        {/* Action buttons: Continue automatically switches map on win */}
+        <div className="mt-3.5 sm:mt-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <button
               type="button"
-              data-start="true"
+              data-start={!continueEventMeta ? 'true' : undefined}
+              data-testid="finish-btn-retry"
               onClick={onRetry}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-stone-950 font-display text-base sm:text-lg font-extrabold tracking-wide px-4 sm:px-5 py-1.5 cursor-pointer"
+              className={`min-h-[44px] inline-flex items-center gap-1.5 rounded-md font-display text-base sm:text-lg font-extrabold tracking-wide px-4 sm:px-5 py-2 cursor-pointer ${
+                continueEventMeta
+                  ? 'border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100'
+                  : 'bg-amber-400 hover:bg-amber-300 text-stone-950'
+              }`}
             >
               <RotateCcw className="w-4 h-4" />
               Retry
@@ -247,21 +230,22 @@ export function FinishModal({
               type="button"
               data-testid="finish-btn-menu"
               onClick={onReturnToWorkshop}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-xs sm:text-sm px-3.5 sm:px-4 py-2 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-xs sm:text-sm px-4 py-2 cursor-pointer"
             >
-              Main Menu
+              Menu
             </button>
           </div>
 
-          {newlyUnlockedMeta && (
+          {continueEventMeta && (
             <button
               type="button"
+              data-start="true"
               data-testid="finish-btn-next-event"
-              onClick={() => onStartNextEvent(newlyUnlockedMeta.id)}
-              className="min-h-[40px] inline-flex items-center gap-1.5 rounded-md border border-emerald-500/70 bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 font-semibold text-xs sm:text-sm px-3.5 sm:px-4 py-2 cursor-pointer"
+              onClick={() => onStartNextEvent(continueEventMeta.id)}
+              className="min-h-[44px] inline-flex items-center gap-2 rounded-md bg-amber-400 hover:bg-amber-300 text-stone-950 font-display text-base sm:text-lg font-extrabold italic tracking-wide px-5 py-2 cursor-pointer shadow-lg"
             >
-              Next: {newlyUnlockedMeta.name}
-              <ArrowRight className="w-4 h-4" />
+              <span>Continue · {continueEventMeta.name}</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
             </button>
           )}
         </div>

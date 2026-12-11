@@ -1404,6 +1404,21 @@ function addScooterProp(
  * hanging golden maize, blue mullioned windows/door, slate gable roof, stacked
  * firewood + bamboo basket, and stepped stone terrace + front stairs.
  */
+function createGableInfillGeometry(widthX: number, depthZ: number, peakHeight: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-depthZ * 0.5, 0);
+  shape.lineTo(depthZ * 0.5, 0);
+  shape.lineTo(0, peakHeight);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: widthX,
+    bevelEnabled: false,
+  });
+  geo.rotateY(Math.PI / 2);
+  geo.translate(-widthX * 0.5, 0, 0);
+  return geo;
+}
+
 export function createOchreFarmhouse(textures: ProceduralTextureSet): THREE.Group {
   const g = new THREE.Group();
 
@@ -1481,19 +1496,47 @@ export function createOchreFarmhouse(textures: ProceduralTextureSet): THREE.Grou
     g.add(winPane);
   });
 
-  // Side upper gable window
-  const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.94, 0.94), blueMat);
-  sideWin.position.set(-w * 0.5 - 0.02, 3.45, 0);
-  g.add(sideWin);
-  const sidePane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.68, 0.66), recessMat);
-  sidePane.position.set(-w * 0.5 - 0.03, 3.45, 0);
-  g.add(sidePane);
+  // Closed triangular gable infill walls + rear & both-side windows
+  const gableInfill = new THREE.Mesh(createGableInfillGeometry(w - 0.04, d - 0.04, 1.05), plasterMat);
+  gableInfill.position.y = h + 0.02;
+  gableInfill.castShadow = true;
+  gableInfill.receiveShadow = true;
+  g.add(gableInfill);
 
-  // Upper timber balcony deck, joists, posts & slatted railing
+  // Side upper gable windows (both -X and +X walls) + lower side windows
+  [-w * 0.5 - 0.02, w * 0.5 + 0.02].forEach((sx) => {
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.94, 0.94), blueMat);
+    sideWin.position.set(sx, 3.45, 0);
+    g.add(sideWin);
+    const sidePane = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.68, 0.66), recessMat);
+    sidePane.position.set(sx, 3.45, 0);
+    g.add(sidePane);
+  });
+
+  // Rear (-Z) mullioned windows across ground and upper floor
+  [-1.75, 1.75].forEach((wx) => {
+    [1.65, 3.6].forEach((wy) => {
+      const rwFrame = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.96, 0.12), blueMat);
+      rwFrame.position.set(wx, wy, -d * 0.5 - 0.02);
+      g.add(rwFrame);
+      const rwPane = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.68, 0.15), recessMat);
+      rwPane.position.set(wx, wy, -d * 0.5 - 0.03);
+      g.add(rwPane);
+    });
+  });
+
+  // Upper timber balcony deck, joists, ground-supporting carved veranda posts & slatted railing
   const balcDeck = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.18, 1.28), woodMat);
   balcDeck.position.set(0.1, 2.48, d * 0.5 + 0.6);
   balcDeck.castShadow = true;
   g.add(balcDeck);
+
+  [-2.5, 2.65].forEach((gx) => {
+    const groundPost = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.52, 0.16), woodMat);
+    groundPost.position.set(gx, 1.26, d * 0.5 + 1.14);
+    groundPost.castShadow = true;
+    g.add(groundPost);
+  });
 
   const balcRailTop = new THREE.Mesh(new THREE.BoxGeometry(w * 0.84, 0.12, 0.12), woodMat);
   balcRailTop.position.set(0.1, 3.22, d * 0.5 + 1.16);
@@ -1631,12 +1674,40 @@ export function createStoneCottage(textures: ProceduralTextureSet): THREE.Group 
     g.add(pane);
   });
 
-  const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 0.9), blueMat);
-  sideWin.position.set(-w * 0.5 - 0.02, 2.0, 0);
-  g.add(sideWin);
-  const sidePane = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.64, 0.64), recessMat);
-  sidePane.position.set(-w * 0.5 - 0.03, 2.0, 0);
-  g.add(sidePane);
+  [-w * 0.5 - 0.02, w * 0.5 + 0.02].forEach((sx) => {
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 0.9), blueMat);
+    sideWin.position.set(sx, 2.0, 0);
+    g.add(sideWin);
+    const sidePane = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.64, 0.64), recessMat);
+    sidePane.position.set(sx, 2.0, 0);
+    g.add(sidePane);
+  });
+
+  [-1.3, 1.3].forEach((wx) => {
+    const rw = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.12), blueMat);
+    rw.position.set(wx, 1.85, -d * 0.5 - 0.02);
+    g.add(rw);
+    const rp = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.64, 0.15), recessMat);
+    rp.position.set(wx, 1.85, -d * 0.5 - 0.03);
+    g.add(rp);
+  });
+
+  const gableWall = new THREE.Mesh(createGableInfillGeometry(w - 0.04, d - 0.04, 0.82), stoneMat);
+  gableWall.position.y = h + 0.02;
+  gableWall.castShadow = true;
+  gableWall.receiveShadow = true;
+  g.add(gableWall);
+
+  // Wooden front porch beam & posts flanking door
+  [-0.25, 1.45].forEach((px) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.4, 0.14), woodMat);
+    post.position.set(px, 1.22, d * 0.5 + 0.45);
+    g.add(post);
+  });
+  const awning = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 0.95), roofMat);
+  awning.position.set(0.6, 2.45, d * 0.5 + 0.42);
+  awning.rotation.x = 0.25;
+  g.add(awning);
 
   const roofL = new THREE.Mesh(new THREE.BoxGeometry(w + 0.95, 0.2, d * 0.68), roofMat);
   roofL.position.set(0, h + 0.42, -d * 0.22);
@@ -1649,6 +1720,10 @@ export function createStoneCottage(textures: ProceduralTextureSet): THREE.Group 
   roofR.rotation.x = 0.35;
   roofR.castShadow = true;
   g.add(roofR);
+
+  const ridge = new THREE.Mesh(new THREE.BoxGeometry(w + 1.0, 0.16, 0.32), roofMat);
+  ridge.position.set(0, h + 0.86, 0);
+  g.add(ridge);
 
   // Stone chimney
   const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.35, 0.75), stoneMat);
@@ -1736,18 +1811,36 @@ export function createTwoStoreyMasonryHome(
   });
 
   [-w * 0.5 - 0.02, w * 0.5 + 0.02].forEach((sx) => {
-    const wf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, 1.0), blueMat);
-    wf.position.set(sx, 4.1, 0);
-    g.add(wf);
-    const wp = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.72, 0.72), recessMat);
-    wp.position.set(sx, 4.1, 0);
-    g.add(wp);
+    [1.6, 4.1].forEach((wy) => {
+      const wf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.0, 1.0), blueMat);
+      wf.position.set(sx, wy, 0);
+      g.add(wf);
+      const wp = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.72, 0.72), recessMat);
+      wp.position.set(sx, wy, 0);
+      g.add(wp);
+    });
   });
 
-  // Sloped corrugated zinc roof + visible fascia eaves
+  // Rear (-Z) windows
+  [-1.85, 1.85].forEach((wx) => {
+    [1.65, 4.15].forEach((wy) => {
+      const wf = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.0, 0.14), blueMat);
+      wf.position.set(wx, wy, -d * 0.5 - 0.02);
+      g.add(wf);
+      const wp = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.17), recessMat);
+      wp.position.set(wx, wy, -d * 0.5 - 0.03);
+      g.add(wp);
+    });
+  });
+
+  // Sloped corrugated zinc roof + parapet wall trim underneath
+  const roofBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.24, d + 0.18), stoneMat);
+  roofBand.position.set(0, h + 0.08, 0);
+  g.add(roofBand);
+
   const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 1.1, 0.18, d + 1.3), roofMat);
-  roof.position.set(0, h + 0.25, 0.1);
-  roof.rotation.x = 0.16;
+  roof.position.set(0, h + 0.34, 0.1);
+  roof.rotation.x = 0.14;
   roof.castShadow = true;
   g.add(roof);
 
@@ -1868,6 +1961,30 @@ export function createVillageHouse(
   winP.position.set(w * 0.22, 1.82, d * 0.5 + 0.03);
   g.add(winP);
 
+  [-w * 0.5 - 0.02, w * 0.5 + 0.02].forEach((sx) => {
+    const swin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.9, 0.9), blueTrimMat);
+    swin.position.set(sx, 1.9, 0);
+    g.add(swin);
+    const spane = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.64, 0.64), recessMat);
+    spane.position.set(sx, 1.9, 0);
+    g.add(spane);
+  });
+
+  [-1.35, 1.35].forEach((wx) => {
+    const rwin = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.9, 0.12), blueTrimMat);
+    rwin.position.set(wx, 1.88, -d * 0.5 - 0.02);
+    g.add(rwin);
+    const rpane = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.64, 0.15), recessMat);
+    rpane.position.set(wx, 1.88, -d * 0.5 - 0.03);
+    g.add(rpane);
+  });
+
+  const vilGable = new THREE.Mesh(createGableInfillGeometry(w - 0.04, d - 0.04, 0.84), plasterMat);
+  vilGable.position.y = h + 0.03;
+  vilGable.castShadow = true;
+  vilGable.receiveShadow = true;
+  g.add(vilGable);
+
   const roofLeft = new THREE.Mesh(new THREE.BoxGeometry(w + 0.95, 0.2, d * 0.68), roofMat);
   roofLeft.position.set(0, h + 0.42, -d * 0.22);
   roofLeft.rotation.x = -0.34;
@@ -1879,6 +1996,10 @@ export function createVillageHouse(
   roofRight.rotation.x = 0.34;
   roofRight.castShadow = true;
   g.add(roofRight);
+
+  const vilRidge = new THREE.Mesh(new THREE.BoxGeometry(w + 1.0, 0.16, 0.32), roofMat);
+  vilRidge.position.set(0, h + 0.88, 0);
+  g.add(vilRidge);
 
   return mergeGroupByMaterial(g);
 }
@@ -1898,6 +2019,10 @@ export function createMustangHouse(variant = 0): THREE.Group {
     color: 0x5c4033,
     roughness: 0.9,
   });
+  const recessMat = getLandmarkMat('recess_1c', {
+    color: 0x1c1613,
+    roughness: 0.94,
+  });
 
   const w = 5.0 + (variant % 2) * 1.4;
   const d = 4.5 + (variant % 3) * 0.8;
@@ -1916,6 +2041,13 @@ export function createMustangHouse(variant = 0): THREE.Group {
   box.receiveShadow = true;
   g.add(box);
 
+  const ochreBand = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.1, 0.44, d + 0.1),
+    trimMat
+  );
+  ochreBand.position.y = 0.24;
+  g.add(ochreBand);
+
   const parapet = new THREE.Mesh(
     new THREE.BoxGeometry(w + 0.18, 0.36, d + 0.18),
     trimMat
@@ -1930,22 +2062,31 @@ export function createMustangHouse(variant = 0): THREE.Group {
   firewood.position.set(0, h + 0.4, d * 0.42);
   g.add(firewood);
 
-  [-w * 0.24, w * 0.24].forEach((wx) => {
-    const win = new THREE.Mesh(
-      new THREE.BoxGeometry(0.65, 0.72, 0.12),
-      woodMat
-    );
-    win.position.set(wx, h * 0.58, d * 0.5 + 0.02);
-    g.add(win);
+  const doorF = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.82, 0.14), woodMat);
+  doorF.position.set(0, 0.94, d * 0.5 + 0.02);
+  g.add(doorF);
+  const doorP = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.62, 0.17), recessMat);
+  doorP.position.set(0, 0.92, d * 0.5 + 0.03);
+  g.add(doorP);
+
+  [-w * 0.26, w * 0.26].forEach((wx) => {
+    [d * 0.5 + 0.02, -d * 0.5 - 0.02].forEach((wz) => {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.76, 0.12), woodMat);
+      win.position.set(wx, h * 0.62, wz);
+      g.add(win);
+      const wp = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.5, 0.15), recessMat);
+      wp.position.set(wx, h * 0.62, wz + Math.sign(wz) * 0.01);
+      g.add(wp);
+    });
   });
 
   [-w * 0.5 - 0.02, w * 0.5 + 0.02].forEach((sx) => {
-    const swin = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.68, 0.68),
-      woodMat
-    );
-    swin.position.set(sx, h * 0.58, 0);
+    const swin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 0.72), woodMat);
+    swin.position.set(sx, h * 0.62, 0);
     g.add(swin);
+    const spane = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.48, 0.48), recessMat);
+    spane.position.set(sx, h * 0.62, 0);
+    g.add(spane);
   });
 
   return mergeGroupByMaterial(g);
@@ -3085,6 +3226,28 @@ export function createRoadsidePasal(
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.85, 0.12), skirtMat);
   door.position.set(1.32, 0.96, 1.62);
   g.add(door);
+
+  // Wooden veranda support posts holding the front corrugated overhang + side/rear windows
+  [-1.95, 1.95].forEach((px) => {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.52, 0.14), woodMat);
+    post.position.set(px, 1.28, 2.28);
+    post.castShadow = true;
+    g.add(post);
+  });
+  [-2.12, 2.12].forEach((sx) => {
+    const sWin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.8, 0.86), skirtMat);
+    sWin.position.set(sx, 1.65, -0.2);
+    g.add(sWin);
+    const sPane = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.56, 0.62), darkMat);
+    sPane.position.set(sx, 1.65, -0.2);
+    g.add(sPane);
+  });
+  const backWin = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.82, 0.12), skirtMat);
+  backWin.position.set(0, 1.65, -2.02);
+  g.add(backWin);
+  const backPane = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.58, 0.15), darkMat);
+  backPane.position.set(0, 1.65, -2.03);
+  g.add(backPane);
 
   // Outdoor bench & colorful crates
   const bench = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.12, 0.42), woodMat);

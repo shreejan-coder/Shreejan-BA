@@ -42,6 +42,7 @@ import {
 } from './terrainHeight';
 import type { ProceduralTextureSet } from './textures';
 import { getAllSegments, getSegmentData } from './tracks';
+import { computeGroundedTreePlacement } from './treeGrounding';
 import { RALLY_TUNING } from './tuning';
 import type { CareerState, SegmentId, TrackData, TrackSample } from './types';
 
@@ -236,7 +237,7 @@ export class ChunkManager {
         roughness: 0.94,
         flatShading: true,
       }),
-      trunkGeo: new THREE.CylinderGeometry(0.18, 0.36, 3.8, 6),
+      trunkGeo: new THREE.CylinderGeometry(0.18, 0.4, 5.2, 6).translate(0, -0.35, 0),
       trunkMat: new THREE.MeshStandardMaterial({
         color: 0x5b4230,
         roughness: 0.92,
@@ -1074,8 +1075,8 @@ export class ChunkManager {
     // 4. Lush Himalayan Forest Groves, 3-Tiered Pines, Broadleaf & Laligurans Rhododendron Trees
     {
       const clusterCenters = this.lowQualityMode ? 40 : this.isMobilePerf ? 44 : 62;
-      const pinePts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
-      const broadPts: { x: number; y: number; z: number; s: number; ry: number; color: number; rhodo: boolean }[] = [];
+      const pinePts: { x: number; y: number; z: number; s: number; trunkScaleY: number; ry: number; color: number }[] = [];
+      const broadPts: { x: number; y: number; z: number; s: number; trunkScaleY: number; ry: number; color: number; rhodo: boolean }[] = [];
       const scrubPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
       const grassPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
       const flowerPts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
@@ -1126,19 +1127,37 @@ export class ChunkManager {
           const localSlope = Math.hypot(dxSlope, dzSlope);
           if (localSlope > 1.48) continue;
 
-          const wy = groundY - 0.25 - Math.min(0.95, localSlope * 0.72);
           const scale = 0.92 + ((cIdx + m) % 4) * 0.26;
           const ry = cIdx * 1.1 + m * 0.8;
+          const treeScale =
+            reg.mustang > 0.55
+              ? scale * 0.92
+              : reg.rain > 0.45 && (cIdx + m) % 3 !== 0
+                ? scale * 1.15
+                : (cIdx + m) % 3 === 0 && !(reg.rain > 0.45)
+                  ? scale * 1.05
+                  : scale;
+
+          const grounded = computeGroundedTreePlacement({
+            centerY: groundY,
+            northY: sampleLocalChunkHeight(wx, wz + 1.35),
+            southY: sampleLocalChunkHeight(wx, wz - 1.35),
+            eastY: sampleLocalChunkHeight(wx + 1.35, wz),
+            westY: sampleLocalChunkHeight(wx - 1.35, wz),
+            scale: treeScale,
+          });
+          const wy = grounded.wy;
 
           if (reg.mustang > 0.55) {
-            scrubPts.push({ x: wx, y: wy, z: wz, s: scale * 0.92, ry });
+            scrubPts.push({ x: wx, y: Math.max(groundY - 0.04, wy - 0.08), z: wz, s: treeScale, ry });
           } else if (reg.rain > 0.45) {
             if ((cIdx + m) % 3 !== 0) {
               pinePts.push({
                 x: wx,
                 y: wy,
                 z: wz,
-                s: scale * 1.15,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
                 ry,
                 color: pineShades[(cIdx + m) % pineShades.length],
               });
@@ -1147,7 +1166,8 @@ export class ChunkManager {
                 x: wx,
                 y: wy,
                 z: wz,
-                s: scale,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
                 ry,
                 color: leafShades[(cIdx + m) % leafShades.length],
                 rhodo: (cIdx + m) % 3 === 1,
@@ -1159,7 +1179,8 @@ export class ChunkManager {
                 x: wx,
                 y: wy,
                 z: wz,
-                s: scale * 1.05,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
                 ry,
                 color: pineShades[(cIdx + m) % pineShades.length],
               });
@@ -1168,7 +1189,8 @@ export class ChunkManager {
                 x: wx,
                 y: wy,
                 z: wz,
-                s: scale,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
                 ry,
                 color: leafShades[(cIdx + m) % leafShades.length],
                 rhodo: (cIdx + m) % 3 === 1,
@@ -1179,7 +1201,7 @@ export class ChunkManager {
               const gx = wx + Math.cos(ang + 1.1) * 2.8;
               const gz = wz + Math.sin(ang + 1.1) * 2.8;
               if (!isVegetationBlocked(gx, gz)) {
-                const gy = sampleLocalChunkHeight(gx, gz) - 0.14;
+                const gy = sampleLocalChunkHeight(gx, gz) + 0.02;
                 grassPts.push({
                   x: gx,
                   y: gy,
@@ -1212,9 +1234,9 @@ export class ChunkManager {
         );
         let idx = 0;
         for (const pt of [...pinePts, ...broadPts]) {
-          dummy.position.set(pt.x, pt.y + 0.45 * pt.s, pt.z);
+          dummy.position.set(pt.x, pt.y, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.setScalar(pt.s);
+          dummy.scale.set(pt.s, pt.trunkScaleY, pt.s);
           dummy.updateMatrix();
           trunkInst.setMatrixAt(idx++, dummy.matrix);
         }

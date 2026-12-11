@@ -141,19 +141,24 @@ function buildRawSpecs(): RawSpec[] {
   };
 
   // A. Ridge Road Towns, Temples, Lookout Towers & Hillside Settlement Belt
-  // 1) Dandagaun Village Start
+  // 1) Dandagaun Village Start — dense Nepali hill-town rows on both terraces
   pushSeg('ridge_road', 'workshop', 12, -10.1, 0, 0.02, { clampToRoadFloor: true });
   pushSeg('ridge_road', 'ochre_farmhouse', 46, 10.8, -Math.PI / 2, 0.14, { clampToRoadFloor: true });
-  pushSeg('ridge_road', 'stone_cottage', 67, 16.4, -Math.PI / 2, 0.18);
+  pushSeg('ridge_road', 'stone_cottage', 67, 17.6, -Math.PI / 2, 0.18);
   pushSeg('ridge_road', 'two_storey_home', 74, -11.4, Math.PI / 2, 0.05, { withScooter: true, clampToRoadFloor: true });
+  pushSeg('ridge_road', 'village_house', 88, -18.5, Math.PI / 2, 0.12, { variant: 2 });
   pushSeg('ridge_road', 'tea_shop', 102, 9.8, 0, 0.08, { clampToRoadFloor: true });
   pushSeg('ridge_road', 'ochre_farmhouse', 128, -12.2, Math.PI / 2 - 0.18, 0.1);
   pushSeg('ridge_road', 'stone_cottage', 146, 12.6, -Math.PI / 2 + 0.15, 0.12);
   pushSeg('ridge_road', 'pagoda_temple', 156, -15.4, Math.PI / 2, 0.08, { variant: 0 });
+  pushSeg('ridge_road', 'village_house', 166, 18.8, -Math.PI / 2, 0.16, { variant: 3 });
   pushSeg('ridge_road', 'chautara', 174, -11.4, Math.PI / 2, 0.04);
   pushSeg('ridge_road', 'roadside_pasal', 198, 11.2, -Math.PI / 2, 0.08, { variant: 0 });
+  pushSeg('ridge_road', 'two_storey_home', 214, -12.6, Math.PI / 2, 0.1);
   pushSeg('ridge_road', 'village_house', 232, 13.6, -Math.PI / 2, 0.1, { variant: 0 });
+  pushSeg('ridge_road', 'ochre_farmhouse', 248, 19.2, -Math.PI / 2 + 0.1, 0.15);
   pushSeg('ridge_road', 'stone_cottage', 255, -13.2, Math.PI / 2, 0.1);
+  pushSeg('ridge_road', 'roadside_pasal', 274, 11.6, -Math.PI / 2, 0.08, { variant: 1 });
 
   // 1b) Ridge Lower Climb Residences & Shrines
   pushSeg('ridge_road', 'ochre_farmhouse', 315, 13.8, -Math.PI / 2, 0.12);
@@ -164,11 +169,14 @@ function buildRawSpecs(): RawSpec[] {
 
   // 2) Kafaldanda Mid-Climb Terrace Bazaar & Pagoda Mandir
   pushSeg('ridge_road', 'roadside_pasal', 560, -11.4, Math.PI / 2, 0.08, { variant: 1 });
+  pushSeg('ridge_road', 'village_house', 578, -18.2, Math.PI / 2, 0.14, { variant: 0 });
   pushSeg('ridge_road', 'ochre_farmhouse', 595, 12.6, -Math.PI / 2, 0.1);
   pushSeg('ridge_road', 'chautara', 630, -11.6, Math.PI / 2, 0.06);
   pushSeg('ridge_road', 'pagoda_temple', 648, 15.2, -Math.PI / 2, 0.08, { variant: 1 });
   pushSeg('ridge_road', 'stone_cottage', 665, 13.0, -Math.PI / 2, 0.12);
+  pushSeg('ridge_road', 'village_house', 686, 18.6, -Math.PI / 2, 0.15, { variant: 2 });
   pushSeg('ridge_road', 'two_storey_home', 705, -12.8, Math.PI / 2, 0.1);
+  pushSeg('ridge_road', 'roadside_pasal', 725, -11.6, Math.PI / 2, 0.08, { variant: 2 });
   pushSeg('ridge_road', 'village_house', 745, 13.4, -Math.PI / 2, 0.1, { variant: 1 });
 
   // 2b) Upper Pine Ridge Houses
@@ -205,17 +213,23 @@ function buildRawSpecs(): RawSpec[] {
   // 5) Pulbazaar Riverfront Bridge Town & Pagoda Temple
   pushSeg('ridge_road', 'chautara', 2610, -11.8, Math.PI / 2, 0.06);
   pushSeg('ridge_road', 'ochre_farmhouse', 2645, 12.8, -Math.PI / 2, 0.1);
+  pushSeg('ridge_road', 'village_house', 2665, 18.6, -Math.PI / 2, 0.14, { variant: 2 });
   pushSeg('ridge_road', 'roadside_pasal', 2685, -11.4, Math.PI / 2, 0.08, { variant: 1 });
   pushSeg('ridge_road', 'pagoda_temple', 2708, -15.4, Math.PI / 2, 0.08, { variant: 0 });
   pushSeg('ridge_road', 'two_storey_home', 2730, 12.4, -Math.PI / 2, 0.08, { withScooter: true });
+  pushSeg('ridge_road', 'stone_cottage', 2754, 18.4, -Math.PI / 2, 0.14);
   pushSeg('ridge_road', 'tea_shop', 2775, -11.2, Math.PI, 0.08);
+  pushSeg('ridge_road', 'village_house', 2798, -17.8, Math.PI / 2, 0.14, { variant: 0 });
   pushSeg('ridge_road', 'stone_cottage', 2820, 12.8, -Math.PI / 2, 0.1);
 
   pushSeg('ridge_road', 'stupa_chorten', 3175, -12.0, Math.PI / 2, 0.06, { variant: 1 });
   pushSeg('ridge_road', 'roadside_pasal', 3220, 11.4, -Math.PI / 2, 0.06, { variant: 2 });
+  pushSeg('ridge_road', 'village_house', 3242, 18.2, -Math.PI / 2, 0.12, { variant: 1 });
   pushSeg('ridge_road', 'two_storey_home', 3265, -12.6, Math.PI / 2, 0.08);
   pushSeg('ridge_road', 'ochre_farmhouse', 3315, 12.8, -Math.PI / 2, 0.08);
+  pushSeg('ridge_road', 'village_house', 3340, -18.0, Math.PI / 2, 0.12, { variant: 3 });
   pushSeg('ridge_road', 'stone_cottage', 3365, -12.4, Math.PI / 2, 0.08);
+  pushSeg('ridge_road', 'roadside_pasal', 3392, 11.6, -Math.PI / 2, 0.08, { variant: 0 });
   pushSeg('ridge_road', 'tea_shop', 3415, 10.8, 0, 0.08);
 
   // Distant hillside village clusters & scenic overlooks
@@ -322,16 +336,21 @@ function buildRawSpecs(): RawSpec[] {
 
   const rainVillageSpots = [
     { s: rain.totalLength * 0.28, lat: -12.0, rot: Math.PI / 2, v: 2 },
+    { s: rain.totalLength * 0.31, lat: -18.0, rot: Math.PI / 2 - 0.1, v: 0 },
     { s: rain.totalLength * 0.35, lat: 12.6, rot: -Math.PI / 2, v: 1 },
     { s: rain.totalLength * 0.38, lat: 18.2, rot: -Math.PI / 2 + 0.15, v: 3 },
+    { s: rain.totalLength * 0.41, lat: -18.4, rot: Math.PI / 2, v: 3 },
     { s: rain.totalLength * 0.42, lat: -13.0, rot: Math.PI / 2, v: 1 },
     { s: rain.totalLength * 0.46, lat: 13.5, rot: -Math.PI / 2, v: 0 },
+    { s: rain.totalLength * 0.49, lat: 18.8, rot: -Math.PI / 2, v: 2 },
     { s: rain.totalLength * 0.50, lat: -12.4, rot: Math.PI / 2 - 0.12, v: 2 },
     { s: rain.totalLength * 0.54, lat: 12.8, rot: -Math.PI / 2, v: 3 },
     { s: rain.totalLength * 0.68, lat: -12.6, rot: Math.PI / 2, v: 0 },
     { s: rain.totalLength * 0.75, lat: 12.4, rot: -Math.PI / 2, v: 2 },
     { s: rain.totalLength * 0.84, lat: -12.4, rot: Math.PI / 2, v: 0 },
+    { s: rain.totalLength * 0.86, lat: -18.2, rot: Math.PI / 2, v: 1 },
     { s: rain.totalLength * 0.89, lat: 12.2, rot: -Math.PI / 2, v: 1 },
+    { s: rain.totalLength * 0.92, lat: 18.0, rot: -Math.PI / 2, v: 0 },
     { s: rain.totalLength * 0.94, lat: 11.4, rot: -Math.PI / 2, v: 3 },
     { s: rain.totalLength * 0.97, lat: -11.6, rot: Math.PI / 2, v: 2 },
   ];
@@ -342,25 +361,33 @@ function buildRawSpecs(): RawSpec[] {
   pushSeg('after_the_rain', 'pagoda_temple', rain.totalLength * 0.43, -15.8, Math.PI / 2, 0.08, { variant: 0 });
   pushSeg('after_the_rain', 'chautara', rain.totalLength * 0.44, -11.8, Math.PI / 2, 0.05);
   pushSeg('after_the_rain', 'roadside_pasal', rain.totalLength * 0.48, 11.4, -Math.PI / 2, 0.06, { variant: 2 });
+  pushSeg('after_the_rain', 'roadside_pasal', rain.totalLength * 0.88, -11.4, Math.PI / 2, 0.06, { variant: 1 });
   pushSeg('after_the_rain', 'stupa_chorten', rain.totalLength * 0.91, -12.0, Math.PI / 2, 0.06, { variant: 1 });
 
   // C. Hawakhola & Mustang Valley Towns & Monasteries (Wind Valley)
   const wind = getSegmentData('wind_valley');
   const mustangSpots = [
     { s: 18, lat: -11.6, rot: Math.PI / 2, v: 0 },
+    { s: 32, lat: -18.0, rot: Math.PI / 2, v: 2 },
     { s: 44, lat: 11.2, rot: -Math.PI / 2, v: 1 },
+    { s: 60, lat: 17.8, rot: -Math.PI / 2, v: 0 },
     { s: 68, lat: -11.8, rot: Math.PI / 2, v: 2 },
+    { s: 86, lat: -18.2, rot: Math.PI / 2, v: 1 },
     { s: 94, lat: 11.6, rot: -Math.PI / 2, v: 0 },
     { s: 122, lat: -12.2, rot: Math.PI / 2, v: 1 },
+    { s: 138, lat: 18.2, rot: -Math.PI / 2, v: 2 },
     { s: 152, lat: 12.4, rot: -Math.PI / 2, v: 2 },
     { s: 420, lat: -12.6, rot: Math.PI / 2, v: 0 },
     { s: 780, lat: 12.6, rot: -Math.PI / 2, v: 1 },
     { s: 1135, lat: 12.2, rot: -Math.PI / 2, v: 0 },
+    { s: 1152, lat: 18.4, rot: -Math.PI / 2, v: 2 },
     { s: 1190, lat: 13.0, rot: -Math.PI / 2, v: 1 },
     { s: 1540, lat: -12.6, rot: Math.PI / 2, v: 2 },
     { s: 1860, lat: 12.4, rot: -Math.PI / 2, v: 0 },
     { s: wind.totalLength - 220, lat: -11.8, rot: Math.PI / 2, v: 2 },
+    { s: wind.totalLength - 190, lat: -18.0, rot: Math.PI / 2, v: 0 },
     { s: wind.totalLength - 165, lat: 11.6, rot: -Math.PI / 2, v: 0 },
+    { s: wind.totalLength - 140, lat: 18.0, rot: -Math.PI / 2, v: 1 },
     { s: wind.totalLength - 115, lat: -11.4, rot: Math.PI / 2, v: 1 },
     { s: wind.totalLength - 65, lat: 11.4, rot: -Math.PI / 2, v: 2 },
     { s: wind.totalLength - 35, lat: -11.0, rot: Math.PI / 2, v: 0 },
@@ -370,6 +397,7 @@ function buildRawSpecs(): RawSpec[] {
   }
   pushSeg('wind_valley', 'pagoda_temple', 158, -15.6, Math.PI / 2, 0.08, { variant: 1 });
   pushSeg('wind_valley', 'stupa_chorten', 178, -12.2, Math.PI / 2, 0.06, { variant: 0 });
+  pushSeg('wind_valley', 'roadside_pasal', 196, 11.6, -Math.PI / 2, 0.08, { variant: 1 });
   pushSeg('wind_valley', 'stupa_chorten', 1160, -12.4, Math.PI / 2, 0.06, { variant: 1 });
   pushSeg('wind_valley', 'pagoda_temple', 1175, 15.6, -Math.PI / 2, 0.08, { variant: 0 });
   pushSeg('wind_valley', 'roadside_pasal', 1215, -11.4, Math.PI / 2, 0.08, { variant: 0 });

@@ -109,3 +109,19 @@
     animation: none;
   }
 }
+
+button:focus-visible,
+[role="button"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.gamepad-focus {
+  outline: 2px solid #fbbf24;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.28);
+}
+
+@media (hover: none) {
+  button:focus:not(.gamepad-focus):not(:focus-visible) {
+    outline: none;
+  }
+}

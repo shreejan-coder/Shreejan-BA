@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  LONG_PRESS_CANCEL_MS,
   TOUCH_MOVE_CANCEL_PX,
   TouchClickGuard,
 } from './touchGuards.ts';
@@ -42,7 +41,7 @@ test('short clean tap on UI button allows normal click', () => {
   );
 });
 
-test('long press on UI button suppresses click so holding does not trigger or freeze action', () => {
+test('stationary press held > 500ms on UI button still triggers click instead of freezing', () => {
   const guard = new TouchClickGuard();
   guard.onPointerDown({
     pointerId: 2,
@@ -58,31 +57,21 @@ test('long press on UI button suppresses click so holding does not trigger or fr
     pointerType: 'touch',
     x: 202,
     y: 121,
-    nowMs: 2000 + LONG_PRESS_CANCEL_MS + 40,
+    nowMs: 2650,
   });
-  assert.equal(suppressedOnUp, true);
+  assert.equal(suppressedOnUp, false);
   assert.equal(
     guard.shouldSuppressClick({
       x: 202,
       y: 121,
-      nowMs: 2500,
-      targetControlKey: 'btn-open-garage',
-    }),
-    true
-  );
-  // Consumed once
-  assert.equal(
-    guard.shouldSuppressClick({
-      x: 202,
-      y: 121,
-      nowMs: 2520,
+      nowMs: 2655,
       targetControlKey: 'btn-open-garage',
     }),
     false
   );
 });
 
-test('dragging beyond threshold while holding car dock cancels accidental card click', () => {
+test('dragging beyond threshold while scrolling car dock cancels accidental card click', () => {
   const guard = new TouchClickGuard();
   guard.onPointerDown({
     pointerId: 3,
@@ -116,6 +105,24 @@ test('dragging beyond threshold while holding car dock cancels accidental card c
       targetControlKey: 'btn-select-car_2',
     }),
     true
+  );
+  // Synthetic keyboard/gamepad click at (0,0) on another button is never blocked
+  guard.onPointerEnd({
+    pointerId: 5,
+    pointerType: 'touch',
+    x: 300,
+    y: 220,
+    nowMs: 3200,
+    canceled: true,
+  });
+  assert.equal(
+    guard.shouldSuppressClick({
+      x: 0,
+      y: 0,
+      nowMs: 3210,
+      targetControlKey: 'finish-btn-next-event',
+    }),
+    false
   );
 });
 

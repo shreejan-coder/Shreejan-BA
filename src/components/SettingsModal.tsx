@@ -261,7 +261,7 @@ export function SettingsModal({
               </div>
             </div>
 
-            {/* Keyboard & Xbox Controller Controls */}
+            {/* Keyboard & Xbox Controller Status */}
             <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 sm:p-3 text-[11px] leading-relaxed text-stone-300 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold uppercase tracking-wider text-stone-400">
@@ -276,17 +276,14 @@ export function SettingsModal({
                   }`}
                 >
                   <Gamepad2 className="w-3 h-3" />
-                  <span>{gamepadConnected ? 'Connected' : 'Controller Ready'}</span>
+                  <span>{gamepadConnected ? 'Connected' : 'Ready'}</span>
                 </span>
               </div>
               <div>
-                <span className="text-amber-300 font-semibold">Touch:</span> Left Steer · Right Gas / Brake / Nitro / Drift
+                <span className="text-amber-300 font-semibold">Keys:</span> WASD · Space Drift · Shift Nitro · C Cam
               </div>
               <div>
-                <span className="text-amber-300 font-semibold">Keys:</span> WASD/Arrows · Space Drift · Shift Nitro · C Cam
-              </div>
-              <div>
-                <span className="text-amber-300 font-semibold">Xbox:</span> Stick Steer · R2/L2 Gas/Brake · A Nitro · X/B Drift
+                <span className="text-amber-300 font-semibold">Xbox:</span> D-Pad Nav · A Select · Y Cam · RT/LT Drive
               </div>
             </div>
           </div>
@@ -313,8 +310,8 @@ export function SettingsModal({
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>Confirm Career Reset</span>
               </div>
-              <p className="text-xs text-red-100/90 leading-relaxed">
-                This will erase all Coins, purchased cars, unlocked locations, wins, and best times, restoring Gold Mustang and Ridge Road only.
+              <p className="text-xs text-red-100/90">
+                Reset all Coins, cars, wins, and stage records?
               </p>
               <div className="grid grid-cols-2 gap-2">
                 <button

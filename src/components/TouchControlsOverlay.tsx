@@ -81,15 +81,25 @@ export function TouchControlsOverlay({
         flushInputs();
       }
     };
+    const onDocumentTouchSync = (e: TouchEvent) => {
+      if (e.touches.length === 0 && trackerRef.current.getActiveCount() > 0) {
+        releaseAll(true);
+      }
+    };
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pointerup', onWindowPointerEnd, true);
     window.addEventListener('pointercancel', onWindowPointerEnd, true);
+    document.addEventListener('touchend', onDocumentTouchSync, true);
+    document.addEventListener('touchcancel', onDocumentTouchSync, true);
     return () => {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pointerup', onWindowPointerEnd, true);
       window.removeEventListener('pointercancel', onWindowPointerEnd, true);
+      document.removeEventListener('touchend', onDocumentTouchSync, true);
+      document.removeEventListener('touchcancel', onDocumentTouchSync, true);
+      releaseAll(true);
     };
   }, [releaseAll, flushInputs]);
 
