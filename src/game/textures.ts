@@ -270,6 +270,12 @@ export interface ProceduralTextureSet {
   streetLightPool: THREE.CanvasTexture;
   finishBanner: THREE.CanvasTexture;
   finishRoadStrip: THREE.CanvasTexture;
+  shrijanShopSign: THREE.CanvasTexture;
+  shrijanGoldGlass: THREE.CanvasTexture;
+  shrijanUpperGlass: THREE.CanvasTexture;
+  shrijanShopShelf: THREE.CanvasTexture;
+  shrijanShopCounter: THREE.CanvasTexture;
+  shrijanBalconyLattice: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -987,6 +993,309 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const finishRoadStrip = finalizeTexture(fsC, ani, 2, 1);
 
+  // 25. Shrijan Khudra Kirana Pasal Signboard (exact layout from real storefront photo)
+  const [ssC, ssCtx] = makeCanvas(1024, 288);
+  ssCtx.fillStyle = '#eef2f6';
+  ssCtx.fillRect(0, 0, 1024, 288);
+
+  // Soft pale sky-blue upper header band
+  const topStrip = ssCtx.createLinearGradient(0, 0, 0, 52);
+  topStrip.addColorStop(0, '#bae6fd');
+  topStrip.addColorStop(1, '#eef2f6');
+  ssCtx.fillStyle = topStrip;
+  ssCtx.fillRect(0, 0, 1024, 50);
+
+  // Crisp subtle outer border
+  ssCtx.strokeStyle = '#94a3b8';
+  ssCtx.lineWidth = 4;
+  ssCtx.strokeRect(2, 2, 1020, 284);
+
+  // Top-left registration & top-right contact numbers (dark navy)
+  ssCtx.fillStyle = '#1e293b';
+  ssCtx.font = 'bold 21px "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", sans-serif';
+  ssCtx.textBaseline = 'middle';
+  ssCtx.textAlign = 'left';
+  ssCtx.fillText('स्था.ले.नं. : ६१५०२०१५२', 28, 26);
+  ssCtx.textAlign = 'right';
+  ssCtx.fillText('सम्पर्क नं. : ९८४१२८२९७४', 996, 26);
+
+  // Huge vivid red Devanagari title
+  ssCtx.fillStyle = '#dc1919';
+  ssCtx.strokeStyle = '#9f1212';
+  ssCtx.lineWidth = 2.5;
+  ssCtx.lineJoin = 'round';
+  ssCtx.font = '900 84px "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", sans-serif';
+  ssCtx.textAlign = 'center';
+  ssCtx.strokeText('श्रृजन खुद्रा किराना पसल', 512, 106, 972);
+  ssCtx.fillText('श्रृजन खुद्रा किराना पसल', 512, 106, 972);
+
+  // Grocery product strip along bottom-left to center
+  const rowY = 176;
+  ssCtx.fillStyle = '#d1d5db';
+  ssCtx.fillRect(20, 264, 608, 6);
+
+  // Red cylinder/bottle on far left
+  ssCtx.fillStyle = '#dc2626';
+  ssCtx.fillRect(26, rowY + 14, 24, 72);
+  ssCtx.fillRect(32, rowY + 4, 12, 10);
+  // White rice sack
+  ssCtx.fillStyle = '#f8fafc';
+  ssCtx.strokeStyle = '#cbd5e1';
+  ssCtx.lineWidth = 2;
+  ssCtx.fillRect(62, rowY + 34, 34, 52);
+  ssCtx.strokeRect(62, rowY + 34, 34, 52);
+  // 5 spice/lentil jars
+  const jarCols = ['#d97706', '#ca8a04', '#b45309', '#f59e0b', '#92400e'];
+  for (let j = 0; j < 5; j++) {
+    const jx = 104 + j * 22;
+    ssCtx.fillStyle = jarCols[j];
+    ssCtx.fillRect(jx, rowY + 38, 17, 48);
+    ssCtx.fillStyle = '#451a03';
+    ssCtx.fillRect(jx + 1, rowY + 32, 15, 6);
+  }
+  // Yellow dal bowl
+  ssCtx.fillStyle = '#eab308';
+  ssCtx.beginPath();
+  ssCtx.arc(236, rowY + 62, 24, 0, Math.PI, false);
+  ssCtx.fill();
+  ssCtx.fillStyle = '#facc15';
+  ssCtx.beginPath();
+  ssCtx.ellipse(236, rowY + 58, 25, 10, 0, 0, Math.PI * 2);
+  ssCtx.fill();
+  // Pink onions & red tomatoes
+  for (let p = 0; p < 12; p++) {
+    ssCtx.fillStyle = p < 6 ? '#f43f5e' : '#dc2626';
+    ssCtx.beginPath();
+    ssCtx.arc(272 + (p % 6) * 18, rowY + 48 + Math.floor(p / 6) * 20, 11, 0, Math.PI * 2);
+    ssCtx.fill();
+  }
+  // Biscuit / snack packs + 3 soda bottles
+  ssCtx.fillStyle = '#fbbf24';
+  ssCtx.fillRect(386, rowY + 34, 24, 52);
+  ssCtx.fillStyle = '#f97316';
+  ssCtx.fillRect(416, rowY + 38, 24, 48);
+  ssCtx.fillStyle = '#ec4899';
+  ssCtx.fillRect(446, rowY + 36, 26, 50);
+  const sodaCols = ['#ef4444', '#f97316', '#22c55e'];
+  for (let s = 0; s < 3; s++) {
+    ssCtx.fillStyle = sodaCols[s];
+    ssCtx.fillRect(480 + s * 17, rowY + 26, 13, 60);
+  }
+  // 3 blue water gallon bottles
+  for (let b = 0; b < 3; b++) {
+    const bx = 540 + b * 24;
+    ssCtx.fillStyle = '#7dd3fc';
+    ssCtx.fillRect(bx, rowY + 24, 19, 62);
+    ssCtx.fillStyle = '#0284c7';
+    ssCtx.fillRect(bx + 4, rowY + 16, 11, 8);
+  }
+
+  // Right address line & purple footer ribbon
+  ssCtx.fillStyle = '#0f172a';
+  ssCtx.font = 'bold 21px "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", sans-serif';
+  ssCtx.textAlign = 'center';
+  ssCtx.fillText('सूर्यविनायक-५, कटुञ्जे, भक्तपुर', 816, 200, 356);
+
+  ssCtx.fillStyle = '#5b3ea6';
+  ssCtx.fillRect(634, 224, 376, 48);
+  ssCtx.fillStyle = '#ffffff';
+  ssCtx.font = 'bold 20px "Noto Sans Devanagari", "Kohinoor Devanagari", "Mangal", sans-serif';
+  ssCtx.fillText('यहाँ सुपथ मूल्यमा खाद्यान्न सामाग्रीहरु पाईन्छ ।', 822, 249, 360);
+
+  const shrijanShopSign = finalizeTexture(ssC, ani, 1, 1);
+  shrijanShopSign.wrapS = THREE.ClampToEdgeWrapping;
+  shrijanShopSign.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 26. 1st-Floor Champagne-Gold Curtain Wall (4x4 slim mullions + subtle cream drapes + sunlit sky glint)
+  const [ggC, ggCtx] = makeCanvas(512, 512);
+  const goldGrad = ggCtx.createLinearGradient(0, 0, 0, 512);
+  goldGrad.addColorStop(0, '#b59958');
+  goldGrad.addColorStop(0.55, '#cbb06e');
+  goldGrad.addColorStop(1, '#dfc57e');
+  ggCtx.fillStyle = goldGrad;
+  ggCtx.fillRect(0, 0, 512, 512);
+
+  // Subtle vertical cream curtain drape folds behind glass
+  for (let c = 0; c < 4; c++) {
+    const gx = c * 128;
+    const cg = ggCtx.createLinearGradient(gx, 0, gx + 128, 0);
+    cg.addColorStop(0, 'rgba(246, 234, 192, 0.28)');
+    cg.addColorStop(0.35, 'rgba(182, 148, 72, 0.14)');
+    cg.addColorStop(0.7, 'rgba(248, 236, 196, 0.25)');
+    cg.addColorStop(1, 'rgba(145, 118, 56, 0.16)');
+    ggCtx.fillStyle = cg;
+    ggCtx.fillRect(gx, 0, 128, 512);
+  }
+  // Soft diagonal sunlit sky reflection wash
+  const skyWash = ggCtx.createLinearGradient(0, 512, 512, 160);
+  skyWash.addColorStop(0, 'rgba(255, 246, 206, 0.34)');
+  skyWash.addColorStop(0.6, 'rgba(255, 246, 206, 0.08)');
+  skyWash.addColorStop(1, 'rgba(130, 108, 60, 0.12)');
+  ggCtx.fillStyle = skyWash;
+  ggCtx.fillRect(0, 0, 512, 512);
+
+  ggCtx.fillStyle = '#2a241e';
+  for (let i = 0; i <= 4; i++) {
+    const p = i === 4 ? 508 : i * 128 - (i > 0 ? 2 : 0);
+    ggCtx.fillRect(p, 0, 4, 512);
+    ggCtx.fillRect(0, p, 512, 4);
+  }
+  const shrijanGoldGlass = finalizeTexture(ggC, ani, 1, 1);
+  shrijanGoldGlass.wrapS = THREE.ClampToEdgeWrapping;
+  shrijanGoldGlass.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 26b. 2nd-Floor Smoky Bronze-Taupe Curtain Wall (matching real photo cooler upper tint)
+  const [ugC, ugCtx] = makeCanvas(512, 512);
+  const upGrad = ugCtx.createLinearGradient(0, 0, 0, 512);
+  upGrad.addColorStop(0, '#5f594f');
+  upGrad.addColorStop(0.55, '#787063');
+  upGrad.addColorStop(1, '#9b907d');
+  ugCtx.fillStyle = upGrad;
+  ugCtx.fillRect(0, 0, 512, 512);
+
+  const upReflect = ugCtx.createLinearGradient(0, 512, 512, 120);
+  upReflect.addColorStop(0, 'rgba(220, 205, 175, 0.25)');
+  upReflect.addColorStop(1, 'rgba(42, 38, 34, 0.16)');
+  ugCtx.fillStyle = upReflect;
+  ugCtx.fillRect(0, 0, 512, 512);
+
+  ugCtx.fillStyle = '#26211c';
+  for (let i = 0; i <= 4; i++) {
+    const p = i === 4 ? 508 : i * 128 - (i > 0 ? 2 : 0);
+    ugCtx.fillRect(p, 0, 4, 512);
+    ugCtx.fillRect(0, p, 512, 4);
+  }
+  const shrijanUpperGlass = finalizeTexture(ugC, ani, 1, 1);
+  shrijanUpperGlass.wrapS = THREE.ClampToEdgeWrapping;
+  shrijanUpperGlass.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 27. Stocked Kirana Shop Interior Shelving Texture (deep dark interior behind open window & door glass)
+  const [ksC, ksCtx] = makeCanvas(512, 256);
+  ksCtx.fillStyle = '#110c09';
+  ksCtx.fillRect(0, 0, 512, 256);
+  const shelfRows = [48, 102, 156, 210];
+  const itemColors = ['#7f1d1d', '#78350f', '#14532d', '#1e3a5f', '#713f12', '#831843', '#44403c'];
+  for (let r = 0; r < shelfRows.length; r++) {
+    const sy = shelfRows[r];
+    ksCtx.fillStyle = '#2d1c12';
+    ksCtx.fillRect(8, sy, 496, 6);
+    let ix = 16;
+    let idx = r * 7;
+    while (ix < 484) {
+      const iw = 14 + (idx % 4) * 5;
+      const ih = 20 + ((idx * 3) % 16);
+      ksCtx.fillStyle = itemColors[idx % itemColors.length];
+      ksCtx.fillRect(ix, sy - ih, iw, ih);
+      ix += iw + 6 + (idx % 3) * 3;
+      idx++;
+    }
+  }
+  const shrijanShopShelf = finalizeTexture(ksC, ani, 1, 1);
+  shrijanShopShelf.wrapS = THREE.ClampToEdgeWrapping;
+  shrijanShopShelf.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 27b. Kirana Glass Display Counter Texture (crisp 2-column x 3-row stocked lower front showcase)
+  const [kcC, kcCtx] = makeCanvas(512, 256);
+  const cntGrad = kcCtx.createLinearGradient(0, 0, 0, 256);
+  cntGrad.addColorStop(0, '#475569');
+  cntGrad.addColorStop(0.5, '#334155');
+  cntGrad.addColorStop(1, '#1e293b');
+  kcCtx.fillStyle = cntGrad;
+  kcCtx.fillRect(0, 0, 512, 256);
+
+  // Outer & inner brown wood counter framing (center mullion + 2 shelf bars)
+  const drawCounterItems = (x0: number, x1: number, y0: number, y1: number, seed: number, isBottleRow = false) => {
+    let px = x0 + 6;
+    let i = seed;
+    while (px < x1 - 14) {
+      const iw = isBottleRow ? 20 : 16 + (i % 3) * 6;
+      const ih = isBottleRow ? y1 - y0 - 12 : (y1 - y0) * (0.68 + (i % 3) * 0.08);
+      const cols = isBottleRow
+        ? ['#16a34a', '#f97316', '#dc2626', '#292524', '#22c55e', '#38bdf8']
+        : ['#f8fafc', '#fde047', '#ef4444', '#22c55e', '#f97316', '#e2e8f0'];
+      kcCtx.fillStyle = cols[i % cols.length];
+      kcCtx.fillRect(px, y1 - ih - 2, iw, ih);
+      if (isBottleRow) {
+        kcCtx.fillRect(px + 6, y1 - ih - 10, iw - 12, 8);
+      } else {
+        kcCtx.fillStyle = 'rgba(255,255,255,0.45)';
+        kcCtx.fillRect(px + 2, y1 - ih + 3, Math.max(4, iw - 4), 5);
+      }
+      px += iw + (isBottleRow ? 5 : 4);
+      i++;
+    }
+  };
+  // Top shelf (row 0), middle shelf (row 1), tall bottom soda/bottle shelf (row 2)
+  drawCounterItems(10, 248, 10, 74, 0, false);
+  drawCounterItems(264, 502, 10, 74, 3, false);
+  drawCounterItems(10, 248, 84, 146, 5, false);
+  drawCounterItems(264, 502, 84, 146, 1, false);
+  drawCounterItems(10, 248, 156, 246, 0, true);
+  drawCounterItems(264, 502, 156, 246, 2, false);
+
+  // Subtle diagonal glass highlight across the showcase panes
+  const gShine = kcCtx.createLinearGradient(0, 0, 512, 256);
+  gShine.addColorStop(0, 'rgba(255,255,255,0.18)');
+  gShine.addColorStop(0.4, 'rgba(255,255,255,0.04)');
+  gShine.addColorStop(1, 'rgba(255,255,255,0.12)');
+  kcCtx.fillStyle = gShine;
+  kcCtx.fillRect(0, 0, 512, 256);
+
+  kcCtx.fillStyle = '#5c3b24';
+  kcCtx.fillRect(0, 0, 512, 10);
+  kcCtx.fillRect(0, 74, 512, 9);
+  kcCtx.fillRect(0, 146, 512, 9);
+  kcCtx.fillRect(0, 246, 512, 10);
+  kcCtx.fillRect(0, 0, 10, 256);
+  kcCtx.fillRect(250, 0, 12, 256);
+  kcCtx.fillRect(502, 0, 10, 256);
+
+  const shrijanShopCounter = finalizeTexture(kcC, ani, 1, 1);
+  shrijanShopCounter.wrapS = THREE.ClampToEdgeWrapping;
+  shrijanShopCounter.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 28. Dense Sculpted Vertical Balusters Texture (matching real carved concrete balcony rails)
+  const [blC, blCtx] = makeCanvas(512, 128);
+  blCtx.clearRect(0, 0, 512, 128);
+  blCtx.fillStyle = '#ebe6de';
+  // Top & bottom molded stone bands
+  blCtx.fillRect(0, 0, 512, 14);
+  blCtx.fillRect(0, 114, 512, 14);
+
+  // 8 repeating sculpted vertical arrow/vase balusters per 512px tile
+  const cols = 8;
+  const colW = 512 / cols; // 64px each
+  for (let i = 0; i < cols; i++) {
+    const cx = i * colW + colW * 0.5;
+    // Vertical sculpted baluster silhouette
+    blCtx.fillStyle = '#ede8e0';
+    blCtx.beginPath();
+    blCtx.moveTo(cx - 10, 14);
+    blCtx.lineTo(cx + 10, 14);
+    blCtx.lineTo(cx + 5, 36);
+    blCtx.lineTo(cx + 15, 58);
+    blCtx.lineTo(cx + 6, 86);
+    blCtx.lineTo(cx + 12, 114);
+    blCtx.lineTo(cx - 12, 114);
+    blCtx.lineTo(cx - 6, 86);
+    blCtx.lineTo(cx - 15, 58);
+    blCtx.lineTo(cx - 5, 36);
+    blCtx.closePath();
+    blCtx.fill();
+
+    // Vertical dark relief flute groove down center of baluster
+    blCtx.fillStyle = '#b9b1a5';
+    blCtx.fillRect(cx - 2, 20, 4, 88);
+
+    // Subtle shaded bevel side edge
+    blCtx.fillStyle = '#cfC8bc';
+    blCtx.fillRect(cx + 4, 34, 3, 56);
+  }
+
+  const shrijanBalconyLattice = finalizeTexture(blC, ani, 1, 1);
+  shrijanBalconyLattice.wrapS = THREE.RepeatWrapping;
+  shrijanBalconyLattice.wrapT = THREE.ClampToEdgeWrapping;
+
   const all = [
     dryPavement,
     wetPavement,
@@ -1018,6 +1327,12 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     streetLightPool,
     finishBanner,
     finishRoadStrip,
+    shrijanShopSign,
+    shrijanGoldGlass,
+    shrijanUpperGlass,
+    shrijanShopShelf,
+    shrijanShopCounter,
+    shrijanBalconyLattice,
   ];
 
   return {
@@ -1051,6 +1366,12 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     streetLightPool,
     finishBanner,
     finishRoadStrip,
+    shrijanShopSign,
+    shrijanGoldGlass,
+    shrijanUpperGlass,
+    shrijanShopShelf,
+    shrijanShopCounter,
+    shrijanBalconyLattice,
     dispose: () => {
       all.forEach((t) => t.dispose());
     },

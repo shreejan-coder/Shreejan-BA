@@ -13,6 +13,7 @@ export type BuildingKind =
   | 'stupa_chorten'
   | 'chautara'
   | 'roadside_pasal'
+  | 'shrijan_house'
   | 'distant_cluster'
   | 'distant_house';
 
@@ -81,6 +82,8 @@ function getFootprintForKind(kind: BuildingKind): {
     case 'two_storey_home':
     case 'ochre_farmhouse':
       return { padRadius: 6.0, skirtRadius: 13.2, exclusionRadius: 9.2 };
+    case 'shrijan_house':
+      return { padRadius: 9.5, skirtRadius: 18.5, exclusionRadius: 12.2 };
     case 'stone_cottage':
     case 'village_house':
     case 'mustang_house':
@@ -148,8 +151,9 @@ function buildRawSpecs(): RawSpec[] {
   pushSeg('ridge_road', 'two_storey_home', 74, -11.4, Math.PI / 2, 0.05, { withScooter: true, clampToRoadFloor: true });
   pushSeg('ridge_road', 'village_house', 88, -18.5, Math.PI / 2, 0.12, { variant: 2 });
   pushSeg('ridge_road', 'tea_shop', 102, 9.8, 0, 0.08, { clampToRoadFloor: true });
-  pushSeg('ridge_road', 'ochre_farmhouse', 128, -12.2, Math.PI / 2 - 0.18, 0.1);
-  pushSeg('ridge_road', 'stone_cottage', 146, 12.6, -Math.PI / 2 + 0.15, 0.12);
+  pushSeg('ridge_road', 'ochre_farmhouse', 124, -12.2, Math.PI / 2 - 0.18, 0.1);
+  pushSeg('ridge_road', 'shrijan_house', 138, 13.8, -Math.PI / 2, 0.14, { clampToRoadFloor: true });
+  pushSeg('ridge_road', 'stone_cottage', 162, 12.6, -Math.PI / 2 + 0.15, 0.12);
   pushSeg('ridge_road', 'pagoda_temple', 156, -15.4, Math.PI / 2, 0.08, { variant: 0 });
   pushSeg('ridge_road', 'village_house', 166, 18.8, -Math.PI / 2, 0.16, { variant: 3 });
   pushSeg('ridge_road', 'chautara', 174, -11.4, Math.PI / 2, 0.04);
@@ -175,8 +179,8 @@ function buildRawSpecs(): RawSpec[] {
   pushSeg('ridge_road', 'pagoda_temple', 648, 15.2, -Math.PI / 2, 0.08, { variant: 1 });
   pushSeg('ridge_road', 'stone_cottage', 665, 13.0, -Math.PI / 2, 0.12);
   pushSeg('ridge_road', 'village_house', 686, 18.6, -Math.PI / 2, 0.15, { variant: 2 });
-  pushSeg('ridge_road', 'two_storey_home', 705, -12.8, Math.PI / 2, 0.1);
-  pushSeg('ridge_road', 'roadside_pasal', 725, -11.6, Math.PI / 2, 0.08, { variant: 2 });
+  pushSeg('ridge_road', 'shrijan_house', 708, -13.8, Math.PI / 2, 0.14, { clampToRoadFloor: true });
+  pushSeg('ridge_road', 'roadside_pasal', 735, -11.6, Math.PI / 2, 0.08, { variant: 2 });
   pushSeg('ridge_road', 'village_house', 745, 13.4, -Math.PI / 2, 0.1, { variant: 1 });
 
   // 2b) Upper Pine Ridge Houses
@@ -211,6 +215,7 @@ function buildRawSpecs(): RawSpec[] {
   pushSeg('ridge_road', 'ochre_farmhouse', 2485, -13.2, Math.PI / 2, 0.1);
 
   // 5) Pulbazaar Riverfront Bridge Town & Pagoda Temple
+  pushSeg('ridge_road', 'shrijan_house', 2588, 13.8, -Math.PI / 2, 0.14, { clampToRoadFloor: true });
   pushSeg('ridge_road', 'chautara', 2610, -11.8, Math.PI / 2, 0.06);
   pushSeg('ridge_road', 'ochre_farmhouse', 2645, 12.8, -Math.PI / 2, 0.1);
   pushSeg('ridge_road', 'village_house', 2665, 18.6, -Math.PI / 2, 0.14, { variant: 2 });
@@ -225,7 +230,7 @@ function buildRawSpecs(): RawSpec[] {
   pushSeg('ridge_road', 'stupa_chorten', 3175, -12.0, Math.PI / 2, 0.06, { variant: 1 });
   pushSeg('ridge_road', 'roadside_pasal', 3220, 11.4, -Math.PI / 2, 0.06, { variant: 2 });
   pushSeg('ridge_road', 'village_house', 3242, 18.2, -Math.PI / 2, 0.12, { variant: 1 });
-  pushSeg('ridge_road', 'two_storey_home', 3265, -12.6, Math.PI / 2, 0.08);
+  pushSeg('ridge_road', 'shrijan_house', 3265, -13.8, Math.PI / 2, 0.14, { clampToRoadFloor: true });
   pushSeg('ridge_road', 'ochre_farmhouse', 3315, 12.8, -Math.PI / 2, 0.08);
   pushSeg('ridge_road', 'village_house', 3340, -18.0, Math.PI / 2, 0.12, { variant: 3 });
   pushSeg('ridge_road', 'stone_cottage', 3365, -12.4, Math.PI / 2, 0.08);

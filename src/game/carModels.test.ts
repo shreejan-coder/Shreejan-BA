@@ -43,6 +43,12 @@ function makeStubTextures(): ProceduralTextureSet {
     streetLightPool: stub,
     finishBanner: stub,
     finishRoadStrip: stub,
+    shrijanShopSign: stub,
+    shrijanGoldGlass: stub,
+    shrijanUpperGlass: stub,
+    shrijanShopShelf: stub,
+    shrijanShopCounter: stub,
+    shrijanBalconyLattice: stub,
     dispose: () => {},
   };
 }

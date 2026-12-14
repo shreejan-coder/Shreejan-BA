@@ -174,15 +174,17 @@ export function RaceHud({
               data-testid="hud-speed"
               className={`font-extrabold font-mono-tabular text-amber-400 leading-none ${
                 touchControlsVisible
-                  ? 'text-2xl sm:text-3xl'
-                  : 'text-2xl sm:text-4xl md:text-5xl'
+                  ? 'text-2xl sm:text-3xl [@media(max-height:540px)]:text-2xl'
+                  : 'text-2xl sm:text-4xl md:text-5xl [@media(max-height:540px)]:text-2xl'
               }`}
             >
               {hud.speedKmh}
             </span>
             <span
               className={`font-extrabold text-amber-300 ${
-                touchControlsVisible ? 'text-[10px] sm:text-xs' : 'text-xs sm:text-base'
+                touchControlsVisible
+                  ? 'text-[10px] sm:text-xs [@media(max-height:540px)]:text-[10px]'
+                  : 'text-xs sm:text-base [@media(max-height:540px)]:text-[10px]'
               }`}
             >
               km/h
@@ -197,8 +199,8 @@ export function RaceHud({
             data-nitro-stage={hud.nitroStage}
             className={`relative -mt-0.5 flex flex-col items-center ${
               touchControlsVisible
-                ? 'w-[138px] sm:w-[172px]'
-                : 'w-[138px] sm:w-[240px] md:w-[300px]'
+                ? 'w-[138px] sm:w-[172px] [@media(max-height:540px)]:w-[138px]'
+                : 'w-[138px] sm:w-[240px] md:w-[300px] [@media(max-height:540px)]:w-[138px]'
             }`}
           >
             <svg
@@ -348,11 +350,11 @@ export function RaceHud({
       </div>
 
       {/* Center: Compact Start Countdown or Off-road Recovery Prompt */}
-      <div className="flex flex-col items-center justify-center -mt-10 sm:-mt-16">
+      <div className="flex flex-col items-center justify-center -mt-4 sm:-mt-10 [@media(max-height:540px)]:mt-1">
         {!hud.freeRoam && hud.countdownLabel && (
           <div
             data-testid="hud-countdown"
-            className="font-display text-4xl sm:text-5xl md:text-6xl font-extrabold italic tracking-tight text-amber-300"
+            className="font-display text-4xl sm:text-5xl md:text-6xl [@media(max-height:540px)]:text-3xl font-extrabold italic tracking-tight text-amber-300"
             style={{ textShadow: '0 3px 14px rgba(0,0,0,0.9)' }}
           >
             {hud.countdownLabel}

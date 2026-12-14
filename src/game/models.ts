@@ -3571,3 +3571,1070 @@ export function createHillsideWatchTower(variant = 0): THREE.Group {
   return mergeGroupByMaterial(g);
 }
 
+/**
+ * Complete 3D Nepali three-storey shophouse ("श्रृजन खुद्रा किराना पसल") matching
+ * realistic Bhaktapur street scale (~9.6m wide x 10.3m tall) and every architectural
+ * detail of the real storefront & facade reference photographs.
+ */
+export function createShrijanKiranaHouse(textures: ProceduralTextureSet): THREE.Group {
+  const g = new THREE.Group();
+
+  const plasterMat = getLandmarkMat('shrijan_plaster', {
+    color: 0xf1ece5,
+    roughness: 0.86,
+  });
+  const trimMat = getLandmarkMat('shrijan_trim', {
+    color: 0xf7f3ed,
+    roughness: 0.8,
+  });
+  const shopAlcoveMat = getLandmarkMat('shrijan_alcove', {
+    color: 0xd9e8ee,
+    roughness: 0.82,
+  });
+  const creamFrameMat = getLandmarkMat('shrijan_cream_frame', {
+    color: 0xf0e8d8,
+    roughness: 0.62,
+  });
+  const darkWoodMat = getLandmarkMat('shrijan_dark_wood', {
+    color: 0x5c3b24,
+    roughness: 0.78,
+  });
+  const railBrownMat = getLandmarkMat('shrijan_rail_brown', {
+    color: 0x623f28,
+    roughness: 0.68,
+    metalness: 0.15,
+  });
+  const tealMat = getLandmarkMat('shrijan_teal', {
+    color: 0x2fb3ae,
+    roughness: 0.56,
+  });
+  const curtainMat = getLandmarkMat('shrijan_curtain', {
+    color: 0xc2ab7d,
+    roughness: 0.88,
+  });
+  const darkGlassMat = getLandmarkMat('shrijan_dark_glass', {
+    color: 0x221a14,
+    roughness: 0.35,
+  });
+  const concreteMat = getLandmarkMat('shrijan_concrete', {
+    color: 0xb0aba5,
+    roughness: 0.9,
+  });
+  const curbMat = getLandmarkMat('shrijan_curb', {
+    color: 0x9c968e,
+    roughness: 0.92,
+  });
+  const darkMatMat = getLandmarkMat('shrijan_doormat', {
+    color: 0x3f3c39,
+    roughness: 0.95,
+  });
+  const drumMat = getLandmarkMat('shrijan_drum', {
+    color: 0x363b42,
+    roughness: 0.58,
+  });
+  const drumBandMat = getLandmarkMat('shrijan_drum_band', {
+    color: 0x202327,
+    roughness: 0.65,
+  });
+  const brickMat = getLandmarkMat('shrijan_brick', {
+    color: 0xb65a3c,
+    roughness: 0.88,
+  });
+  const potMat = getLandmarkMat('shrijan_pot', {
+    color: 0xc2673d,
+    roughness: 0.82,
+  });
+  const greenPotMat = getLandmarkMat('shrijan_pot_green', {
+    color: 0x4ca64c,
+    roughness: 0.72,
+  });
+  const plantMat = getLandmarkMat('shrijan_plant', {
+    color: 0x5c9a30,
+    roughness: 0.76,
+    flatShading: true,
+  });
+  const bucketMat = getLandmarkMat('shrijan_bucket', {
+    color: 0xe8e0d4,
+    roughness: 0.52,
+  });
+  const bucketBlueMat = getLandmarkMat('shrijan_bucket_blue', {
+    color: 0x2563eb,
+    roughness: 0.45,
+  });
+  const waterPackMat = getLandmarkMat('shrijan_water_pack', {
+    color: 0x67b7dc,
+    roughness: 0.38,
+  });
+  const caneMat = getLandmarkMat('shrijan_cane', {
+    color: 0xc89e5f,
+    roughness: 0.85,
+  });
+  const mudaBlueMat = getLandmarkMat('shrijan_muda_blue', {
+    color: 0x4ea8de,
+    roughness: 0.72,
+  });
+  const mudaGoldMat = getLandmarkMat('shrijan_muda_gold', {
+    color: 0xfacc15,
+    roughness: 0.72,
+  });
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
+    map: textures.stoneWall,
+    roughness: 0.92,
+  });
+  const signMat = getTexLandmarkMat(textures, 'shrijan_sign_mat', {
+    map: textures.shrijanShopSign,
+    color: 0xffffff,
+    roughness: 0.65,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const goldGlassMat = getTexLandmarkMat(textures, 'shrijan_gold_glass_mat', {
+    map: textures.shrijanGoldGlass,
+    color: 0xffffff,
+    roughness: 0.2,
+    metalness: 0.22,
+    emissive: 0x8a6d28,
+    emissiveIntensity: 0.2,
+  });
+  const upperGlassMat = getTexLandmarkMat(textures, 'shrijan_upper_glass_mat', {
+    map: textures.shrijanUpperGlass,
+    color: 0xe6e4df,
+    roughness: 0.24,
+    metalness: 0.2,
+    emissive: 0x26292e,
+    emissiveIntensity: 0.08,
+  });
+  const shelfTexMat = getTexLandmarkMat(textures, 'shrijan_shelf_mat', {
+    map: textures.shrijanShopShelf,
+    color: 0xffffff,
+    roughness: 0.72,
+  });
+  const counterTexMat = getTexLandmarkMat(textures, 'shrijan_counter_mat', {
+    map: textures.shrijanShopCounter,
+    color: 0xffffff,
+    roughness: 0.56,
+  });
+  const latticeMat = getTexLandmarkMat(textures, 'shrijan_lattice_mat', {
+    map: textures.shrijanBalconyLattice,
+    color: 0xffffff,
+    roughness: 0.82,
+    alphaTest: 0.5,
+    side: THREE.DoubleSide,
+  });
+  const mullionMat = getLandmarkMat('shrijan_mullion', {
+    color: 0x26201a,
+    roughness: 0.45,
+    metalness: 0.22,
+  });
+
+  const scaleUVX = (geo: THREE.BufferGeometry, repeatX: number): THREE.BufferGeometry => {
+    const uv = geo.attributes.uv;
+    if (uv) {
+      for (let i = 0; i < uv.count; i++) {
+        uv.setX(i, uv.getX(i) * repeatX);
+      }
+      uv.needsUpdate = true;
+    }
+    return geo;
+  };
+
+  // True-to-life 3-storey shophouse proportions (~9.6m wide x 6.6m deep x 10.3m high)
+  const w = 9.6;
+  const d = 6.6;
+  const halfW = w * 0.5; // 4.8
+  const halfD = d * 0.5; // 3.3
+  const splitX = -0.15; // left residential bay (-4.8..-0.15), right shop/curtain bay (-0.15..4.8)
+  const leftSpan = splitX - -halfW; // 4.65
+  const rightSpan = halfW - splitX; // 4.95
+  const leftCx = (-halfW + splitX) * 0.5; // -2.475
+  const rightCx = (splitX + halfW) * 0.5; // 2.325
+
+  const groundY = 0.18;
+  const floor1Y = 3.24;
+  const floor2Y = 6.10;
+  const roofY = 8.96;
+
+  // 1. Deep stone foundation plinth + front concrete sidewalk apron & segmented curbs
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 1.6, 7.6, d + 2.8), stoneMat);
+  plinth.position.set(0, -3.82, 0.72);
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const sidewalkW = w + 1.1; // 10.7m
+  const sidewalk = new THREE.Mesh(new THREE.BoxGeometry(sidewalkW, groundY, 1.85), concreteMat);
+  sidewalk.position.set(0, groundY * 0.5, halfD + 0.82);
+  sidewalk.receiveShadow = true;
+  g.add(sidewalk);
+
+  const curbCount = 10;
+  const curbSlot = sidewalkW / curbCount;
+  const curbW = curbSlot - 0.03;
+  for (let i = 0; i < curbCount; i++) {
+    const cx = -sidewalkW * 0.5 + (i + 0.5) * curbSlot;
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(curbW, 0.2, 0.26), curbMat);
+    curb.position.set(cx, 0.1, halfD + 1.74);
+    curb.receiveShadow = true;
+    g.add(curb);
+  }
+
+  // 2. Main structural shell (split around recessed ground Kirana shopfront alcove)
+  const leftBody = new THREE.Mesh(
+    new THREE.BoxGeometry(leftSpan, roofY - groundY, d),
+    plasterMat
+  );
+  leftBody.position.set(leftCx, (groundY + roofY) * 0.5, 0);
+  leftBody.castShadow = true;
+  leftBody.receiveShadow = true;
+  g.add(leftBody);
+
+  const rightUpperBody = new THREE.Mesh(
+    new THREE.BoxGeometry(rightSpan, roofY - floor1Y, d - 0.08),
+    plasterMat
+  );
+  rightUpperBody.position.set(rightCx, (floor1Y + roofY) * 0.5, -0.04);
+  rightUpperBody.castShadow = true;
+  rightUpperBody.receiveShadow = true;
+  g.add(rightUpperBody);
+
+  const nicheDepth = 0.96;
+  const shopRearBody = new THREE.Mesh(
+    new THREE.BoxGeometry(rightSpan, floor1Y - groundY, d - nicheDepth),
+    plasterMat
+  );
+  shopRearBody.position.set(rightCx, (groundY + floor1Y) * 0.5, -nicheDepth * 0.5);
+  shopRearBody.castShadow = true;
+  shopRearBody.receiveShadow = true;
+  g.add(shopRearBody);
+
+  // White structural right corner pier next to teal shop trim (matches real facade)
+  const shopRightPier = new THREE.Mesh(
+    new THREE.BoxGeometry(0.42, floor1Y - groundY, nicheDepth),
+    plasterMat
+  );
+  shopRightPier.position.set(halfW - 0.21, (groundY + floor1Y) * 0.5, halfD - nicheDepth * 0.5);
+  shopRightPier.castShadow = true;
+  g.add(shopRightPier);
+
+  // Left white pier flanking teal shop frame
+  const shopLeftPier = new THREE.Mesh(
+    new THREE.BoxGeometry(0.3, floor1Y - groundY, nicheDepth),
+    plasterMat
+  );
+  shopLeftPier.position.set(splitX + 0.15, (groundY + floor1Y) * 0.5, halfD - nicheDepth * 0.5);
+  g.add(shopLeftPier);
+
+  // Pale ice-blue inner alcove side walls matching 106a76f3.jpeg
+  const leftInnerAlcove = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 2.42, nicheDepth - 0.08),
+    shopAlcoveMat
+  );
+  leftInnerAlcove.position.set(splitX + 0.31, groundY + 1.21, halfD - nicheDepth * 0.5);
+  g.add(leftInnerAlcove);
+
+  const rightInnerAlcove = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 2.42, nicheDepth - 0.08),
+    shopAlcoveMat
+  );
+  rightInnerAlcove.position.set(halfW - 0.43, groundY + 1.21, halfD - nicheDepth * 0.5);
+  g.add(rightInnerAlcove);
+
+  const shopHeader = new THREE.Mesh(
+    new THREE.BoxGeometry(rightSpan, 0.68, nicheDepth),
+    plasterMat
+  );
+  shopHeader.position.set(rightCx, floor1Y - 0.34, halfD - nicheDepth * 0.5);
+  g.add(shopHeader);
+
+  const shopFloor = new THREE.Mesh(
+    new THREE.BoxGeometry(rightSpan, groundY, nicheDepth),
+    concreteMat
+  );
+  shopFloor.position.set(rightCx, groundY * 0.5, halfD - nicheDepth * 0.5);
+  g.add(shopFloor);
+
+  // Side & rear continuous floor trim bands so side/back views match front floor cadence
+  [floor1Y, floor2Y].forEach((bandY) => {
+    const leftTrim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, d + 0.08), trimMat);
+    leftTrim.position.set(-halfW - 0.02, bandY, 0);
+    g.add(leftTrim);
+    const rightTrim = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, d + 0.08), trimMat);
+    rightTrim.position.set(halfW + 0.02, bandY, 0);
+    g.add(rightTrim);
+    const rearTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.16, 0.14), trimMat);
+    rearTrim.position.set(0, bandY, -halfD - 0.02);
+    g.add(rearTrim);
+  });
+
+  // Helper for off-white/cream windows (supports optional unequal upper transom & curtains)
+  const addCreamWindow = (
+    cx: number,
+    cy: number,
+    cz: number,
+    ww: number,
+    wh: number,
+    cols: number,
+    rows: number,
+    rotY = 0,
+    withCurtains = false,
+    transomRatio = 0.5
+  ) => {
+    const wg = new THREE.Group();
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, 0.12), creamFrameMat);
+    wg.add(frame);
+
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(ww - 0.16, wh - 0.16, 0.135),
+      darkGlassMat
+    );
+    wg.add(glass);
+
+    if (withCurtains) {
+      for (let c = 0; c < cols; c++) {
+        const cw = (ww - 0.22) / cols;
+        const px = -(ww - 0.22) * 0.5 + (c + 0.5) * cw;
+        const drape = new THREE.Mesh(
+          new THREE.BoxGeometry(cw * 0.72, wh - 0.22, 0.02),
+          curtainMat
+        );
+        drape.position.set(px, 0, 0.062);
+        wg.add(drape);
+      }
+    }
+
+    for (let c = 1; c < cols; c++) {
+      const mx = -ww * 0.5 + (c / cols) * ww;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.055, wh - 0.06, 0.15), creamFrameMat);
+      bar.position.x = mx;
+      wg.add(bar);
+    }
+    if (rows === 2) {
+      const my = -wh * 0.5 + transomRatio * wh;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(ww - 0.06, 0.055, 0.15), creamFrameMat);
+      bar.position.y = my;
+      wg.add(bar);
+    } else {
+      for (let r = 1; r < rows; r++) {
+        const my = -wh * 0.5 + (r / rows) * wh;
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(ww - 0.06, 0.055, 0.15), creamFrameMat);
+        bar.position.y = my;
+        wg.add(bar);
+      }
+    }
+
+    // Concrete lower sill ledge
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(ww + 0.12, 0.08, 0.18), trimMat);
+    sill.position.set(0, -wh * 0.5 - 0.03, 0.03);
+    wg.add(sill);
+
+    wg.position.set(cx, cy, cz);
+    wg.rotation.y = rotY;
+    g.add(wg);
+  };
+
+  // 3. Ground Floor Left Residential Bay (2x2 unequal-transom window, X-brace door, doormat)
+  addCreamWindow(-2.98, groundY + 1.54, halfD + 0.04, 1.92, 1.72, 2, 2, 0, false, 0.68);
+
+  // Center-left brown X-brace door with bright off-white solid lower panel & mesh transom strip
+  const doorX = -1.04;
+  const doorH = 2.46;
+  const doorOuter = new THREE.Mesh(new THREE.BoxGeometry(1.18, doorH, 0.12), darkWoodMat);
+  doorOuter.position.set(doorX, groundY + doorH * 0.5, halfD + 0.04);
+  g.add(doorOuter);
+
+  const doorLower = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.04, 0.135), creamFrameMat);
+  doorLower.position.set(doorX, groundY + 0.62, halfD + 0.045);
+  g.add(doorLower);
+
+  const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.12, 0.135), darkGlassMat);
+  doorGlass.position.set(doorX, groundY + 1.76, halfD + 0.045);
+  g.add(doorGlass);
+
+  // Diagonal timber X cross inside upper door pane
+  [-0.68, 0.68].forEach((ang) => {
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.055, 1.32, 0.035), darkWoodMat);
+    brace.position.set(doorX, groundY + 1.76, halfD + 0.115);
+    brace.rotation.z = ang;
+    g.add(brace);
+  });
+
+  // Subtle horizontal vent grille strip right above X-door lintel
+  const doorVent = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.2, 0.1), darkMatMat);
+  doorVent.position.set(doorX, groundY + doorH + 0.12, halfD + 0.02);
+  g.add(doorVent);
+
+  const doormat = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.035, 0.56), darkMatMat);
+  doormat.position.set(doorX, groundY + 0.018, halfD + 0.44);
+  g.add(doormat);
+
+  // 4. Ground Floor Right Kirana Shopfront (Teal Frame, Signboard, Door + Counter + Open Window + Mudas)
+  const tealL = splitX + 0.24; // 0.09
+  const tealR = halfW - 0.39; // 4.41
+  const tealSpan = tealR - tealL; // 4.32
+  const tealMid = (tealL + tealR) * 0.5; // 2.25
+  const shopOpeningH = 2.42;
+
+  [tealL, tealR].forEach((tx) => {
+    const col = new THREE.Mesh(new THREE.BoxGeometry(0.18, shopOpeningH, 0.18), tealMat);
+    col.position.set(tx, groundY + shopOpeningH * 0.5, halfD + 0.02);
+    col.castShadow = true;
+    g.add(col);
+  });
+  const tealLintel = new THREE.Mesh(new THREE.BoxGeometry(tealSpan + 0.18, 0.14, 0.18), tealMat);
+  tealLintel.position.set(tealMid, groundY + shopOpeningH, halfD + 0.02);
+  g.add(tealLintel);
+
+  // Signboard backing & textured face ("श्रृजन खुद्रा किराना पसल") extending from X-door edge to right building edge
+  const signW = 5.18;
+  const signH = 0.88;
+  const signCx = 2.24;
+  const signCy = groundY + shopOpeningH + 0.42;
+  const signBack = new THREE.Mesh(new THREE.BoxGeometry(signW, signH, 0.1), trimMat);
+  signBack.position.set(signCx, signCy, halfD + 0.12);
+  signBack.castShadow = true;
+  g.add(signBack);
+
+  const signFace = new THREE.Mesh(new THREE.PlaneGeometry(signW - 0.02, signH - 0.02), signMat);
+  signFace.position.set(signCx, signCy, halfD + 0.175);
+  g.add(signFace);
+
+  // Deep dark shop interior back wall (matches deep shadow seen through open window in 106a76f3.jpeg)
+  const darkShopInterior = new THREE.Mesh(
+    new THREE.PlaneGeometry(4.06, 2.34),
+    darkGlassMat
+  );
+  darkShopInterior.position.set(tealMid, groundY + 1.18, halfD - 0.9);
+  g.add(darkShopInterior);
+
+  // Subtle dark shelf backdrop on upper-right side
+  const shelfBack = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.3), shelfTexMat);
+  shelfBack.position.set(tealMid + 1.15, groundY + 1.65, halfD - 0.87);
+  g.add(shelfBack);
+
+  // Left ~36% of shopfront: Brown wooden shop door with crisp bright white lower panel + 2x2 upper glazed panes
+  const shopDoorCx = tealL + 0.78; // 0.87
+  const shopDoorW = 1.36;
+  const shopDoorZ = halfD - 0.22;
+
+  const shopDoorFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(shopDoorW, 2.32, 0.1),
+    darkWoodMat
+  );
+  shopDoorFrame.position.set(shopDoorCx, groundY + 1.16, shopDoorZ);
+  g.add(shopDoorFrame);
+
+  const shopDoorWhite = new THREE.Mesh(
+    new THREE.BoxGeometry(shopDoorW - 0.2, 1.04, 0.12),
+    trimMat
+  );
+  shopDoorWhite.position.set(shopDoorCx, groundY + 0.58, shopDoorZ + 0.01);
+  g.add(shopDoorWhite);
+
+  const shopDoorShelfGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(shopDoorW - 0.22, 1.06),
+    shelfTexMat
+  );
+  shopDoorShelfGlass.position.set(shopDoorCx, groundY + 1.69, shopDoorZ + 0.06);
+  g.add(shopDoorShelfGlass);
+
+  // 2x2 mullions on upper half of shop door
+  const sdMidV = new THREE.Mesh(new THREE.BoxGeometry(0.045, 1.08, 0.13), darkWoodMat);
+  sdMidV.position.set(shopDoorCx, groundY + 1.69, shopDoorZ + 0.01);
+  g.add(sdMidV);
+  const sdMidH = new THREE.Mesh(new THREE.BoxGeometry(shopDoorW - 0.16, 0.045, 0.13), darkWoodMat);
+  sdMidH.position.set(shopDoorCx, groundY + 1.69, shopDoorZ + 0.01);
+  g.add(sdMidH);
+
+  // Right ~64% of shopfront: Lower 2x3 stocked glass display counter + Upper open window & snack showcase
+  const counterL = shopDoorCx + shopDoorW * 0.5; // 1.55
+  const counterR = tealR - 0.16; // 4.25
+  const counterW = counterR - counterL; // 2.70
+  const counterCx = (counterL + counterR) * 0.5; // 2.90
+  const counterH = 1.14;
+
+  const counterBody = new THREE.Mesh(
+    new THREE.BoxGeometry(counterW, counterH, 0.42),
+    darkWoodMat
+  );
+  counterBody.position.set(counterCx, groundY + counterH * 0.5, shopDoorZ - 0.12);
+  g.add(counterBody);
+
+  const counterFront = new THREE.Mesh(
+    new THREE.PlaneGeometry(counterW - 0.04, counterH - 0.04),
+    counterTexMat
+  );
+  counterFront.position.set(counterCx, groundY + counterH * 0.5, shopDoorZ + 0.095);
+  g.add(counterFront);
+
+  // Upper shop section above counter: open pass-through window on left, hanging goods showcase on right
+  const openWinL = counterL;
+  const openWinW = counterW * 0.46; // 1.24
+  const openWinCx = openWinL + openWinW * 0.5;
+  const upperSillBar = new THREE.Mesh(
+    new THREE.BoxGeometry(counterW, 0.06, 0.14),
+    darkWoodMat
+  );
+  upperSillBar.position.set(counterCx, groundY + counterH + 0.03, shopDoorZ);
+  g.add(upperSillBar);
+
+  // Hinged open brown wooden window leaf swung inward/outward on left edge of open window
+  const openSash = new THREE.Mesh(
+    new THREE.BoxGeometry(0.055, 1.06, 0.48),
+    darkWoodMat
+  );
+  openSash.position.set(openWinL + 0.06, groundY + counterH + 0.59, shopDoorZ + 0.18);
+  g.add(openSash);
+
+  const upperMidPost = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 1.14, 0.12),
+    darkWoodMat
+  );
+  upperMidPost.position.set(openWinL + openWinW, groundY + counterH + 0.6, shopDoorZ);
+  g.add(upperMidPost);
+
+  // Right upper stocked glass display showcase
+  const upperShowW = counterW - openWinW - 0.06;
+  const upperShowCx = openWinL + openWinW + 0.03 + upperShowW * 0.5;
+  const upperShowFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(upperShowW, 1.12, 0.2),
+    darkWoodMat
+  );
+  upperShowFrame.position.set(upperShowCx, groundY + counterH + 0.59, shopDoorZ - 0.04);
+  g.add(upperShowFrame);
+  const upperShowGoods = new THREE.Mesh(
+    new THREE.PlaneGeometry(upperShowW - 0.1, 1.02),
+    shelfTexMat
+  );
+  upperShowGoods.position.set(upperShowCx, groundY + counterH + 0.59, shopDoorZ + 0.065);
+  g.add(upperShowGoods);
+
+  // Hanging glass wall display cabinet & stacked water packs on right inner alcove wall (-X facing)
+  const wallBox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.14, 1.16, 0.56),
+    darkWoodMat
+  );
+  wallBox.position.set(tealR - 0.12, groundY + 1.56, halfD - 0.36);
+  g.add(wallBox);
+  const wallBoxGoods = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.46, 1.02),
+    shelfTexMat
+  );
+  wallBoxGoods.position.set(tealR - 0.195, groundY + 1.56, halfD - 0.36);
+  wallBoxGoods.rotation.y = -Math.PI / 2;
+  g.add(wallBoxGoods);
+
+  const waterPack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.34, 0.44),
+    waterPackMat
+  );
+  waterPack.position.set(tealR - 0.24, groundY + 0.17, halfD - 0.34);
+  g.add(waterPack);
+
+  // 3 Bamboo/Cane Muda stools outside the shop matching 106a76f3.jpeg & 290ceb1c.jpeg
+  const mudaProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.205, 0.0),
+    new THREE.Vector2(0.18, 0.09),
+    new THREE.Vector2(0.135, 0.21),
+    new THREE.Vector2(0.19, 0.34),
+    new THREE.Vector2(0.21, 0.39),
+    new THREE.Vector2(0.0, 0.39),
+  ];
+  const mudaBodyGeo = new THREE.LatheGeometry(mudaProfile, 14);
+  [
+    { x: -0.04, z: halfD + 0.38 },
+    { x: 2.52, z: halfD + 0.34 },
+    { x: 3.74, z: halfD + 0.42 },
+  ].forEach(({ x: mx, z: mz }) => {
+    const caneBody = new THREE.Mesh(mudaBodyGeo, caneMat);
+    caneBody.position.set(mx, groundY, mz);
+    caneBody.castShadow = true;
+    g.add(caneBody);
+
+    const baseRim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.21, 0.21, 0.038, 14),
+      drumBandMat
+    );
+    baseRim.position.set(mx, groundY + 0.019, mz);
+    g.add(baseRim);
+
+    const cushionBlue = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.21, 0.21, 0.048, 14),
+      mudaBlueMat
+    );
+    cushionBlue.position.set(mx, groundY + 0.405, mz);
+    g.add(cushionBlue);
+
+    const cushionTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.145, 0.145, 0.016, 12),
+      mudaGoldMat
+    );
+    cushionTop.position.set(mx, groundY + 0.432, mz);
+    g.add(cushionTop);
+  });
+
+  // 5. Ground Exterior Sidewalk Props (Left brick + ribbed drum + plant + buckets; Right step + 2 pots + bucket)
+  const addPottedPlant = (
+    px: number,
+    py: number,
+    pz: number,
+    scale = 1,
+    potMaterial: THREE.Material = potMat
+  ) => {
+    const pot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.17 * scale, 0.12 * scale, 0.25 * scale, 10),
+      potMaterial
+    );
+    pot.position.set(px, py + 0.125 * scale, pz);
+    pot.castShadow = true;
+    g.add(pot);
+
+    const rim = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18 * scale, 0.17 * scale, 0.045 * scale, 10),
+      potMaterial
+    );
+    rim.position.set(px, py + 0.24 * scale, pz);
+    g.add(rim);
+
+    const leavesMain = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.23 * scale, 0),
+      plantMat
+    );
+    leavesMain.position.set(px, py + 0.39 * scale, pz);
+    leavesMain.scale.set(1.08, 0.85, 1.08);
+    leavesMain.castShadow = true;
+    g.add(leavesMain);
+
+    const leavesTop = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(0.15 * scale, 0),
+      plantMat
+    );
+    leavesTop.position.set(px + 0.04 * scale, py + 0.51 * scale, pz - 0.02 * scale);
+    g.add(leavesTop);
+  };
+
+  // Left brick plinth + dark ribbed plastic water tank + potted plant tucked beside it
+  const brickBase = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.18, 0.78), brickMat);
+  brickBase.position.set(-4.72, groundY + 0.09, halfD + 0.48);
+  brickBase.castShadow = true;
+  g.add(brickBase);
+
+  const drumBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.3, 0.29, 0.74, 14),
+    drumMat
+  );
+  drumBody.position.set(-4.68, groundY + 0.55, halfD + 0.56);
+  drumBody.castShadow = true;
+  g.add(drumBody);
+
+  [0.34, 0.56, 0.78].forEach((ry) => {
+    const band = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.314, 0.314, 0.04, 14),
+      drumBandMat
+    );
+    band.position.set(-4.68, groundY + ry, halfD + 0.56);
+    g.add(band);
+  });
+
+  // Small pot tucked on rear brick/wall shelf beside the tank
+  addPottedPlant(-4.88, groundY + 0.58, halfD + 0.24, 0.88);
+
+  // Two cream buckets beside the water drum (right one with blue stripe)
+  const bucket1 = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.145, 0.34, 12),
+    bucketMat
+  );
+  bucket1.position.set(-4.04, groundY + 0.17, halfD + 0.54);
+  bucket1.castShadow = true;
+  g.add(bucket1);
+
+  const bucket2 = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.16, 0.13, 0.29, 12),
+    bucketMat
+  );
+  bucket2.position.set(-3.3, groundY + 0.145, halfD + 0.58);
+  bucket2.castShadow = true;
+  g.add(bucket2);
+  const bucket2Stripe = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.161, 0.156, 0.045, 12),
+    bucketBlueMat
+  );
+  bucket2Stripe.position.set(-3.3, groundY + 0.21, halfD + 0.58);
+  g.add(bucket2Stripe);
+
+  // Far-right concrete ledge + 2 potted plants + cream bucket on sidewalk
+  const rightLedge = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.88), curbMat);
+  rightLedge.position.set(4.96, groundY + 0.26, halfD + 0.44);
+  rightLedge.castShadow = true;
+  rightLedge.receiveShadow = true;
+  g.add(rightLedge);
+
+  addPottedPlant(4.94, groundY + 0.52, halfD + 0.28, 0.84, greenPotMat);
+  addPottedPlant(5.0, groundY + 0.52, halfD + 0.62, 0.88, potMat);
+
+  const bucket3 = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.165, 0.135, 0.31, 12),
+    bucketMat
+  );
+  bucket3.position.set(5.02, groundY + 0.155, halfD + 1.24);
+  bucket3.castShadow = true;
+  g.add(bucket3);
+
+  // 6. First Floor (Left Balcony + Tall Slim 2-Bar Brown Rail + 3x2 Window; Right 4x4 Champagne-Gold Glass)
+  const balc1Slab = new THREE.Mesh(new THREE.BoxGeometry(leftSpan + 0.16, 0.2, 0.96), trimMat);
+  balc1Slab.position.set(leftCx - 0.04, floor1Y - 0.02, halfD + 0.48);
+  balc1Slab.castShadow = true;
+  balc1Slab.receiveShadow = true;
+  g.add(balc1Slab);
+
+  [-halfW + 0.14, splitX - 0.18].forEach((cx) => {
+    const corbel = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.78), trimMat);
+    corbel.position.set(cx, floor1Y - 0.21, halfD + 0.38);
+    g.add(corbel);
+  });
+
+  // Helper for slim brown metal railings
+  const addBrownRail = (
+    x0: number,
+    x1: number,
+    zFront: number,
+    yBase: number,
+    railH: number,
+    barHeights: number[],
+    postXs: number[],
+    returnLeftZ?: number,
+    returnRightZ?: number
+  ) => {
+    const span = x1 - x0;
+    const midX = (x0 + x1) * 0.5;
+    barHeights.forEach((bh) => {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(span + 0.05, 0.055, 0.055), railBrownMat);
+      bar.position.set(midX, yBase + bh, zFront);
+      bar.castShadow = true;
+      g.add(bar);
+    });
+    postXs.forEach((px) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.06, railH, 0.06), railBrownMat);
+      post.position.set(px, yBase + railH * 0.5, zFront);
+      post.castShadow = true;
+      g.add(post);
+    });
+    if (returnLeftZ !== undefined) {
+      const rLen = Math.abs(zFront - returnLeftZ);
+      const rMidZ = (zFront + returnLeftZ) * 0.5;
+      barHeights.forEach((bh) => {
+        const rBar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, rLen), railBrownMat);
+        rBar.position.set(x0, yBase + bh, rMidZ);
+        g.add(rBar);
+      });
+    }
+    if (returnRightZ !== undefined) {
+      const rLen = Math.abs(zFront - returnRightZ);
+      const rMidZ = (zFront + returnRightZ) * 0.5;
+      barHeights.forEach((bh) => {
+        const rBar = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, rLen), railBrownMat);
+        rBar.position.set(x1, yBase + bh, rMidZ);
+        g.add(rBar);
+      });
+    }
+  };
+
+  // First-floor tall slim rail (top rail + bottom rail + 5 vertical balusters, NO thick center bar)
+  addBrownRail(
+    -halfW - 0.06,
+    splitX - 0.08,
+    halfD + 0.9,
+    floor1Y + 0.08,
+    1.08,
+    [0.1, 1.05],
+    [-halfW - 0.06, -3.72, -2.54, -1.36, splitX - 0.08],
+    halfD,
+    undefined
+  );
+
+  // First-floor left 3x2 curtained window with upper transom bar
+  addCreamWindow(leftCx, floor1Y + 1.56, halfD + 0.04, 2.58, 1.7, 3, 2, 0, true, 0.72);
+
+  // Helper for 4x4 Curtain Wall Glass Bays (1st floor champagne-gold, 2nd floor smoky bronze-taupe)
+  const addCurtainBay = (
+    yBottom: number,
+    yTop: number,
+    zFront: number,
+    glassMaterial: THREE.Material
+  ) => {
+    const bx = rightCx;
+    const bw = rightSpan;
+    const bh = yTop - yBottom;
+    const by = (yBottom + yTop) * 0.5;
+
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 0.1), glassMaterial);
+    glass.position.set(bx, by, zFront);
+    g.add(glass);
+
+    // Slim 4x4 dark mullions across front face
+    for (let c = 0; c <= 4; c++) {
+      const mx = bx - bw * 0.5 + (c / 4) * bw;
+      const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.042, bh + 0.02, 0.13), mullionMat);
+      vBar.position.set(mx, by, zFront + 0.015);
+      g.add(vBar);
+    }
+    for (let r = 0; r <= 4; r++) {
+      const my = yBottom + (r / 4) * bh;
+      const hBar = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.03, 0.042, 0.13), mullionMat);
+      hBar.position.set(bx, my, zFront + 0.015);
+      g.add(hBar);
+    }
+  };
+
+  // Proudly projecting right glass box (flush with signboard plane)
+  addCurtainBay(floor1Y + 0.02, floor2Y - 0.04, halfD + 0.1, goldGlassMat);
+
+  // 7. Second Floor Full-Width Balcony + Prominent Curved Bump-Out & Dense Sculpted Balustrade
+  const balcShape = new THREE.Shape();
+  const bxL = -halfW - 0.2; // -5.0
+  const bxR = halfW + 0.08; // 4.88
+  const bzBack = halfD - 0.04;
+  const bzFront = halfD + 0.86;
+  const arcCx = -0.35;
+  const arcR = 0.88;
+  balcShape.moveTo(bxL, bzBack);
+  balcShape.lineTo(bxL, bzFront);
+  balcShape.lineTo(arcCx - arcR, bzFront);
+  balcShape.absarc(arcCx, bzFront, arcR, Math.PI, 0, true);
+  balcShape.lineTo(bxR, bzFront);
+  balcShape.lineTo(bxR, bzBack);
+  balcShape.closePath();
+
+  const balcSlabGeo = new THREE.ExtrudeGeometry(balcShape, {
+    depth: 0.22,
+    bevelEnabled: false,
+    curveSegments: 18,
+  });
+  balcSlabGeo.rotateX(Math.PI / 2);
+  const balc2Slab = new THREE.Mesh(balcSlabGeo, trimMat);
+  balc2Slab.position.y = floor2Y + 0.08;
+  balc2Slab.castShadow = true;
+  balc2Slab.receiveShadow = true;
+  g.add(balc2Slab);
+
+  [-halfW + 0.05, -1.35, 0.65, halfW - 0.15].forEach((cx) => {
+    const corb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.72), trimMat);
+    corb.position.set(cx, floor2Y - 0.22, halfD + 0.38);
+    g.add(corb);
+  });
+
+  // Carved Balustrade Parapet (y = floor2Y + 0.08 .. floor2Y + 0.82)
+  const paraBaseY = floor2Y + 0.08;
+  const paraTopY = floor2Y + 0.82;
+
+  const addStraightBalustrade = (
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    repeats: number
+  ) => {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    const angle = Math.atan2(dx, dz) - Math.PI / 2;
+    const mx = (x0 + x1) * 0.5;
+    const mz = (z0 + z1) * 0.5;
+
+    const botRail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.1, 0.14), trimMat);
+    botRail.position.set(mx, paraBaseY + 0.05, mz);
+    botRail.rotation.y = angle;
+    g.add(botRail);
+
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.11, 0.18), trimMat);
+    topRail.position.set(mx, paraTopY - 0.055, mz);
+    topRail.rotation.y = angle;
+    topRail.castShadow = true;
+    g.add(topRail);
+
+    const nx = Math.sin(angle);
+    const nz = Math.cos(angle);
+    [-0.045, 0.045].forEach((off) => {
+      const latGeo = scaleUVX(new THREE.PlaneGeometry(len, 0.55), repeats);
+      const lattice = new THREE.Mesh(latGeo, latticeMat);
+      lattice.position.set(mx + nx * off, paraBaseY + 0.37, mz + nz * off);
+      lattice.rotation.y = angle;
+      g.add(lattice);
+    });
+  };
+
+  addStraightBalustrade(bxL + 0.06, bzFront - 0.05, arcCx - arcR + 0.05, bzFront - 0.05, 1.5);
+  addStraightBalustrade(arcCx + arcR - 0.05, bzFront - 0.05, bxR - 0.06, bzFront - 0.05, 2.0);
+
+  // Solid concrete side return parapet ends (clean from road side-views without thin lattice slits)
+  [bxL + 0.08, bxR - 0.08].forEach((rx) => {
+    const sideWall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.72, bzFront - halfD + 0.08),
+      trimMat
+    );
+    sideWall.position.set(rx, paraBaseY + 0.36, (halfD + bzFront) * 0.5 - 0.04);
+    sideWall.castShadow = true;
+    g.add(sideWall);
+  });
+
+  // Curved semicircular balustrade around center bump-out
+  const curveR = arcR - 0.05;
+  [curveR + 0.04, curveR - 0.04].forEach((rArc) => {
+    const curvedLatticeGeo = scaleUVX(
+      new THREE.CylinderGeometry(rArc, rArc, 0.55, 22, 1, true, -Math.PI / 2, Math.PI),
+      1.15
+    );
+    const curvedLattice = new THREE.Mesh(curvedLatticeGeo, latticeMat);
+    curvedLattice.position.set(arcCx, paraBaseY + 0.37, bzFront - 0.02);
+    g.add(curvedLattice);
+  });
+
+  const curvedTopShape = new THREE.Shape();
+  curvedTopShape.absarc(0, 0, curveR + 0.09, 0, Math.PI, false);
+  curvedTopShape.absarc(0, 0, curveR - 0.09, Math.PI, 0, true);
+  curvedTopShape.closePath();
+
+  const curvedCopingGeo = new THREE.ExtrudeGeometry(curvedTopShape, {
+    depth: 0.11,
+    bevelEnabled: false,
+    curveSegments: 18,
+  });
+  curvedCopingGeo.rotateX(Math.PI / 2);
+  const curvedTopCoping = new THREE.Mesh(curvedCopingGeo, trimMat);
+  curvedTopCoping.position.set(arcCx, paraTopY, bzFront - 0.02);
+  curvedTopCoping.castShadow = true;
+  g.add(curvedTopCoping);
+
+  const curvedBotGeo = new THREE.ExtrudeGeometry(curvedTopShape, {
+    depth: 0.1,
+    bevelEnabled: false,
+    curveSegments: 18,
+  });
+  curvedBotGeo.rotateX(Math.PI / 2);
+  const curvedBotRail = new THREE.Mesh(curvedBotGeo, trimMat);
+  curvedBotRail.position.set(arcCx, paraBaseY + 0.1, bzFront - 0.02);
+  g.add(curvedBotRail);
+
+  // Corner & junction piers along carved balcony
+  [bxL + 0.06, arcCx - curveR, arcCx + curveR, bxR - 0.06].forEach((px) => {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.76, 0.18), trimMat);
+    pier.position.set(px, paraBaseY + 0.38, bzFront - 0.04);
+    pier.castShadow = true;
+    g.add(pier);
+  });
+
+  // Left straight 2nd-floor slim upper brown metal rail above white concrete balustrade
+  addBrownRail(
+    bxL + 0.1,
+    arcCx - curveR - 0.04,
+    bzFront - 0.14,
+    paraTopY - 0.02,
+    0.44,
+    [0.2, 0.42],
+    [bxL + 0.1, -3.72, -2.5, arcCx - curveR - 0.04],
+    halfD,
+    undefined
+  );
+
+  // Terracotta plant perched on the left shoulder of the curved coping (matches 290ceb1c.jpeg)
+  addPottedPlant(arcCx - curveR * 0.42, paraTopY, bzFront + curveR * 0.76, 0.9, potMat);
+
+  // Second-floor left 3-pane curtained window & right 4x4 cooler smoky-taupe glass curtain wall
+  addCreamWindow(leftCx, floor2Y + 1.66, halfD + 0.04, 2.48, 1.56, 3, 2, 0, true, 0.76);
+  addCurtainBay(floor2Y + 0.02, roofY - 0.06, halfD + 0.1, upperGlassMat);
+
+  // 8. Roofline: Left Ornamental Arched Gable Pediment & Right Dark-Brown Overhanging Cornice + Rooftop Rail
+  const leftCornice = new THREE.Mesh(new THREE.BoxGeometry(leftSpan + 0.24, 0.24, 0.66), trimMat);
+  leftCornice.position.set(leftCx - 0.05, roofY + 0.08, halfD + 0.18);
+  leftCornice.castShadow = true;
+  g.add(leftCornice);
+
+  [-halfW + 0.08, splitX - 0.16].forEach((bx) => {
+    const endCorb = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.56), trimMat);
+    endCorb.position.set(bx, roofY - 0.14, halfD + 0.16);
+    g.add(endCorb);
+  });
+
+  const pedShape = new THREE.Shape();
+  pedShape.moveTo(-1.84, 0);
+  pedShape.lineTo(-0.68, 0);
+  pedShape.absarc(0, 0, 0.68, Math.PI, 0, true);
+  pedShape.lineTo(1.84, 0);
+  pedShape.lineTo(0, 1.22);
+  pedShape.closePath();
+
+  const pedGeo = new THREE.ExtrudeGeometry(pedShape, {
+    depth: 0.34,
+    bevelEnabled: true,
+    bevelThickness: 0.05,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+    curveSegments: 16,
+  });
+  const pediment = new THREE.Mesh(pedGeo, trimMat);
+  pediment.position.set(leftCx, roofY + 0.18, halfD + 0.04);
+  pediment.castShadow = true;
+  g.add(pediment);
+
+  // Small peak diamond rosette ornament
+  const rosette = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.1), trimMat);
+  rosette.position.set(leftCx, roofY + 0.94, halfD + 0.42);
+  rosette.rotation.z = Math.PI * 0.25;
+  g.add(rosette);
+
+  // Enclosed roof terrace slab & side/rear low white parapet walls
+  const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.18, d), plasterMat);
+  roofSlab.position.set(0, roofY - 0.05, 0);
+  roofSlab.receiveShadow = true;
+  g.add(roofSlab);
+
+  const leftParapet = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.44, d), plasterMat);
+  leftParapet.position.set(-halfW + 0.11, roofY + 0.22, 0);
+  g.add(leftParapet);
+  const rearParapet = new THREE.Mesh(new THREE.BoxGeometry(w, 0.44, 0.22), plasterMat);
+  rearParapet.position.set(0, roofY + 0.22, -halfD + 0.11);
+  g.add(rearParapet);
+
+  // Right overhanging dark-brown cornice + underside rafter corbels + tall 3-bar rooftop railing
+  const rightCornice = new THREE.Mesh(new THREE.BoxGeometry(rightSpan + 0.2, 0.22, 0.72), railBrownMat);
+  rightCornice.position.set(rightCx + 0.04, roofY + 0.06, halfD + 0.2);
+  rightCornice.castShadow = true;
+  g.add(rightCornice);
+
+  for (let i = 0; i < 7; i++) {
+    const cx = splitX + 0.2 + i * 0.78;
+    const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, 0.48), railBrownMat);
+    rafter.position.set(cx, roofY - 0.14, halfD + 0.28);
+    g.add(rafter);
+  }
+
+  addBrownRail(
+    splitX - 0.04,
+    halfW - 0.06,
+    halfD + 0.42,
+    roofY + 0.16,
+    1.16,
+    [0.38, 0.76, 1.14],
+    [splitX - 0.04, 1.48, 3.12, halfW - 0.06],
+    -halfD + 0.22,
+    -halfD + 0.22
+  );
+
+  // 9. Complete Rear (-Z) and Side (-X, +X) Windows so 360-degree camera drive-bys look finished
+  addCreamWindow(-2.45, groundY + 1.54, -halfD - 0.04, 1.48, 1.38, 2, 2, Math.PI, false, 0.65);
+  addCreamWindow(2.45, groundY + 1.54, -halfD - 0.04, 1.48, 1.38, 2, 2, Math.PI, false, 0.65);
+  [-2.45, 2.45].forEach((wx) => {
+    addCreamWindow(wx, floor1Y + 1.48, -halfD - 0.04, 1.62, 1.44, 2, 2, Math.PI, true, 0.68);
+    addCreamWindow(wx, floor2Y + 1.48, -halfD - 0.04, 1.62, 1.44, 2, 2, Math.PI, true, 0.68);
+  });
+
+  // Left (-X) and Right (+X) side residential windows
+  addCreamWindow(-halfW - 0.04, floor1Y + 1.48, -0.5, 1.46, 1.42, 2, 2, -Math.PI / 2, true, 0.68);
+  addCreamWindow(-halfW - 0.04, floor2Y + 1.48, -0.5, 1.46, 1.42, 2, 2, -Math.PI / 2, true, 0.68);
+  addCreamWindow(halfW + 0.04, floor1Y + 1.48, -0.75, 1.36, 1.34, 2, 2, Math.PI / 2, true, 0.68);
+  addCreamWindow(halfW + 0.04, floor2Y + 1.48, -0.75, 1.36, 1.34, 2, 2, Math.PI / 2, true, 0.68);
+
+  return mergeGroupByMaterial(g);
+}
+
+

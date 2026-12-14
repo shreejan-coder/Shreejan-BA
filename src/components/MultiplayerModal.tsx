@@ -389,6 +389,8 @@ export function MultiplayerModal({
               {isHost && (
                 <button
                   type="button"
+                  data-allow-longpress="true"
+                  data-start="true"
                   data-testid="mp-btn-play-again"
                   disabled={busyAction}
                   onClick={() => void onResetLobbyForNextRace()}
@@ -400,6 +402,8 @@ export function MultiplayerModal({
               )}
               <button
                 type="button"
+                data-allow-longpress="true"
+                data-start={!isHost ? 'true' : undefined}
                 data-testid="mp-btn-leave-results"
                 disabled={busyAction}
                 onClick={() => void onLeaveLobby()}

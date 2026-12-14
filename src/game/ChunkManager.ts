@@ -14,6 +14,7 @@ import {
   createNepaliStupaChorten,
   createOchreFarmhouse,
   createRoadsidePasal,
+  createShrijanKiranaHouse,
   createStoneCottage,
   createTeaShop,
   createTree,
@@ -1394,6 +1395,8 @@ export class ChunkManager {
         return createChautara(this.textures);
       case 'roadside_pasal':
         return createRoadsidePasal(this.textures, placement.variant);
+      case 'shrijan_house':
+        return createShrijanKiranaHouse(this.textures);
       case 'distant_cluster':
         return createDistantVillageCluster(placement.variant);
       case 'distant_house':

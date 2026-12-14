@@ -1465,12 +1465,23 @@ export default function App() {
     }
   }, []);
 
+  const clearGamepadFocus = useCallback(() => {
+    if (gamepadFocusedElRef.current) {
+      gamepadFocusedElRef.current.classList.remove('gamepad-focus');
+      gamepadFocusedElRef.current = null;
+    }
+    for (const stale of document.querySelectorAll<HTMLElement>('.gamepad-focus')) {
+      stale.classList.remove('gamepad-focus');
+    }
+  }, []);
+
   const handleStartStage = useCallback(
     (eventId: EventId) => {
       if (!careerRef.current.unlockedEvents.includes(eventId)) return;
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      clearGamepadFocus();
       if (isMobileTouchDevice(deviceCapabilities) && !isFullscreenActive()) {
         void handleToggleFullscreen(false);
       }
@@ -1484,7 +1495,7 @@ export default function App() {
       updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startStage(eventId);
     },
-    [deviceCapabilities, handleToggleFullscreen, updateAndSaveCareer]
+    [clearGamepadFocus, deviceCapabilities, handleToggleFullscreen, updateAndSaveCareer]
   );
 
   const handleStartFreeRoam = useCallback(
@@ -1493,6 +1504,7 @@ export default function App() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      clearGamepadFocus();
       if (isMobileTouchDevice(deviceCapabilities) && !isFullscreenActive()) {
         void handleToggleFullscreen(false);
       }
@@ -1506,16 +1518,17 @@ export default function App() {
       updateAndSaveCareer((prev) => selectUnlockedEvent(prev, eventId));
       engineRef.current?.startFreeRoam(eventId);
     },
-    [deviceCapabilities, handleToggleFullscreen, updateAndSaveCareer]
+    [clearGamepadFocus, deviceCapabilities, handleToggleFullscreen, updateAndSaveCareer]
   );
 
   const handleStartNearbyStage = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    clearGamepadFocus();
     setFinishSummary(null);
     engineRef.current?.startNearbyStage();
-  }, []);
+  }, [clearGamepadFocus]);
 
   const handleSelectEvent = useCallback(
     (eventId: EventId) => {
@@ -1613,11 +1626,16 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    clearGamepadFocus();
     setFinishSummary(null);
     engineRef.current?.retryStage();
-  }, []);
+  }, [clearGamepadFocus]);
 
   const handleReturnToWorkshop = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    clearGamepadFocus();
     setFinishSummary(null);
     setFocusedCarId(careerRef.current.selectedGlbCar);
     engineRef.current?.setPreviewGlbCar(null);
@@ -1633,20 +1651,10 @@ export default function App() {
     }
 
     engineRef.current?.returnToWorkshop();
-  }, []);
+  }, [clearGamepadFocus]);
 
   const handleTouchInputsChange = useCallback((inputs: MergedTouchInputs) => {
     engineRef.current?.setTouchInputs(inputs);
-  }, []);
-
-  const clearGamepadFocus = useCallback(() => {
-    if (gamepadFocusedElRef.current) {
-      gamepadFocusedElRef.current.classList.remove('gamepad-focus');
-      gamepadFocusedElRef.current = null;
-    }
-    for (const stale of document.querySelectorAll<HTMLElement>('.gamepad-focus')) {
-      stale.classList.remove('gamepad-focus');
-    }
   }, []);
 
   const getActiveMenuContainer = useCallback((): HTMLElement | null => {
@@ -1934,6 +1942,8 @@ export default function App() {
     screen,
     requiresLandscape,
     hud.gamepadConnected,
+    finishSummary,
+    mpFinalStandings,
     garageOpen,
     mapOpen,
     settingsOpen,
