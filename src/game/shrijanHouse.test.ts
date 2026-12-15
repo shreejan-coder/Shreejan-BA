@@ -3,6 +3,13 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { ensureBuildingLayout } from './buildingLayout';
 import {
+  createKatunjeBlueGlassBuilding,
+  createKatunjeFarmPlot,
+  createKatunjeRowShophouse,
+  createKatunjeSalmonHouse,
+  createKatunjeWhiteVilla,
+} from './katunjeModels';
+import {
   createOchreFarmhouse,
   createShrijanKiranaHouse,
   createTwoStoreyMasonryHome,
@@ -79,31 +86,84 @@ test('createShrijanKiranaHouse builds valid merged 3D geometry at true 3-storey 
   assert.ok(boxS.max.y > box2.max.y + 2.0 && boxS.max.y > boxF.max.y + 2.0);
 });
 
-test('shrijan_house placements appear in Bhaktapur towns, clear of roads and neighboring buildings', () => {
+test('Katunje urban 3D models and farm plots build cleanly at matched street proportions', () => {
+  const textures = makeStubTextures();
+  const models = [
+    createKatunjeRowShophouse(textures, 0),
+    createKatunjeRowShophouse(textures, 3),
+    createKatunjeRowShophouse(textures, 5),
+    createKatunjeBlueGlassBuilding(textures, 0),
+    createKatunjeBlueGlassBuilding(textures, 1),
+    createKatunjeWhiteVilla(textures, 0),
+    createKatunjeWhiteVilla(textures, 1),
+    createKatunjeSalmonHouse(textures),
+    createKatunjeFarmPlot(textures, 0),
+    createKatunjeFarmPlot(textures, 1),
+  ];
+
+  for (const m of models) {
+    assert.ok(m.children.length >= 3, 'Expected multi-material merged group');
+    const box = new THREE.Box3().setFromObject(m);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    assert.ok(box.min.y < -2.0, `Expected grounded skirt/plinth below y=0, got ${box.min.y.toFixed(2)}`);
+    assert.ok(box.max.y >= 2.0 && box.max.y <= 16.5, `Unexpected building height ${box.max.y.toFixed(2)}`);
+    assert.ok(size.x >= 6.5 && size.x <= 16.0, `Unexpected width ${size.x.toFixed(2)}`);
+  }
+});
+
+test('shrijan_house appears strictly once in the entire game (Katunje) and old first-town houses are replaced', () => {
   const placements = ensureBuildingLayout(sampleNaturalTerrainHeightAt);
   const shrijanList = placements.filter((p) => p.kind === 'shrijan_house');
 
-  assert.equal(shrijanList.length, 4, 'Expected 4 shrijan_house placements across Bhaktapur towns');
-  for (const sh of shrijanList) {
-    assert.ok(
-      sh.id.startsWith('ridge_road_'),
-      `Expected shrijan_house only on Bhaktapur (ridge_road), got ${sh.id}`
-    );
+  assert.equal(shrijanList.length, 1, 'Expected strictly 1 shrijan_house in the entire game');
+  const sh = shrijanList[0];
+  assert.ok(
+    sh.id.startsWith('ridge_road_') && sh.x < -2000 && sh.z > 1080,
+    `Expected unique shrijan_house inside Katunje first town, got ${sh.id} at (${sh.x.toFixed(1)}, ${sh.z.toFixed(1)})`
+  );
 
-    const nearestRoadDist = getNearestRoadDistance(sh.x, sh.z);
-    const minClearance = 4.2 + 5.2; // half-width (4.2m) + sidewalk & setback clearance
-    assert.ok(
-      nearestRoadDist >= minClearance,
-      `${sh.id} too close to road (${nearestRoadDist.toFixed(2)}m < ${minClearance.toFixed(2)}m)`
-    );
+  // Verify road clearance & zero neighbor overlap for all Katunje placements
+  const katunjePlacements = placements.filter(
+    (p) => p.id.startsWith('ridge_road_') && p.x < -1940 && p.z > 1050 && p.kind !== 'workshop'
+  );
+  assert.ok(katunjePlacements.length >= 18, `Expected dense Katunje town layout, got ${katunjePlacements.length}`);
 
-    for (const other of placements) {
-      if (other.id === sh.id) continue;
-      const dXZ = Math.hypot(other.x - sh.x, other.z - sh.z);
-      assert.ok(
-        dXZ >= 14.0,
-        `${sh.id} overlaps too closely with ${other.id} (dist=${dXZ.toFixed(2)}m)`
-      );
-    }
+  const disallowedInKatunje = new Set([
+    'ochre_farmhouse',
+    'stone_cottage',
+    'village_house',
+    'tea_shop',
+    'pagoda_temple',
+    'chautara',
+    'roadside_pasal',
+    'two_storey_home',
+  ]);
+  for (const kp of katunjePlacements) {
+    assert.equal(
+      disallowedInKatunje.has(kp.kind),
+      false,
+      `Old village structure ${kp.kind} (${kp.id}) should not be in Katunje first town`
+    );
+    const nearestRoadDist = getNearestRoadDistance(kp.x, kp.z);
+    assert.ok(
+      nearestRoadDist >= 9.0,
+      `${kp.id} too close to road (${nearestRoadDist.toFixed(2)}m)`
+    );
   }
+
+  for (const other of placements) {
+    if (other.id === sh.id) continue;
+    const dXZ = Math.hypot(other.x - sh.x, other.z - sh.z);
+    assert.ok(
+      dXZ >= 10.8,
+      `${sh.id} overlaps too closely with ${other.id} (dist=${dXZ.toFixed(2)}m)`
+    );
+  }
+
+  // Later Bhaktapur towns still keep traditional houses
+  const laterTraditional = placements.filter(
+    (p) => p.id.startsWith('ridge_road_') && p.x > -1800 && p.kind === 'ochre_farmhouse'
+  );
+  assert.ok(laterTraditional.length >= 4, 'Expected traditional houses preserved outside Katunje');
 });

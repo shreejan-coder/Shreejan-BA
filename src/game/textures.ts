@@ -626,9 +626,9 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   };
 
   const dandagaunBoard = makeLocationBoard(
-    'डाँडागाउँ',
-    'DANDAGAUN',
-    '1,480 m',
+    'कटुञ्जे',
+    'KATUNJE',
+    '1,350 m',
     '#14532d',
     '#f59e0b'
   );
@@ -647,7 +647,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     '#fbbf24'
   );
 
-  // 16. Dandagaun Masonry Village Gate Banner
+  // 16. Katunje Masonry Town Entry Gate Banner
   const [gbC, gbCtx] = makeCanvas(768, 160);
   gbCtx.fillStyle = '#fef3c7';
   gbCtx.fillRect(0, 0, 768, 160);
@@ -661,10 +661,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   gbCtx.font = 'bold 48px "Noto Sans Devanagari", sans-serif';
   gbCtx.textAlign = 'center';
   gbCtx.textBaseline = 'middle';
-  gbCtx.fillText('स्वागतम् · डाँडागाउँ', 384, 62);
+  gbCtx.fillText('स्वागतम् · कटुञ्जे', 384, 62);
   gbCtx.fillStyle = '#1c1917';
   gbCtx.font = `bold 28px ${FUTURA_STACK}`;
-  gbCtx.fillText('WELCOME TO DANDAGAUN  ·  DRIVE SAFELY', 384, 114);
+  gbCtx.fillText('WELCOME TO KATUNJE  ·  DRIVE SAFELY', 384, 114);
   const dandagaunGateBanner = finalizeTexture(gbC, ani, 1, 1);
   dandagaunGateBanner.wrapS = THREE.ClampToEdgeWrapping;
   dandagaunGateBanner.wrapT = THREE.ClampToEdgeWrapping;

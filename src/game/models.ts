@@ -16,7 +16,7 @@ const _texLandmarkMatCache = new WeakMap<
   Map<string, THREE.MeshStandardMaterial>
 >();
 
-function getLandmarkMat(
+export function getLandmarkMat(
   key: string,
   params: THREE.MeshStandardMaterialParameters
 ): THREE.MeshStandardMaterial {
@@ -28,7 +28,7 @@ function getLandmarkMat(
   return mat;
 }
 
-function getTexLandmarkMat(
+export function getTexLandmarkMat(
   textures: ProceduralTextureSet,
   key: string,
   params: THREE.MeshStandardMaterialParameters
@@ -46,7 +46,7 @@ function getTexLandmarkMat(
   return mat;
 }
 
-function mergeGroupByMaterial(group: THREE.Group): THREE.Group {
+export function mergeGroupByMaterial(group: THREE.Group): THREE.Group {
   group.updateMatrixWorld(true);
   const buckets = new Map<
     THREE.Material,

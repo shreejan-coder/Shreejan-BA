@@ -1,0 +1,1889 @@
+import * as THREE from 'three';
+import {
+  getLandmarkMat,
+  getTexLandmarkMat,
+  mergeGroupByMaterial,
+} from './models';
+import type { ProceduralTextureSet } from './textures';
+
+/**
+ * Shared rooftop ribbed HDPE water tank (black, green, blue, or yellow) on a compact steel frame.
+ */
+function addWaterTank(
+  g: THREE.Group,
+  x: number,
+  y: number,
+  z: number,
+  colorKey: 'black' | 'green' | 'blue' | 'yellow',
+  scale = 1.0
+): void {
+  const colors: Record<typeof colorKey, number> = {
+    black: 0x1e2228,
+    green: 0x1f8f4e,
+    blue: 0x2574b8,
+    yellow: 0xe6a119,
+  };
+  const tankMat = getLandmarkMat(`katunje_tank_${colorKey}`, {
+    color: colors[colorKey],
+    roughness: 0.42,
+    metalness: 0.08,
+  });
+  const standMat = getLandmarkMat('katunje_tank_stand', {
+    color: 0x3b4048,
+    roughness: 0.6,
+    metalness: 0.35,
+  });
+
+  const standH = 0.24 * scale;
+  const r = 0.56 * scale;
+  const h = 1.18 * scale;
+
+  // Steel stand base + 4 stub legs
+  const plate = new THREE.Mesh(
+    new THREE.BoxGeometry(r * 1.9, 0.06 * scale, r * 1.9),
+    standMat
+  );
+  plate.position.set(x, y + standH, z);
+  g.add(plate);
+
+  [-r * 0.72, r * 0.72].forEach((lx) => {
+    [-r * 0.72, r * 0.72].forEach((lz) => {
+      const leg = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08 * scale, standH, 0.08 * scale),
+        standMat
+      );
+      leg.position.set(x + lx, y + standH * 0.5, z + lz);
+      g.add(leg);
+    });
+  });
+
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(r, r, h, 12),
+    tankMat
+  );
+  body.position.set(x, y + standH + h * 0.5, z);
+  body.castShadow = true;
+  g.add(body);
+
+  // Molded horizontal ribs + top cap lid
+  [0.3, 0.68].forEach((frac) => {
+    const rib = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.045, r * 1.045, 0.07 * scale, 12),
+      tankMat
+    );
+    rib.position.set(x, y + standH + h * frac, z);
+    g.add(rib);
+  });
+
+  const lid = new THREE.Mesh(
+    new THREE.CylinderGeometry(r * 0.45, r * 0.48, 0.1 * scale, 10),
+    tankMat
+  );
+  lid.position.set(x, y + standH + h + 0.05 * scale, z);
+  g.add(lid);
+}
+
+/**
+ * Ground-floor corrugated rolling shutter with recessed hood box and horizontal slat ribs.
+ */
+function addRollingShutter(
+  g: THREE.Group,
+  x: number,
+  baseY: number,
+  z: number,
+  w: number,
+  h: number,
+  shutterKey: string,
+  shutterHex: number,
+  hoodHex = 0x454d58
+): void {
+  const mat = getLandmarkMat(`katunje_shutter_${shutterKey}`, {
+    color: shutterHex,
+    roughness: 0.46,
+    metalness: 0.4,
+  });
+  const slatMat = getLandmarkMat(`katunje_shutter_slat_${shutterKey}`, {
+    color: new THREE.Color(shutterHex).multiplyScalar(0.84).getHex(),
+    roughness: 0.5,
+    metalness: 0.42,
+  });
+  const hoodMat = getLandmarkMat(`katunje_shutter_hood_${hoodHex.toString(16)}`, {
+    color: hoodHex,
+    roughness: 0.55,
+    metalness: 0.35,
+  });
+
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), mat);
+  panel.position.set(x, baseY + h * 0.5, z);
+  g.add(panel);
+
+  const slatCount = Math.max(5, Math.round(h / 0.28));
+  for (let i = 1; i < slatCount; i++) {
+    const sy = baseY + (i / slatCount) * h;
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(w - 0.06, 0.04, 0.105), slatMat);
+    rib.position.set(x, sy, z + 0.005);
+    g.add(rib);
+  }
+
+  const hood = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, 0.24, 0.22), hoodMat);
+  hood.position.set(x, baseY + h + 0.1, z + 0.05);
+  hood.castShadow = true;
+  g.add(hood);
+}
+
+/**
+ * Framed modern window with recessed warm/dark pane and mullions.
+ */
+function addModernWindow(
+  g: THREE.Group,
+  cx: number,
+  cy: number,
+  cz: number,
+  ww: number,
+  wh: number,
+  cols: number,
+  frameKey: string,
+  frameHex: number,
+  glassKey: 'warm' | 'dark' | 'blue' = 'warm',
+  rotY = 0
+): void {
+  const frameMat = getLandmarkMat(`katunje_winframe_${frameKey}`, {
+    color: frameHex,
+    roughness: 0.56,
+    metalness: 0.15,
+  });
+  const glassColors: Record<typeof glassKey, { color: number; emissive: number }> = {
+    warm: { color: 0x3b3526, emissive: 0x5c471b },
+    dark: { color: 0x1e2936, emissive: 0x0b121c },
+    blue: { color: 0x1e6ea6, emissive: 0x0c3452 },
+  };
+  const gc = glassColors[glassKey];
+  const glassMat = getLandmarkMat(`katunje_winglass_${glassKey}`, {
+    color: gc.color,
+    roughness: 0.18,
+    metalness: 0.26,
+    emissive: gc.emissive,
+    emissiveIntensity: 0.24,
+  });
+
+  const wg = new THREE.Group();
+  const outer = new THREE.Mesh(new THREE.BoxGeometry(ww, wh, 0.1), frameMat);
+  wg.add(outer);
+
+  const pane = new THREE.Mesh(
+    new THREE.BoxGeometry(ww - 0.14, wh - 0.14, 0.115),
+    glassMat
+  );
+  wg.add(pane);
+
+  for (let c = 1; c < cols; c++) {
+    const mx = -ww * 0.5 + (c / cols) * ww;
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, wh - 0.04, 0.13), frameMat);
+    bar.position.x = mx;
+    wg.add(bar);
+  }
+  const midBar = new THREE.Mesh(new THREE.BoxGeometry(ww - 0.04, 0.05, 0.13), frameMat);
+  midBar.position.y = wh * 0.12;
+  wg.add(midBar);
+
+  wg.position.set(cx, cy, cz);
+  wg.rotation.y = rotY;
+  g.add(wg);
+}
+
+/**
+ * Simple horizontal metal balcony railing with vertical posts.
+ */
+function addMetalRail(
+  g: THREE.Group,
+  x1: number,
+  x2: number,
+  z: number,
+  baseY: number,
+  h: number,
+  railKey: string,
+  railHex: number,
+  zBack?: number
+): void {
+  const mat = getLandmarkMat(`katunje_rail_${railKey}`, {
+    color: railHex,
+    roughness: 0.5,
+    metalness: 0.35,
+  });
+  const span = Math.abs(x2 - x1);
+  const midX = (x1 + x2) * 0.5;
+  const rows = h > 0.9 ? [0.32, 0.64, h] : [0.42, h];
+  for (const ry of rows) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(span, 0.045, 0.045), mat);
+    bar.position.set(midX, baseY + ry, z);
+    g.add(bar);
+  }
+  const posts = Math.max(2, Math.round(span / 1.4) + 1);
+  for (let i = 0; i < posts; i++) {
+    const px = x1 + (i / (posts - 1)) * (x2 - x1);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.055, h, 0.055), mat);
+    post.position.set(px, baseY + h * 0.5, z);
+    g.add(post);
+  }
+
+  if (typeof zBack === 'number') {
+    const sideLen = Math.abs(z - zBack);
+    const midZ = (z + zBack) * 0.5;
+    for (const sx of [x1, x2]) {
+      for (const ry of rows) {
+        const sbar = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, sideLen), mat);
+        sbar.position.set(sx, baseY + ry, midZ);
+        g.add(sbar);
+      }
+    }
+  }
+}
+
+function addPottedShrub(g: THREE.Group, x: number, baseY: number, z: number): void {
+  const potMat = getLandmarkMat('katunje_pot', { color: 0xc2653c, roughness: 0.8 });
+  const leafMat = getLandmarkMat('katunje_pot_leaf', {
+    color: 0x529b31,
+    roughness: 0.74,
+    flatShading: true,
+  });
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.16, 0.34, 8), potMat);
+  pot.position.set(x, baseY + 0.17, z);
+  g.add(pot);
+  const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3, 0), leafMat);
+  bush.position.set(x, baseY + 0.48, z);
+  g.add(bush);
+}
+
+/**
+ * Colorful 2–4 storey modern urban Nepali shophouses matching the Katunje row
+ * (mustard yellow, coral peach, steel blue, terracotta brick, mint teal, yellow shop, sky blue).
+ */
+export function createKatunjeRowShophouse(
+  textures: ProceduralTextureSet,
+  variant = 0
+): THREE.Group {
+  const g = new THREE.Group();
+
+  const configs = [
+    // 0: Mustard yellow 3-storey with grey ground gate frame
+    {
+      w: 7.6,
+      d: 6.4,
+      floors: 3,
+      wallHex: 0xf1bf3a,
+      trimHex: 0xe6decb,
+      groundHex: 0x9aa1aa,
+      shutterHex: 0x5d6775,
+      railHex: 0x3b3532,
+      frameHex: 0x4f3928,
+      stairHex: 0xf1bf3a,
+      tankA: 'green' as const,
+      tankB: null,
+      withAwning: false,
+      awningHex: 0x2a8e82,
+    },
+    // 1: Coral-peach 3-storey with cantilevered balcony & blue shutter
+    {
+      w: 7.4,
+      d: 6.2,
+      floors: 3,
+      wallHex: 0xed8e72,
+      trimHex: 0xf3eee6,
+      groundHex: 0xed8e72,
+      shutterHex: 0x526b84,
+      railHex: 0x383a40,
+      frameHex: 0x4b3324,
+      stairHex: 0xe27b60,
+      tankA: 'green' as const,
+      tankB: null,
+      withAwning: false,
+      awningHex: 0x2d8a8a,
+    },
+    // 2: Steel-blue 4-storey with recessed veranda bays & green shutter
+    {
+      w: 8.0,
+      d: 6.6,
+      floors: 4,
+      wallHex: 0x5989b5,
+      trimHex: 0xe9eef4,
+      groundHex: 0x5989b5,
+      shutterHex: 0x2e7d67,
+      railHex: 0x2d3a49,
+      frameHex: 0x5e4129,
+      stairHex: 0x6f9bc3,
+      tankA: 'green' as const,
+      tankB: 'black' as const,
+      withAwning: false,
+      awningHex: 0x2e7d67,
+    },
+    // 3: Terracotta brick / rust 4-storey with coral stairwell bulkhead
+    {
+      w: 8.2,
+      d: 6.6,
+      floors: 4,
+      wallHex: 0xb95b40,
+      trimHex: 0xdf8265,
+      groundHex: 0xc26548,
+      shutterHex: 0x743c2c,
+      railHex: 0x36241d,
+      frameHex: 0x3f291c,
+      stairHex: 0xe47463,
+      tankA: 'black' as const,
+      tankB: 'black' as const,
+      withAwning: false,
+      awningHex: 0xb95b40,
+    },
+    // 4: Mint-teal 3.5-storey with teal shop awning & twin black tanks
+    {
+      w: 7.6,
+      d: 6.4,
+      floors: 3,
+      wallHex: 0x64c2b2,
+      trimHex: 0xedf6f4,
+      groundHex: 0x54b2a2,
+      shutterHex: 0x346a8e,
+      railHex: 0x2a4541,
+      frameHex: 0x553b27,
+      stairHex: 0x64c2b2,
+      tankA: 'black' as const,
+      tankB: 'black' as const,
+      withAwning: true,
+      awningHex: 0x158f7d,
+    },
+    // 5: Compact bright-yellow 2-storey corner shop (213540 + 6475203c)
+    {
+      w: 6.8,
+      d: 6.2,
+      floors: 2,
+      wallHex: 0xf4be26,
+      trimHex: 0x8c929a,
+      groundHex: 0xf4be26,
+      shutterHex: 0x6a432b,
+      railHex: 0x454a52,
+      frameHex: 0x3e2d20,
+      stairHex: 0x8c929a,
+      tankA: 'black' as const,
+      tankB: null,
+      withAwning: true,
+      awningHex: 0xd9483b,
+    },
+    // 6: Sky-blue 3-storey with crisp white horizontal slabs & cyan shutter
+    {
+      w: 8.4,
+      d: 6.6,
+      floors: 3,
+      wallHex: 0x77bbe6,
+      trimHex: 0xf6f8fa,
+      groundHex: 0x77bbe6,
+      shutterHex: 0x1e8ec6,
+      railHex: 0xdbe7f2,
+      frameHex: 0x5c3c24,
+      stairHex: 0x88c5eb,
+      tankA: 'blue' as const,
+      tankB: null,
+      withAwning: false,
+      awningHex: 0x1e8ec6,
+    },
+  ];
+
+  const cfg = configs[((variant % configs.length) + configs.length) % configs.length];
+  const { w, d, floors } = cfg;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const floorH = 2.85;
+  const groundY = 0.16;
+  const roofY = groundY + floors * floorH;
+
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
+    map: textures.stoneWall,
+    roughness: 0.92,
+  });
+  const wallMat = getLandmarkMat(`katunje_row_wall_${variant}`, {
+    color: cfg.wallHex,
+    roughness: 0.85,
+  });
+  const groundMat = getLandmarkMat(`katunje_row_ground_${variant}`, {
+    color: cfg.groundHex,
+    roughness: 0.86,
+  });
+  const trimMat = getLandmarkMat(`katunje_row_trim_${variant}`, {
+    color: cfg.trimHex,
+    roughness: 0.78,
+  });
+  const concreteMat = getLandmarkMat('katunje_concrete', {
+    color: 0xa6a29c,
+    roughness: 0.9,
+  });
+  const doorMat = getLandmarkMat('katunje_wood_door', {
+    color: 0x5d3b24,
+    roughness: 0.78,
+  });
+
+  // Foundation plinth + front concrete apron
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 1.2, 7.6, d + 2.2),
+    stoneMat
+  );
+  plinth.position.set(0, -3.82, 0.55);
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const apron = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.7, groundY, 1.4),
+    concreteMat
+  );
+  apron.position.set(0, groundY * 0.5, halfD + 0.65);
+  apron.receiveShadow = true;
+  g.add(apron);
+
+  // Ground floor shell + upper floor stack
+  const groundMass = new THREE.Mesh(
+    new THREE.BoxGeometry(w, floorH, d),
+    groundMat
+  );
+  groundMass.position.set(0, groundY + floorH * 0.5, 0);
+  groundMass.castShadow = true;
+  groundMass.receiveShadow = true;
+  g.add(groundMass);
+
+  if (floors > 1) {
+    const upperH = (floors - 1) * floorH;
+    const upperMass = new THREE.Mesh(
+      new THREE.BoxGeometry(w, upperH, d),
+      wallMat
+    );
+    upperMass.position.set(0, groundY + floorH + upperH * 0.5, 0);
+    upperMass.castShadow = true;
+    upperMass.receiveShadow = true;
+    g.add(upperMass);
+  }
+
+  // Horizontal concrete slab ledges per storey
+  for (let f = 1; f <= floors; f++) {
+    const sy = groundY + f * floorH;
+    const isRoof = f === floors;
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.24, 0.18, d + (isRoof ? 0.55 : 0.45)),
+      trimMat
+    );
+    slab.position.set(0, sy, isRoof ? 0.16 : 0.14);
+    slab.castShadow = true;
+    g.add(slab);
+  }
+
+  // Ground floor: wide rolling shop shutter + side entry door / window
+  const shutterW = w * 0.44;
+  addRollingShutter(
+    g,
+    -halfW + shutterW * 0.5 + 0.55,
+    groundY,
+    halfD + 0.03,
+    shutterW,
+    2.25,
+    `row_${variant}`,
+    cfg.shutterHex
+  );
+
+  // Right ground entry door + sidelight window
+  const doorX = halfW - 1.45;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.06, 2.24, 0.1), doorMat);
+  door.position.set(doorX, groundY + 1.12, halfD + 0.03);
+  g.add(door);
+
+  if (cfg.withAwning) {
+    const awMat = getLandmarkMat(`katunje_awning_${variant}`, {
+      color: cfg.awningHex,
+      roughness: 0.72,
+    });
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(w - 0.5, 0.12, 0.95), awMat);
+    awning.position.set(0, groundY + 2.48, halfD + 0.46);
+    awning.rotation.x = 0.22;
+    awning.castShadow = true;
+    g.add(awning);
+  }
+
+  // Upper floor windows & cantilevered balconies
+  for (let f = 1; f < floors; f++) {
+    const fy = groundY + f * floorH;
+    const hasBalcony = f >= 1 && (variant !== 5 || f === 1);
+    if (hasBalcony) {
+      const balW = w * 0.46;
+      const balX = -halfW + balW * 0.5 + 0.35;
+      const balDeck = new THREE.Mesh(
+        new THREE.BoxGeometry(balW, 0.14, 0.9),
+        trimMat
+      );
+      balDeck.position.set(balX, fy + 0.02, halfD + 0.44);
+      balDeck.castShadow = true;
+      g.add(balDeck);
+
+      addMetalRail(
+        g,
+        balX - balW * 0.48,
+        balX + balW * 0.48,
+        halfD + 0.85,
+        fy + 0.08,
+        0.92,
+        `row_${variant}`,
+        cfg.railHex,
+        halfD + 0.04
+      );
+
+      addModernWindow(
+        g,
+        balX,
+        fy + 1.45,
+        halfD + 0.02,
+        balW * 0.72,
+        1.78,
+        2,
+        `row_${variant}`,
+        cfg.frameHex,
+        'warm'
+      );
+      addModernWindow(
+        g,
+        halfW - w * 0.24,
+        fy + 1.5,
+        halfD + 0.02,
+        1.65,
+        1.42,
+        2,
+        `row_${variant}`,
+        cfg.frameHex,
+        'warm'
+      );
+    } else {
+      addModernWindow(
+        g,
+        -w * 0.22,
+        fy + 1.45,
+        halfD + 0.02,
+        1.75,
+        1.42,
+        2,
+        `row_${variant}`,
+        cfg.frameHex,
+        'warm'
+      );
+      addModernWindow(
+        g,
+        w * 0.22,
+        fy + 1.45,
+        halfD + 0.02,
+        1.75,
+        1.42,
+        2,
+        `row_${variant}`,
+        cfg.frameHex,
+        'warm'
+      );
+    }
+
+    // Side & rear windows (2 bays on sides so approaching drivers see rich facade detail)
+    [-1.45, 1.35].forEach((wz) => {
+      addModernWindow(
+        g,
+        -halfW - 0.02,
+        fy + 1.48,
+        wz,
+        1.35,
+        1.35,
+        2,
+        `row_${variant}`,
+        cfg.frameHex,
+        'dark',
+        -Math.PI / 2
+      );
+      addModernWindow(
+        g,
+        halfW + 0.02,
+        fy + 1.48,
+        wz,
+        1.35,
+        1.35,
+        2,
+        `row_${variant}`,
+        cfg.frameHex,
+        'dark',
+        Math.PI / 2
+      );
+    });
+    addModernWindow(
+      g,
+      0,
+      fy + 1.48,
+      -halfD - 0.02,
+      1.8,
+      1.35,
+      2,
+      `row_${variant}`,
+      cfg.frameHex,
+      'dark',
+      Math.PI
+    );
+  }
+
+  // Rooftop parapet walls + stair bulkhead (chhat) + water tank(s)
+  const parH = 0.78;
+  const parThick = 0.18;
+  const frontPar = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.1, parH, parThick),
+    wallMat
+  );
+  frontPar.position.set(0, roofY + parH * 0.5, halfD - parThick * 0.5);
+  g.add(frontPar);
+  const parCap = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.22, 0.1, parThick + 0.08),
+    trimMat
+  );
+  parCap.position.set(0, roofY + parH + 0.04, halfD - parThick * 0.5);
+  g.add(parCap);
+
+  const rearPar = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.1, parH, parThick),
+    wallMat
+  );
+  rearPar.position.set(0, roofY + parH * 0.5, -halfD + parThick * 0.5);
+  g.add(rearPar);
+
+  [-halfW + parThick * 0.5, halfW - parThick * 0.5].forEach((px) => {
+    const sidePar = new THREE.Mesh(
+      new THREE.BoxGeometry(parThick, parH, d),
+      wallMat
+    );
+    sidePar.position.set(px, roofY + parH * 0.5, 0);
+    g.add(sidePar);
+  });
+
+  // Stair tower bulkhead
+  const stairMat = getLandmarkMat(`katunje_row_stair_${variant}`, {
+    color: cfg.stairHex,
+    roughness: 0.85,
+  });
+  const stairW = 2.4;
+  const stairH = 2.15;
+  const stair = new THREE.Mesh(
+    new THREE.BoxGeometry(stairW, stairH, 2.5),
+    stairMat
+  );
+  stair.position.set(-halfW + stairW * 0.5 + 0.4, roofY + stairH * 0.5, -halfD + 1.45);
+  stair.castShadow = true;
+  g.add(stair);
+
+  const stairCap = new THREE.Mesh(
+    new THREE.BoxGeometry(stairW + 0.35, 0.14, 2.85),
+    trimMat
+  );
+  stairCap.position.set(-halfW + stairW * 0.5 + 0.4, roofY + stairH + 0.06, -halfD + 1.45);
+  g.add(stairCap);
+
+  addWaterTank(g, halfW - 1.55, roofY + 0.08, -0.45, cfg.tankA, 0.96);
+  if (cfg.tankB) {
+    addWaterTank(g, halfW - 2.95, roofY + 0.08, -0.45, cfg.tankB, 0.92);
+  }
+
+  addPottedShrub(g, halfW - 0.55, groundY, halfD + 0.92);
+
+  return mergeGroupByMaterial(g);
+}
+
+/**
+ * 4-Storey Katunje Commercial Blue-Glass Building matching center of 6475203c.jpeg (variant 0)
+ * and the brick-tile + orange soffit building in 213540 (variant 1).
+ */
+export function createKatunjeBlueGlassBuilding(
+  textures: ProceduralTextureSet,
+  variant = 0
+): THREE.Group {
+  const g = new THREE.Group();
+  const isBrickVariant = variant % 2 === 1;
+
+  const w = 9.2;
+  const d = 6.8;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const groundY = 0.18;
+  const floorH = 2.95;
+  const floors = 4;
+  const roofY = groundY + floors * floorH; // ~11.98m
+
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
+    map: textures.stoneWall,
+    roughness: 0.92,
+  });
+  const mainWallMat = getLandmarkMat(
+    isBrickVariant ? 'katunje_bg_brick_wall' : 'katunje_bg_white_wall',
+    {
+      color: isBrickVariant ? 0xb58d82 : 0xf4f1eb,
+      roughness: 0.84,
+    }
+  );
+  const trimMat = getLandmarkMat(
+    isBrickVariant ? 'katunje_bg_orange_trim' : 'katunje_bg_cream_trim',
+    {
+      color: isBrickVariant ? 0xd96b38 : 0xeae5dc,
+      roughness: 0.78,
+    }
+  );
+  const curtainGlassMat = getLandmarkMat('katunje_curtain_blue_glass', {
+    color: 0x1d75b0,
+    roughness: 0.14,
+    metalness: 0.28,
+    emissive: 0x0b3454,
+    emissiveIntensity: 0.22,
+  });
+  const mullionMat = getLandmarkMat('katunje_curtain_mullion', {
+    color: 0x26323e,
+    roughness: 0.42,
+    metalness: 0.35,
+  });
+  const concreteMat = getLandmarkMat('katunje_concrete', {
+    color: 0xa6a29c,
+    roughness: 0.9,
+  });
+  const doorMat = getLandmarkMat('katunje_wood_door', {
+    color: 0x5d3b24,
+    roughness: 0.78,
+  });
+
+  // Plinth & sidewalk apron
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 1.3, 7.6, d + 2.4),
+    stoneMat
+  );
+  plinth.position.set(0, -3.82, 0.6);
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const apron = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.8, groundY, 1.55),
+    concreteMat
+  );
+  apron.position.set(0, groundY * 0.5, halfD + 0.72);
+  apron.receiveShadow = true;
+  g.add(apron);
+
+  // Main rear/side shell
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(w, roofY - groundY, d - 0.35),
+    mainWallMat
+  );
+  body.position.set(0, (groundY + roofY) * 0.5, -0.175);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // Left & Right front structural corner piers + center pier
+  [-halfW + 0.28, -0.18, halfW - 0.28].forEach((px) => {
+    const pier = new THREE.Mesh(
+      new THREE.BoxGeometry(0.56, roofY - groundY, 0.55),
+      mainWallMat
+    );
+    pier.position.set(px, (groundY + roofY) * 0.5, halfD - 0.1);
+    pier.castShadow = true;
+    g.add(pier);
+  });
+
+  // Horizontal slab cornices per floor
+  for (let f = 1; f <= floors; f++) {
+    const sy = groundY + f * floorH;
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.28, 0.2, d + 0.36),
+      mainWallMat
+    );
+    slab.position.set(0, sy, 0.08);
+    slab.castShadow = true;
+    g.add(slab);
+
+    if (isBrickVariant && f < floors) {
+      const soffit = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.44, 0.08, 0.6),
+        trimMat
+      );
+      soffit.position.set(-halfW * 0.52, sy - 0.11, halfD - 0.05);
+      g.add(soffit);
+    }
+  }
+
+  // Ground floor shutters (left teal/brown, right brown/shop)
+  addRollingShutter(
+    g,
+    -2.32,
+    groundY,
+    halfD - 0.02,
+    3.45,
+    2.4,
+    `bg_l_${variant}`,
+    isBrickVariant ? 0x8a4b32 : 0x267477,
+    isBrickVariant ? 0x1d4e89 : 0x454d58
+  );
+  addRollingShutter(
+    g,
+    2.22,
+    groundY,
+    halfD - 0.02,
+    3.55,
+    2.4,
+    `bg_r_${variant}`,
+    isBrickVariant ? 0x8a4b32 : 0x5c4230,
+    isBrickVariant ? 0x1d4e89 : 0x454d58
+  );
+
+  // Left upper recessed balconies (floors 1..3) with red/terracotta railings
+  for (let f = 1; f < floors; f++) {
+    const fy = groundY + f * floorH;
+    const balDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(3.8, 0.14, 0.72),
+      mainWallMat
+    );
+    balDeck.position.set(-2.3, fy + 0.02, halfD + 0.24);
+    g.add(balDeck);
+
+    addMetalRail(
+      g,
+      -4.05,
+      -0.55,
+      halfD + 0.52,
+      fy + 0.08,
+      0.92,
+      isBrickVariant ? 'bg_steel' : 'bg_terracotta',
+      isBrickVariant ? 0x2e343d : 0xc0523c
+    );
+
+    addModernWindow(
+      g,
+      -2.3,
+      fy + 1.48,
+      halfD - 0.26,
+      2.65,
+      1.9,
+      3,
+      'bg_left',
+      0x4e3729,
+      'dark'
+    );
+  }
+
+  // Right upper 3-floor Blue Glass Curtain Wall Bay
+  const cwW = 3.72;
+  const cwH = floors * floorH - floorH - 0.2;
+  const cwBottom = groundY + floorH + 0.1;
+  const cwX = 2.22;
+  const glassPane = new THREE.Mesh(
+    new THREE.BoxGeometry(cwW, cwH, 0.16),
+    curtainGlassMat
+  );
+  glassPane.position.set(cwX, cwBottom + cwH * 0.5, halfD + 0.02);
+  g.add(glassPane);
+
+  // Vertical & horizontal glass mullions
+  for (let i = 0; i <= 3; i++) {
+    const mx = cwX - cwW * 0.5 + (i / 3) * cwW;
+    const vBar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.06, cwH + 0.06, 0.22),
+      mullionMat
+    );
+    vBar.position.set(mx, cwBottom + cwH * 0.5, halfD + 0.04);
+    g.add(vBar);
+  }
+  const hDivs = 6;
+  for (let r = 0; r <= hDivs; r++) {
+    const my = cwBottom + (r / hDivs) * cwH;
+    const hBar = new THREE.Mesh(
+      new THREE.BoxGeometry(cwW + 0.06, 0.06, 0.22),
+      mullionMat
+    );
+    hBar.position.set(cwX, my, halfD + 0.04);
+    g.add(hBar);
+  }
+
+  // Yellow festive draped banner accent across top curtain bay (matches 6475203c.jpeg center!)
+  if (!isBrickVariant) {
+    const bannerMat = getLandmarkMat('katunje_yellow_drape', {
+      color: 0xf4c41c,
+      roughness: 0.72,
+    });
+    const curvePts = [
+      new THREE.Vector3(cwX - 1.55, roofY - 0.45, halfD + 0.18),
+      new THREE.Vector3(cwX - 0.7, roofY - 1.25, halfD + 0.24),
+      new THREE.Vector3(cwX, roofY - 1.48, halfD + 0.26),
+      new THREE.Vector3(cwX + 0.7, roofY - 1.25, halfD + 0.24),
+      new THREE.Vector3(cwX + 1.55, roofY - 0.45, halfD + 0.18),
+    ];
+    const drapeCurve = new THREE.CatmullRomCurve3(curvePts);
+    const drapeGeo = new THREE.TubeGeometry(drapeCurve, 12, 0.22, 6, false);
+    const drape = new THREE.Mesh(drapeGeo, bannerMat);
+    g.add(drape);
+  }
+
+  // Side & rear windows
+  for (let f = 1; f < floors; f++) {
+    const fy = groundY + f * floorH;
+    addModernWindow(
+      g,
+      -halfW - 0.02,
+      fy + 1.5,
+      -0.4,
+      1.6,
+      1.4,
+      2,
+      'bg_side',
+      0x4e3729,
+      'blue',
+      -Math.PI / 2
+    );
+    addModernWindow(
+      g,
+      halfW + 0.02,
+      fy + 1.5,
+      -0.4,
+      1.6,
+      1.4,
+      2,
+      'bg_side',
+      0x4e3729,
+      'blue',
+      Math.PI / 2
+    );
+    addModernWindow(
+      g,
+      -2.0,
+      fy + 1.5,
+      -halfD - 0.02,
+      1.7,
+      1.4,
+      2,
+      'bg_side',
+      0x4e3729,
+      'dark',
+      Math.PI
+    );
+    addModernWindow(
+      g,
+      2.0,
+      fy + 1.5,
+      -halfD - 0.02,
+      1.7,
+      1.4,
+      2,
+      'bg_side',
+      0x4e3729,
+      'dark',
+      Math.PI
+    );
+  }
+
+  // Roof parapet, stair bulkhead & yellow + green water tanks
+  const parH = 0.92;
+  const fPar = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.1, parH, 0.2),
+    mainWallMat
+  );
+  fPar.position.set(0, roofY + parH * 0.5, halfD - 0.1);
+  g.add(fPar);
+  const bPar = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.1, parH, 0.2),
+    mainWallMat
+  );
+  bPar.position.set(0, roofY + parH * 0.5, -halfD + 0.1);
+  g.add(bPar);
+  [-halfW + 0.1, halfW - 0.1].forEach((px) => {
+    const sPar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.2, parH, d),
+      mainWallMat
+    );
+    sPar.position.set(px, roofY + parH * 0.5, 0);
+    g.add(sPar);
+  });
+
+  const stair = new THREE.Mesh(
+    new THREE.BoxGeometry(2.6, 2.35, 2.8),
+    mainWallMat
+  );
+  stair.position.set(-halfW + 1.7, roofY + 1.18, -halfD + 1.65);
+  stair.castShadow = true;
+  g.add(stair);
+  const stairDoor = new THREE.Mesh(
+    new THREE.BoxGeometry(0.9, 1.85, 0.12),
+    doorMat
+  );
+  stairDoor.position.set(-halfW + 1.7, roofY + 0.94, -halfD + 3.06);
+  g.add(stairDoor);
+
+  addWaterTank(g, 1.1, roofY + 0.08, -0.5, 'yellow', 1.0);
+  addWaterTank(g, 2.65, roofY + 0.08, -0.5, 'green', 0.96);
+
+  addPottedShrub(g, -halfW + 0.55, groundY, halfD + 0.95);
+  addPottedShrub(g, halfW - 0.55, groundY, halfD + 0.95);
+
+  return mergeGroupByMaterial(g);
+}
+
+/**
+ * 3-Storey White Nepali Neighborhood Houses:
+ * - variant 0: Exact neighbor next to Shrijan Kirana Store in 213529 & 213548 (recessed open carport/veranda,
+ *   light grey rolling shutter, patterned grey/white top parapet frieze, cream-gold compound sliding gate).
+ * - variant 1: White gated 3-storey suburban villa from right side of 6475203c.jpeg.
+ */
+export function createKatunjeWhiteVilla(
+  textures: ProceduralTextureSet,
+  variant = 0
+): THREE.Group {
+  const g = new THREE.Group();
+  const isSuburbanVilla = variant % 2 === 1;
+
+  const w = isSuburbanVilla ? 9.8 : 10.2;
+  const d = isSuburbanVilla ? 7.0 : 7.2;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const groundY = 0.18;
+  const floor1Y = groundY + 3.05;
+  const floor2Y = floor1Y + 2.95;
+  const roofY = floor2Y + 2.8;
+
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
+    map: textures.stoneWall,
+    roughness: 0.92,
+  });
+  const whiteMat = getLandmarkMat('katunje_white_plaster', {
+    color: 0xf4f1ea,
+    roughness: 0.84,
+  });
+  const soffitMat = getLandmarkMat('katunje_pale_blue_soffit', {
+    color: 0xc8d4de,
+    roughness: 0.8,
+  });
+  const innerShadeMat = getLandmarkMat('katunje_veranda_shade', {
+    color: 0xd4ccb8,
+    roughness: 0.86,
+  });
+  const greyTrimMat = getLandmarkMat('katunje_grey_frieze', {
+    color: 0x7b8590,
+    roughness: 0.82,
+  });
+  const concreteMat = getLandmarkMat('katunje_concrete', {
+    color: 0xa6a29c,
+    roughness: 0.9,
+  });
+  const gateCreamMat = getLandmarkMat('katunje_cream_gate', {
+    color: 0xefe3ba,
+    roughness: 0.56,
+    metalness: 0.2,
+  });
+  const darkMetalMat = getLandmarkMat('katunje_dark_gate_metal', {
+    color: 0x2d3138,
+    roughness: 0.5,
+    metalness: 0.35,
+  });
+
+  // Plinth & sidewalk apron
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 1.4, 7.6, d + 2.8),
+    stoneMat
+  );
+  plinth.position.set(0, -3.82, 0.72);
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const apron = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.9, groundY, 2.0),
+    concreteMat
+  );
+  apron.position.set(0, groundY * 0.5, halfD + 0.95);
+  apron.receiveShadow = true;
+  g.add(apron);
+
+  if (!isSuburbanVilla) {
+    // Variant 0: White house right next to Shrijan Kirana (213529 & 213548)
+    // Left closed residential/shop block (-halfW .. +2.1), Right open veranda columns (+2.1 .. +halfW)
+    const blockW = 7.2;
+    const blockCx = -halfW + blockW * 0.5; // -1.5
+
+    const groundMain = new THREE.Mesh(
+      new THREE.BoxGeometry(blockW, floor1Y - groundY, d),
+      whiteMat
+    );
+    groundMain.position.set(blockCx, (groundY + floor1Y) * 0.5, 0);
+    groundMain.castShadow = true;
+    groundMain.receiveShadow = true;
+    g.add(groundMain);
+
+    const floor1Main = new THREE.Mesh(
+      new THREE.BoxGeometry(blockW, floor2Y - floor1Y, d),
+      whiteMat
+    );
+    floor1Main.position.set(blockCx, (floor1Y + floor2Y) * 0.5, 0);
+    floor1Main.castShadow = true;
+    g.add(floor1Main);
+
+    // Open corner veranda recess on right (+2.1 .. +5.1) for ground + 1st floor
+    const openBack = new THREE.Mesh(
+      new THREE.BoxGeometry(3.0, floor2Y - groundY, d - 2.8),
+      innerShadeMat
+    );
+    openBack.position.set(halfW - 1.5, (groundY + floor2Y) * 0.5, -1.4);
+    openBack.castShadow = true;
+    g.add(openBack);
+
+    // Corner + mid concrete columns supporting open veranda
+    [
+      [halfW - 0.24, halfD - 0.24],
+      [halfW - 0.24, 0.45],
+      [2.15, halfD - 0.24],
+    ].forEach(([cx, cz]) => {
+      const col = new THREE.Mesh(
+        new THREE.BoxGeometry(0.36, floor2Y - groundY, 0.36),
+        whiteMat
+      );
+      col.position.set(cx, (groundY + floor2Y) * 0.5, cz);
+      col.castShadow = true;
+      g.add(col);
+    });
+
+    // Low concrete carport curb wall + 1st-floor steel veranda rail
+    const lowWall = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.72, 0.22),
+      concreteMat
+    );
+    lowWall.position.set(3.55, groundY + 0.36, halfD - 0.15);
+    g.add(lowWall);
+
+    addMetalRail(
+      g,
+      2.3,
+      halfW - 0.3,
+      halfD - 0.18,
+      floor1Y + 0.08,
+      0.92,
+      'white_villa',
+      0x9aa4b0
+    );
+
+    // Continuous pale blue-grey floor slabs overhanging slightly
+    [floor1Y, floor2Y].forEach((sy) => {
+      const slab = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.5, 0.2, d + 0.6),
+        soffitMat
+      );
+      slab.position.set(0, sy, 0.16);
+      slab.castShadow = true;
+      g.add(slab);
+    });
+
+    // Ground window (left) + light-grey rolling shutter (center-left)
+    addModernWindow(
+      g,
+      -3.75,
+      groundY + 1.48,
+      halfD + 0.02,
+      1.65,
+      1.38,
+      2,
+      'wv_brown',
+      0x6b3e26,
+      'dark'
+    );
+    addRollingShutter(
+      g,
+      -0.3,
+      groundY,
+      halfD + 0.03,
+      3.1,
+      2.35,
+      'wv_grey',
+      0x9ea9b4,
+      0x7c8691
+    );
+
+    // 1st floor twin brown-framed windows
+    addModernWindow(
+      g,
+      -3.45,
+      floor1Y + 1.54,
+      halfD + 0.02,
+      2.05,
+      1.48,
+      3,
+      'wv_brown',
+      0x6b3e26,
+      'warm'
+    );
+    addModernWindow(
+      g,
+      -0.45,
+      floor1Y + 1.54,
+      halfD + 0.02,
+      2.05,
+      1.48,
+      3,
+      'wv_brown',
+      0x6b3e26,
+      'warm'
+    );
+
+    // 2nd floor set-back penthouse room + patterned grey-white parapet frieze
+    const topRoom = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.62, roofY - floor2Y, d - 2.1),
+      whiteMat
+    );
+    topRoom.position.set(-halfW + w * 0.31 + 0.4, (floor2Y + roofY) * 0.5, -0.95);
+    topRoom.castShadow = true;
+    g.add(topRoom);
+
+    const topRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.62 + 0.5, 0.18, d - 1.6),
+      soffitMat
+    );
+    topRoof.position.set(-halfW + w * 0.31 + 0.4, roofY, -0.85);
+    g.add(topRoof);
+
+    addModernWindow(
+      g,
+      -2.2,
+      floor2Y + 1.38,
+      halfD - 2.0,
+      2.1,
+      1.35,
+      3,
+      'wv_brown',
+      0x6b3e26,
+      'warm'
+    );
+
+    // Distinctive patterned grey-and-white parapet frieze at floor2Y terrace edge
+    const friezeH = 0.68;
+    const friezeBase = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.3, friezeH, 0.2),
+      whiteMat
+    );
+    friezeBase.position.set(0, floor2Y + friezeH * 0.5, halfD + 0.32);
+    g.add(friezeBase);
+    for (let px = -halfW + 0.4; px <= halfW - 0.4; px += 1.05) {
+      const accent = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62, friezeH - 0.16, 0.24),
+        greyTrimMat
+      );
+      accent.position.set(px, floor2Y + friezeH * 0.5, halfD + 0.32);
+      g.add(accent);
+    }
+    addMetalRail(
+      g,
+      -halfW,
+      halfW,
+      halfD + 0.34,
+      floor2Y + friezeH,
+      0.48,
+      'white_villa_top',
+      0x9aa4b0
+    );
+
+    // Cream-gold horizontal slatted perimeter gate on right apron (foreground of 213529!)
+    const gatePillarL = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 2.05, 0.45),
+      stoneMat
+    );
+    gatePillarL.position.set(1.6, groundY + 1.0, halfD + 1.35);
+    g.add(gatePillarL);
+    const gatePillarR = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 2.05, 0.45),
+      stoneMat
+    );
+    gatePillarR.position.set(halfW + 0.1, groundY + 1.0, halfD + 1.35);
+    g.add(gatePillarR);
+
+    const gateLeaf = new THREE.Mesh(
+      new THREE.BoxGeometry(3.15, 1.55, 0.1),
+      gateCreamMat
+    );
+    gateLeaf.position.set(3.4, groundY + 0.85, halfD + 1.35);
+    gateLeaf.castShadow = true;
+    g.add(gateLeaf);
+
+    addWaterTank(g, 2.2, roofY + 0.08, -0.9, 'blue', 0.95);
+  } else {
+    // Variant 1: Stepped white 3-storey suburban villa (right side of 6475203c.jpeg)
+    const lowerMass = new THREE.Mesh(
+      new THREE.BoxGeometry(w, floor2Y - groundY, d),
+      whiteMat
+    );
+    lowerMass.position.set(0, (groundY + floor2Y) * 0.5, 0);
+    lowerMass.castShadow = true;
+    lowerMass.receiveShadow = true;
+    g.add(lowerMass);
+
+    const upperStep = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.58, roofY - floor2Y, d - 1.2),
+      whiteMat
+    );
+    upperStep.position.set(-halfW * 0.35, (floor2Y + roofY) * 0.5, -0.5);
+    upperStep.castShadow = true;
+    g.add(upperStep);
+
+    [floor1Y, floor2Y].forEach((sy) => {
+      const slab = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.45, 0.2, d + 0.5),
+        soffitMat
+      );
+      slab.position.set(0, sy, 0.14);
+      slab.castShadow = true;
+      g.add(slab);
+    });
+
+    const topRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.58 + 0.45, 0.2, d - 0.8),
+      soffitMat
+    );
+    topRoof.position.set(-halfW * 0.35, roofY, -0.45);
+    g.add(topRoof);
+
+    // Front projecting balcony on 1st floor
+    const bal = new THREE.Mesh(
+      new THREE.BoxGeometry(3.8, 0.16, 1.05),
+      whiteMat
+    );
+    bal.position.set(0.8, floor1Y + 0.02, halfD + 0.48);
+    g.add(bal);
+    addMetalRail(
+      g,
+      -1.05,
+      2.65,
+      halfD + 0.95,
+      floor1Y + 0.08,
+      0.88,
+      'villa_dark',
+      0x343840,
+      halfD + 0.04
+    );
+
+    // Windows across front & sides
+    [-2.7, 0.6, 3.2].forEach((wx) => {
+      addModernWindow(
+        g,
+        wx,
+        groundY + 1.5,
+        halfD + 0.02,
+        1.65,
+        1.42,
+        2,
+        'wv_dark',
+        0x362a22,
+        'dark'
+      );
+      addModernWindow(
+        g,
+        wx,
+        floor1Y + 1.48,
+        halfD + 0.02,
+        1.65,
+        1.42,
+        2,
+        'wv_dark',
+        0x362a22,
+        'warm'
+      );
+    });
+    addModernWindow(
+      g,
+      -1.8,
+      floor2Y + 1.38,
+      halfD - 1.1,
+      1.85,
+      1.32,
+      2,
+      'wv_dark',
+      0x362a22,
+      'warm'
+    );
+
+    // Perimeter low stone piers + dark metal picket fence along front
+    for (let px = -halfW; px <= halfW; px += 3.2) {
+      const pier = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 1.5, 0.4),
+        stoneMat
+      );
+      pier.position.set(px, groundY + 0.75, halfD + 1.45);
+      g.add(pier);
+    }
+    const fence = new THREE.Mesh(
+      new THREE.BoxGeometry(w - 0.2, 1.05, 0.08),
+      darkMetalMat
+    );
+    fence.position.set(0, groundY + 0.56, halfD + 1.45);
+    g.add(fence);
+
+    addWaterTank(g, 2.2, floor2Y + 0.14, -0.5, 'green', 0.92);
+    addWaterTank(g, -2.5, roofY + 0.12, -0.6, 'black', 0.95);
+    addWaterTank(g, -1.1, roofY + 0.12, -0.6, 'black', 0.92);
+  }
+
+  // Side & rear windows on both variants
+  [groundY + 1.48, floor1Y + 1.48].forEach((wy) => {
+    addModernWindow(
+      g,
+      -halfW - 0.02,
+      wy,
+      -0.8,
+      1.55,
+      1.36,
+      2,
+      'wv_brown',
+      0x6b3e26,
+      'dark',
+      -Math.PI / 2
+    );
+    addModernWindow(
+      g,
+      halfW + 0.02,
+      wy,
+      -1.1,
+      1.55,
+      1.36,
+      2,
+      'wv_brown',
+      0x6b3e26,
+      'dark',
+      Math.PI / 2
+    );
+    addModernWindow(
+      g,
+      -2.2,
+      wy,
+      -halfD - 0.02,
+      1.7,
+      1.36,
+      2,
+      'wv_brown',
+      0x6b3e26,
+      'dark',
+      Math.PI
+    );
+    addModernWindow(
+      g,
+      2.2,
+      wy,
+      -halfD - 0.02,
+      1.7,
+      1.36,
+      2,
+      'wv_brown',
+      0x6b3e26,
+      'dark',
+      Math.PI
+    );
+  });
+
+  return mergeGroupByMaterial(g);
+}
+
+/**
+ * 3-Storey Salmon-Pink Nepali Standalone House visible across the green vegetable fields
+ * in 213548 & 213615.
+ */
+export function createKatunjeSalmonHouse(textures: ProceduralTextureSet): THREE.Group {
+  const g = new THREE.Group();
+  const w = 9.0;
+  const d = 6.6;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+  const groundY = 0.18;
+  const floorH = 2.9;
+  const floors = 3;
+  const roofY = groundY + floors * floorH;
+
+  const stoneMat = getTexLandmarkMat(textures, 'stone_wall', {
+    map: textures.stoneWall,
+    roughness: 0.92,
+  });
+  const salmonMat = getLandmarkMat('katunje_salmon_plaster', {
+    color: 0xd98d82,
+    roughness: 0.85,
+  });
+  const whiteTrimMat = getLandmarkMat('katunje_white_plaster', {
+    color: 0xf4f1ea,
+    roughness: 0.82,
+  });
+
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 1.3, 7.6, d + 2.2),
+    stoneMat
+  );
+  plinth.position.set(0, -3.82, 0.35);
+  plinth.receiveShadow = true;
+  g.add(plinth);
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(w, roofY - groundY, d),
+    salmonMat
+  );
+  body.position.set(0, (groundY + roofY) * 0.5, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  for (let f = 1; f <= floors; f++) {
+    const sy = groundY + f * floorH;
+    const slab = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.45, 0.18, d + 0.45),
+      whiteTrimMat
+    );
+    slab.position.set(0, sy, 0);
+    slab.castShadow = true;
+    g.add(slab);
+  }
+
+  for (let f = 0; f < floors; f++) {
+    const fy = groundY + f * floorH;
+    [-2.55, 0, 2.55].forEach((wx) => {
+      addModernWindow(
+        g,
+        wx,
+        fy + 1.48,
+        halfD + 0.02,
+        1.55,
+        1.26,
+        2,
+        'salmon_wht',
+        0xf3f1ed,
+        f === 0 ? 'dark' : 'warm'
+      );
+      addModernWindow(
+        g,
+        wx,
+        fy + 1.48,
+        -halfD - 0.02,
+        1.55,
+        1.26,
+        2,
+        'salmon_wht',
+        0xf3f1ed,
+        'dark',
+        Math.PI
+      );
+    });
+    [-1.25, 1.25].forEach((wz) => {
+      addModernWindow(
+        g,
+        -halfW - 0.02,
+        fy + 1.48,
+        wz,
+        1.45,
+        1.26,
+        2,
+        'salmon_wht',
+        0xf3f1ed,
+        'dark',
+        -Math.PI / 2
+      );
+      addModernWindow(
+        g,
+        halfW + 0.02,
+        fy + 1.48,
+        wz,
+        1.45,
+        1.26,
+        2,
+        'salmon_wht',
+        0xf3f1ed,
+        'dark',
+        Math.PI / 2
+      );
+    });
+  }
+
+  // Parapet wall + top rail + black water tank
+  const parH = 0.65;
+  const fPar = new THREE.Mesh(new THREE.BoxGeometry(w, parH, 0.18), salmonMat);
+  fPar.position.set(0, roofY + parH * 0.5, halfD - 0.09);
+  g.add(fPar);
+  const bPar = new THREE.Mesh(new THREE.BoxGeometry(w, parH, 0.18), salmonMat);
+  bPar.position.set(0, roofY + parH * 0.5, -halfD + 0.09);
+  g.add(bPar);
+  addMetalRail(
+    g,
+    -halfW + 0.1,
+    halfW - 0.1,
+    halfD - 0.09,
+    roofY + parH,
+    0.4,
+    'salmon_rail',
+    0x7e8792
+  );
+  addWaterTank(g, 1.8, roofY + 0.08, -0.6, 'black', 1.0);
+
+  return mergeGroupByMaterial(g);
+}
+
+/**
+ * Katunje Roadside Agricultural Plot & Tin Shed:
+ * - variant 0: Blue-roofed roadside tin workshop stall + green vegetable beds + corrugated tin road fence
+ *   (matches bottom-center of 6475203c.jpeg and left foreground of 213540).
+ * - variant 1: Green vegetable garden terraces + arched white polytunnel greenhouse + corrugated tin road fence
+ *   (matches 213529, 213548, 213615 left side + top-right of 6475203c.jpeg).
+ */
+export function createKatunjeFarmPlot(
+  textures: ProceduralTextureSet,
+  variant = 0
+): THREE.Group {
+  const g = new THREE.Group();
+  const hasBlueShed = variant % 2 === 0;
+  const w = 13.8;
+  const d = 10.2;
+  const halfW = w * 0.5;
+  const halfD = d * 0.5;
+
+  const soilMat = getLandmarkMat('katunje_farm_soil', {
+    color: 0x5c4732,
+    roughness: 0.96,
+  });
+  const stoneBorderMat = getTexLandmarkMat(textures, 'stone_wall', {
+    map: textures.stoneWall,
+    roughness: 0.92,
+  });
+  const grassEdgeMat = getLandmarkMat('katunje_farm_earth', {
+    color: 0x7b7546,
+    roughness: 0.95,
+  });
+  const cropBrightMat = getLandmarkMat('katunje_crop_bright', {
+    color: 0x62a832,
+    roughness: 0.78,
+    flatShading: true,
+  });
+  const cropDeepMat = getLandmarkMat('katunje_crop_deep', {
+    color: 0x3e7d24,
+    roughness: 0.82,
+    flatShading: true,
+  });
+  const tinMat = getLandmarkMat('katunje_tin_sheet', {
+    color: 0xa4adb7,
+    roughness: 0.55,
+    metalness: 0.42,
+  });
+  const tinRibMat = getLandmarkMat('katunje_tin_rib', {
+    color: 0x78828d,
+    roughness: 0.58,
+    metalness: 0.45,
+  });
+  const rustTinMat = getLandmarkMat('katunje_rust_tin', {
+    color: 0x8d634f,
+    roughness: 0.72,
+    metalness: 0.28,
+  });
+  const postMat = getLandmarkMat('katunje_fence_post', {
+    color: 0x564334,
+    roughness: 0.88,
+  });
+  const blueRoofMat = getLandmarkMat('katunje_shed_blue_roof', {
+    color: 0x168fe0,
+    roughness: 0.48,
+    metalness: 0.25,
+  });
+  const redCapMat = getLandmarkMat('katunje_shed_red_cap', {
+    color: 0xd93b2b,
+    roughness: 0.56,
+  });
+  const shedWallMat = getLandmarkMat('katunje_shed_wall', {
+    color: 0xdbe3e6,
+    roughness: 0.8,
+  });
+  const tunnelMat = getLandmarkMat('katunje_polytunnel', {
+    color: 0xebf2f7,
+    roughness: 0.42,
+    metalness: 0.05,
+  });
+
+  // Recessed earth foundation + stone retaining curb flush with pad so edges never float as green slabs
+  const terraceBase = new THREE.Mesh(
+    new THREE.BoxGeometry(w - 0.3, 5.2, d - 0.3),
+    grassEdgeMat
+  );
+  terraceBase.position.set(0, -2.66, 0);
+  terraceBase.receiveShadow = true;
+  g.add(terraceBase);
+
+  const frontRetainingCurb = new THREE.Mesh(
+    new THREE.BoxGeometry(w - 0.2, 0.48, 0.28),
+    stoneBorderMat
+  );
+  frontRetainingCurb.position.set(0, -0.14, halfD - 0.14);
+  frontRetainingCurb.receiveShadow = true;
+  g.add(frontRetainingCurb);
+
+  // Continuous corrugated metal fence along the road-facing front (+halfD) with vertical CGI ribs
+  const fenceZ = halfD - 0.25;
+  const panelCount = 6;
+  const panelW = (w - 0.8) / panelCount;
+  for (let i = 0; i < panelCount; i++) {
+    // Leave one narrow entry path gap on variant 0
+    if (hasBlueShed && i === 1) continue;
+    const px = -halfW + 0.4 + (i + 0.5) * panelW;
+    const mat = i === 4 ? rustTinMat : tinMat;
+    const sheet = new THREE.Mesh(
+      new THREE.BoxGeometry(panelW - 0.04, 1.05, 0.05),
+      mat
+    );
+    sheet.position.set(px, 0.52, fenceZ);
+    sheet.castShadow = true;
+    sheet.receiveShadow = true;
+    g.add(sheet);
+
+    // Corrugated vertical ribs across each metal sheet
+    for (let r = -1; r <= 1; r++) {
+      const rib = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 1.02, 0.085),
+        tinRibMat
+      );
+      rib.position.set(px + r * (panelW * 0.26), 0.52, fenceZ);
+      g.add(rib);
+    }
+
+    const post = new THREE.Mesh(
+      new THREE.BoxGeometry(0.09, 1.24, 0.09),
+      postMat
+    );
+    post.position.set(px - panelW * 0.48, 0.62, fenceZ - 0.04);
+    g.add(post);
+  }
+  const endPost = new THREE.Mesh(
+    new THREE.BoxGeometry(0.09, 1.24, 0.09),
+    postMat
+  );
+  endPost.position.set(halfW - 0.42, 0.62, fenceZ - 0.04);
+  g.add(endPost);
+
+  // Soil beds + leafy crop clusters
+  const addCropBed = (bx: number, bz: number, bw: number, bd: number, rows: number) => {
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.14, bd), soilMat);
+    bed.position.set(bx, 0.08, bz);
+    bed.receiveShadow = true;
+    g.add(bed);
+
+    const cols = Math.max(3, Math.round(bw / 1.05));
+    for (let r = 0; r < rows; r++) {
+      const rz = bz - bd * 0.36 + (rows > 1 ? (r / (rows - 1)) * (bd * 0.72) : 0);
+      for (let c = 0; c < cols; c++) {
+        const cx = bx - bw * 0.42 + (c / (cols - 1)) * (bw * 0.84);
+        const plantMat = (r + c) % 2 === 0 ? cropBrightMat : cropDeepMat;
+        const size = 0.36 + ((r * 3 + c) % 3) * 0.08;
+        const bush = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(size, 0),
+          plantMat
+        );
+        bush.position.set(cx, 0.34, rz);
+        bush.scale.set(1.15, 0.95, 1.15);
+        bush.castShadow = true;
+        g.add(bush);
+      }
+    }
+  };
+
+  if (hasBlueShed) {
+    // Blue-roofed roadside tin shed (left half) + vegetable beds (right half)
+    const shedW = 5.4;
+    const shedD = 4.6;
+    const sx = -halfW + 3.2;
+    const sz = halfD - 2.9;
+
+    const concretePad = new THREE.Mesh(
+      new THREE.BoxGeometry(shedW + 0.6, 0.14, shedD + 0.9),
+      getLandmarkMat('katunje_concrete', { color: 0xa6a29c, roughness: 0.9 })
+    );
+    concretePad.position.set(sx, 0.07, sz + 0.2);
+    concretePad.receiveShadow = true;
+    g.add(concretePad);
+
+    const shedBody = new THREE.Mesh(
+      new THREE.BoxGeometry(shedW, 2.35, shedD),
+      shedWallMat
+    );
+    shedBody.position.set(sx, 1.24, sz);
+    shedBody.castShadow = true;
+    shedBody.receiveShadow = true;
+    g.add(shedBody);
+
+    // Dual-slope bright blue pitched corrugated roof + red ridge cap
+    const slopeW = shedW * 0.56;
+    [-1, 1].forEach((side) => {
+      const roofSlope = new THREE.Mesh(
+        new THREE.BoxGeometry(slopeW, 0.1, shedD + 0.7),
+        blueRoofMat
+      );
+      roofSlope.position.set(sx + side * (slopeW * 0.44), 2.74, sz + 0.1);
+      roofSlope.rotation.z = -side * 0.28;
+      roofSlope.castShadow = true;
+      g.add(roofSlope);
+    });
+
+    const ridge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.14, shedD + 0.74),
+      redCapMat
+    );
+    ridge.position.set(sx, 3.16, sz + 0.1);
+    g.add(ridge);
+
+    // Front open awning posts + counter window
+    [-shedW * 0.44, shedW * 0.44].forEach((px) => {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.3, 0.1), postMat);
+      col.position.set(sx + px, 1.2, sz + shedD * 0.5 + 0.24);
+      g.add(col);
+    });
+    addModernWindow(
+      g,
+      sx,
+      1.48,
+      sz + shedD * 0.5 + 0.03,
+      2.2,
+      1.15,
+      2,
+      'shed_win',
+      0x3a424d,
+      'dark'
+    );
+
+    // Crop plots filling the rest of the parcel
+    addCropBed(2.8, 1.6, 5.8, 3.6, 3);
+    addCropBed(0.2, -2.8, 11.2, 3.2, 3);
+  } else {
+    // Variant 1: Arched polytunnel greenhouse + lush tiered vegetable beds
+    const tunnelW = 3.8;
+    const tunnelL = 6.2;
+    const tx = -halfW + 2.8;
+    const tz = -1.1;
+
+    const arch = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        tunnelW * 0.5,
+        tunnelW * 0.5,
+        tunnelL,
+        12,
+        1,
+        false,
+        0,
+        Math.PI
+      ),
+      tunnelMat
+    );
+    arch.rotation.z = Math.PI * 0.5;
+    arch.rotation.y = Math.PI * 0.5;
+    arch.position.set(tx, 0.15, tz);
+    arch.scale.set(1.0, 1.0, 1.15);
+    arch.castShadow = true;
+    g.add(arch);
+
+    const tunnelBase = new THREE.Mesh(
+      new THREE.BoxGeometry(tunnelW + 0.2, 0.22, tunnelL),
+      soilMat
+    );
+    tunnelBase.position.set(tx, 0.11, tz);
+    g.add(tunnelBase);
+
+    // Dense vegetable rows in front & right of polytunnel
+    addCropBed(2.4, 1.8, 7.2, 3.6, 3);
+    addCropBed(2.4, -2.5, 7.2, 3.4, 3);
+    addCropBed(-halfW + 2.8, 2.8, 4.4, 2.2, 2);
+  }
+
+  // Keep reference to textures for material key uniqueness if needed
+  void textures;
+  return mergeGroupByMaterial(g);
+}

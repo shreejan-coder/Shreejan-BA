@@ -666,12 +666,12 @@ export function buildHighlandsWorld(
     placeBoard(rain, 535, 6.5, textures.pakhobariBoard);
     placeBoard(wind, 28, 7.0, textures.hawakholaBoard);
 
-    // Dandagaun Masonry Village Entry Gate matched to actual road width at s=54
-    const dandagaunGate = createVillageGate(textures, getSampleAtS(ridge, 54).width);
-    placeOnSample(dandagaunGate, getSampleAtS(ridge, 54), 0, -0.08);
-    root.add(dandagaunGate);
+    // Katunje Masonry Town Entry Gate matched to actual road width at s=54
+    const katunjeGate = createVillageGate(textures, getSampleAtS(ridge, 54).width);
+    placeOnSample(katunjeGate, getSampleAtS(ridge, 54), 0, -0.08);
+    root.add(katunjeGate);
 
-    // Authentic Animated Nepal National Flags at Workshop, Dandagaun Gate, Temples, Pulbazaar & Pakhobari
+    // Authentic Animated Nepal National Flags at Workshop, Katunje Gate, Temples, Pulbazaar & Pakhobari
     const addNepalFlagAt = (seg: TrackData, s: number, lat: number, h: number, scale: number, rotOff: number) => {
       const rig = createNepalFlagRig(textures, h, scale);
       placeOnSample(rig.group, getSampleAtS(seg, s), lat, -0.05);
@@ -682,7 +682,6 @@ export function buildHighlandsWorld(
     addNepalFlagAt(ridge, 4, -9.2, 5.9, 1.0, -0.24);
     addNepalFlagAt(ridge, 28, -7.8, 6.2, 1.05, -0.32);
     addNepalFlagAt(ridge, 54, -7.7, 6.8, 1.0, -0.45);
-    addNepalFlagAt(ridge, 162, -8.1, 6.4, 0.95, -0.35);
     addNepalFlagAt(ridge, 646, 8.2, 6.4, 0.95, 0.35);
     addNepalFlagAt(ridge, 1185, -8.0, 6.5, 1.0, -0.35);
     addNepalFlagAt(ridge, 2720, 7.5, 6.4, 1.0, 0.35);

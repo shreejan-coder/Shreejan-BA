@@ -23,6 +23,13 @@ import {
   createWorkshopBuilding,
 } from './models';
 import {
+  createKatunjeBlueGlassBuilding,
+  createKatunjeFarmPlot,
+  createKatunjeRowShophouse,
+  createKatunjeSalmonHouse,
+  createKatunjeWhiteVilla,
+} from './katunjeModels';
+import {
   INHABITED_UTILITY_RUNS,
   RETAINING_WALL_EDGE_OFFSET,
   STREET_LAMP_EDGE_OFFSET,
@@ -1397,6 +1404,16 @@ export class ChunkManager {
         return createRoadsidePasal(this.textures, placement.variant);
       case 'shrijan_house':
         return createShrijanKiranaHouse(this.textures);
+      case 'katunje_row_house':
+        return createKatunjeRowShophouse(this.textures, placement.variant);
+      case 'katunje_blue_glass':
+        return createKatunjeBlueGlassBuilding(this.textures, placement.variant);
+      case 'katunje_white_villa':
+        return createKatunjeWhiteVilla(this.textures, placement.variant);
+      case 'katunje_salmon_house':
+        return createKatunjeSalmonHouse(this.textures);
+      case 'katunje_farm_plot':
+        return createKatunjeFarmPlot(this.textures, placement.variant);
       case 'distant_cluster':
         return createDistantVillageCluster(placement.variant);
       case 'distant_house':

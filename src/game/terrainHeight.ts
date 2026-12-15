@@ -358,7 +358,7 @@ export function terrainHeightAt(x: number, z: number): number {
   let closestEntry: IndexedRoadSample | null = null;
   let closestDist = Infinity;
   let closestLat = 0;
-  let nearDandagaunVillage = false;
+  let nearKatunjeTown = false;
 
   // Also track nearest sample per distinct road level for stacked hairpins
   let minRoadCeilingY = Infinity;
@@ -383,8 +383,8 @@ export function terrainHeightAt(x: number, z: number): number {
       closestLat = lat;
     }
 
-    if (entry.segmentId === 'ridge_road' && samp.s < 185 && d < 28) {
-      nearDandagaunVillage = true;
+    if (entry.segmentId === 'ridge_road' && samp.s < 255 && d < 30) {
+      nearKatunjeTown = true;
     }
 
     // Strict corridor ceiling for ANY non-bridge road level within road + ditch width without carving adjacent house pads
@@ -411,9 +411,9 @@ export function terrainHeightAt(x: number, z: number): number {
       baseH = Math.min(baseH, shelfFloorY);
       // Avoid deep holes immediately beneath the roadbed
       baseH = Math.max(baseH, roadSurfY - 0.65);
-    } else if (nearDandagaunVillage && closestDist < 24) {
-      // Leveled village courtyard shelf beside Dandagaun & Workshop
-      const padBlend = smoothstep(14.5, 24.0, closestDist);
+    } else if (nearKatunjeTown && closestDist < 26) {
+      // Leveled town courtyard shelf beside Katunje & Workshop
+      const padBlend = smoothstep(16.0, 26.0, closestDist);
       baseH = shelfFloorY * (1 - padBlend) + baseH * padBlend;
     } else {
       const distOut = closestDist - shoulderEdge;

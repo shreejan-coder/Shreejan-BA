@@ -309,10 +309,10 @@ function buildRidgeRoadTrack(): TrackData {
   const base = buildTrackFromNodes({
     id: 'ridge_road',
     name: 'Bhaktapur',
-    subtitle: 'Village Start · Terraced Hairpin · Gorge Bridge',
+    subtitle: 'Katunje Town · Terraced Hairpin · Gorge Bridge',
     locationLabel: 'Bhaktapur Ridge, Nepal Highlands',
     storyNote:
-      'Roll out past the blue workshop shutter and tea shop at sunrise. Climb the terraced fields to the Himalayan crest, dive through the stacked downhill hairpin around the flowering tree, and cross the steel river bridge.',
+      'Roll out past the rally workshop through Katunje town at sunrise. Climb the terraced fields to the Himalayan crest, dive through the stacked downhill hairpin around the flowering tree, and cross the steel river bridge.',
     targetTimeSec: 124,
     routeColor: '#e59a24',
     theme: 'morning_hills',
@@ -329,7 +329,7 @@ function buildRidgeRoadTrack(): TrackData {
 
   base.bridgeRange = { startS: bridgeStartS, endS: bridgeEndS };
   base.checkpoints = [
-    { index: 1, s: 230, label: 'Tea Shop Exit' },
+    { index: 1, s: 230, label: 'Katunje Exit' },
     { index: 2, s: L * 0.24, label: 'Terrace Climb' },
     { index: 3, s: L * 0.40, label: 'Ridge Crest' },
     { index: 4, s: L * 0.51, label: 'Hairpin Apex' },
