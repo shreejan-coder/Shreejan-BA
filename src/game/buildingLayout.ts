@@ -19,6 +19,7 @@ export type BuildingKind =
   | 'katunje_white_villa'
   | 'katunje_salmon_house'
   | 'katunje_farm_plot'
+  | 'katunje_blue_shed'
   | 'distant_cluster'
   | 'distant_house';
 
@@ -99,6 +100,8 @@ function getFootprintForKind(kind: BuildingKind): {
       return { padRadius: 7.2, skirtRadius: 14.5, exclusionRadius: 10.2 };
     case 'katunje_farm_plot':
       return { padRadius: 8.2, skirtRadius: 16.5, exclusionRadius: 10.8 };
+    case 'katunje_blue_shed':
+      return { padRadius: 4.5, skirtRadius: 9.5, exclusionRadius: 6.2 };
     case 'stone_cottage':
     case 'village_house':
     case 'mustang_house':
@@ -162,36 +165,31 @@ function buildRawSpecs(): RawSpec[] {
   };
 
   // A. Ridge Road Towns, Temples, Lookout Towers & Hillside Settlement Belt
-  // 1) Katunje Town Start — modern urban Bhaktapur row with single unique Shrijan Kirana & roadside vegetable terraces
+  // 1) Katunje Town Start — exact layout matching user Blender screenshots
   pushSeg('ridge_road', 'workshop', 12, -10.1, 0, 0.02, { clampToRoadFloor: true });
 
-  // Right-side urban Katunje street row (+lat facing road, snug ~1.7-2.0m wall gaps with clean plinth clearance)
-  pushSeg('ridge_road', 'katunje_row_house', 76.0, 13.8, -Math.PI / 2, 0.12, { variant: 6, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_white_villa', 86.85, 13.8, -Math.PI / 2, 0.12, { variant: 1, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_row_house', 97.3, 13.8, -Math.PI / 2, 0.12, { variant: 0, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_white_villa', 107.95, 13.6, -Math.PI / 2, 0.14, { variant: 0, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'shrijan_house', 119.85, 13.8, -Math.PI / 2, 0.14, { clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_blue_glass', 131.15, 13.8, -Math.PI / 2, 0.12, { variant: 0, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_row_house', 140.85, 13.6, -Math.PI / 2, 0.12, { variant: 5, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_blue_glass', 150.55, 13.8, -Math.PI / 2, 0.12, { variant: 1, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_row_house', 160.65, 13.8, -Math.PI / 2, 0.12, { variant: 4, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_row_house', 170.2, 13.8, -Math.PI / 2, 0.12, { variant: 3, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_row_house', 179.95, 13.8, -Math.PI / 2, 0.12, { variant: 2, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_row_house', 189.3, 13.8, -Math.PI / 2, 0.12, { variant: 1, clampToRoadFloor: true, exactS: true });
-  pushSeg('ridge_road', 'katunje_row_house', 198.45, 13.8, -Math.PI / 2, 0.12, { variant: 0, clampToRoadFloor: true, exactS: true });
+  // Right-side urban Katunje street row (+lat facing road, matched against poles, lamps, and bollards)
+  pushSeg('ridge_road', 'katunje_white_villa', 82.0, 14.25, -Math.PI / 2, 0.12, { variant: 1, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_white_villa', 94.3, 14.25, -Math.PI / 2, 0.12, { variant: 1, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_white_villa', 108.1, 11.72, -Math.PI / 2, 0.14, { variant: 0, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'shrijan_house', 119.85, 11.42, -Math.PI / 2, 0.14, { clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_blue_glass', 131.15, 13.7, -Math.PI / 2, 0.12, { variant: 0, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_row_house', 140.7, 10.75, -Math.PI / 2, 0.12, { variant: 5, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_blue_glass', 150.2, 13.7, -Math.PI / 2, 0.12, { variant: 1, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_row_house', 160.3, 13.45, -Math.PI / 2, 0.12, { variant: 3, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_row_house', 169.75, 13.45, -Math.PI / 2, 0.12, { variant: 2, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_row_house', 178.8, 13.25, -Math.PI / 2, 0.12, { variant: 1, clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_row_house', 187.65, 13.35, -Math.PI / 2, 0.12, { variant: 0, clampToRoadFloor: true, exactS: true });
 
   // Second-tier hillside urban buildings behind the main Katunje row
-  pushSeg('ridge_road', 'katunje_salmon_house', 108.0, 23.2, -Math.PI / 2, 0.16);
-  pushSeg('ridge_road', 'katunje_row_house', 158.0, 23.2, -Math.PI / 2, 0.16, { variant: 1 });
-  pushSeg('ridge_road', 'katunje_row_house', 180.0, 23.2, -Math.PI / 2, 0.16, { variant: 0 });
+  pushSeg('ridge_road', 'katunje_salmon_house', 108.0, 23.2, -Math.PI / 2, 0.16, { exactS: true });
+  pushSeg('ridge_road', 'katunje_row_house', 164.8, 23.2, -Math.PI / 2, 0.16, { variant: 7, exactS: true });
+  pushSeg('ridge_road', 'katunje_row_house', 183.2, 23.2, -Math.PI / 2, 0.16, { variant: 8, exactS: true });
 
-  // Left-side green vegetable crop plots, corrugated tin fence, blue-roofed tin shed & set-back salmon house across field
-  pushSeg('ridge_road', 'katunje_farm_plot', 78, -14.2, Math.PI / 2, 0.04, { variant: 1, clampToRoadFloor: true });
-  pushSeg('ridge_road', 'katunje_farm_plot', 104, -14.0, Math.PI / 2, 0.04, { variant: 0, clampToRoadFloor: true });
-  pushSeg('ridge_road', 'katunje_farm_plot', 128, -14.2, Math.PI / 2, 0.04, { variant: 1, clampToRoadFloor: true });
-  pushSeg('ridge_road', 'katunje_farm_plot', 152, -14.0, Math.PI / 2, 0.04, { variant: 0, clampToRoadFloor: true });
-  pushSeg('ridge_road', 'katunje_farm_plot', 178, -14.2, Math.PI / 2, 0.04, { variant: 1, clampToRoadFloor: true });
-  pushSeg('ridge_road', 'katunje_salmon_house', 120, -25.2, Math.PI / 2, 0.14);
+  // Left-side Katunje structures: roadside salmon house, standalone blue-roofed tin shed, and polytunnel farm plot
+  pushSeg('ridge_road', 'katunje_salmon_house', 70.5, -13.2, Math.PI / 2, 0.12, { clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_blue_shed', 116.5, -8.7, Math.PI / 2, 0.02, { clampToRoadFloor: true, exactS: true });
+  pushSeg('ridge_road', 'katunje_farm_plot', 178.0, -14.2, Math.PI / 2, 0.04, { variant: 1, clampToRoadFloor: true, exactS: true });
 
   // 1b) Ridge Lower Climb Residences & Shrines
   pushSeg('ridge_road', 'ochre_farmhouse', 315, 13.8, -Math.PI / 2, 0.12);

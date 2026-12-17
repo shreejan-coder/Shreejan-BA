@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { ensureBuildingLayout } from './buildingLayout';
 import {
   createKatunjeBlueGlassBuilding,
+  createKatunjeBlueShed,
   createKatunjeFarmPlot,
   createKatunjeRowShophouse,
   createKatunjeSalmonHouse,
@@ -90,8 +91,12 @@ test('Katunje urban 3D models and farm plots build cleanly at matched street pro
   const textures = makeStubTextures();
   const models = [
     createKatunjeRowShophouse(textures, 0),
+    createKatunjeRowShophouse(textures, 1),
+    createKatunjeRowShophouse(textures, 2),
     createKatunjeRowShophouse(textures, 3),
     createKatunjeRowShophouse(textures, 5),
+    createKatunjeRowShophouse(textures, 7),
+    createKatunjeRowShophouse(textures, 8),
     createKatunjeBlueGlassBuilding(textures, 0),
     createKatunjeBlueGlassBuilding(textures, 1),
     createKatunjeWhiteVilla(textures, 0),
@@ -110,6 +115,33 @@ test('Katunje urban 3D models and farm plots build cleanly at matched street pro
     assert.ok(box.max.y >= 2.0 && box.max.y <= 16.5, `Unexpected building height ${box.max.y.toFixed(2)}`);
     assert.ok(size.x >= 6.5 && size.x <= 16.0, `Unexpected width ${size.x.toFixed(2)}`);
   }
+
+  const blueShed = createKatunjeBlueShed(textures);
+  const shedBox = new THREE.Box3().setFromObject(blueShed);
+  const shedSize = new THREE.Vector3();
+  shedBox.getSize(shedSize);
+  assert.ok(blueShed.children.length >= 4, 'Expected multi-material standalone blue shed');
+  assert.ok(shedBox.min.y < -2.0, `Expected grounded skirt/plinth below y=0, got ${shedBox.min.y.toFixed(2)}`);
+  assert.ok(shedBox.max.y >= 3.0 && shedBox.max.y <= 3.8, `Unexpected blue shed height ${shedBox.max.y.toFixed(2)}`);
+  assert.ok(shedSize.x >= 5.5 && shedSize.x <= 6.6, `Unexpected blue shed width ${shedSize.x.toFixed(2)}`);
+
+  // Verify variant 0 recessed 2nd floor (y > 6.5m, recessed front at z=+1.45) has no dark side-window glass sticking out into z > 1.55
+  const v0 = createKatunjeRowShophouse(textures, 0);
+  v0.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mat = obj.material as THREE.Material & { name?: string };
+    if (mat?.name === 'katunje_winglass_dark') {
+      const pos = obj.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        if (pos.getY(i) > 6.2) {
+          assert.ok(
+            pos.getZ(i) <= 1.5,
+            `Upper-floor dark window vertex protrudes past recessed front wall: z=${pos.getZ(i).toFixed(3)}`
+          );
+        }
+      }
+    }
+  });
 });
 
 test('shrijan_house appears strictly once in the entire game (Katunje) and old first-town houses are replaced', () => {
@@ -123,11 +155,33 @@ test('shrijan_house appears strictly once in the entire game (Katunje) and old f
     `Expected unique shrijan_house inside Katunje first town, got ${sh.id} at (${sh.x.toFixed(1)}, ${sh.z.toFixed(1)})`
   );
 
-  // Verify road clearance & zero neighbor overlap for all Katunje placements
+  // Verify exact Blender-matched Katunje town layout (11 front-row + 3 tier-2 + 3 left-side = 17)
   const katunjePlacements = placements.filter(
     (p) => p.id.startsWith('ridge_road_') && p.x < -1940 && p.z > 1050 && p.kind !== 'workshop'
   );
-  assert.ok(katunjePlacements.length >= 18, `Expected dense Katunje town layout, got ${katunjePlacements.length}`);
+  assert.equal(katunjePlacements.length, 17, `Expected 17 Katunje town placements, got ${katunjePlacements.length}`);
+  assert.deepEqual(
+    katunjePlacements.map((p) => `${p.kind}:${p.variant}`),
+    [
+      'katunje_white_villa:1',
+      'katunje_white_villa:1',
+      'katunje_white_villa:0',
+      'shrijan_house:0',
+      'katunje_blue_glass:0',
+      'katunje_row_house:5',
+      'katunje_blue_glass:1',
+      'katunje_row_house:3',
+      'katunje_row_house:2',
+      'katunje_row_house:1',
+      'katunje_row_house:0',
+      'katunje_salmon_house:0',
+      'katunje_row_house:7',
+      'katunje_row_house:8',
+      'katunje_salmon_house:0',
+      'katunje_blue_shed:0',
+      'katunje_farm_plot:1',
+    ]
+  );
 
   const disallowedInKatunje = new Set([
     'ochre_farmhouse',
@@ -151,6 +205,16 @@ test('shrijan_house appears strictly once in the entire game (Katunje) and old f
       `${kp.id} too close to road (${nearestRoadDist.toFixed(2)}m)`
     );
   }
+
+  // Verify widened spacing between the two far-right white villas (katunjePlacements[1] and [2])
+  const rightVillaGap = Math.hypot(
+    katunjePlacements[2].x - katunjePlacements[1].x,
+    katunjePlacements[2].z - katunjePlacements[1].z
+  );
+  assert.ok(
+    rightVillaGap >= 13.5,
+    `Expected widened gap between right-side white villas, got center dist=${rightVillaGap.toFixed(2)}m`
+  );
 
   for (const other of placements) {
     if (other.id === sh.id) continue;

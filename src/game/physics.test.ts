@@ -391,31 +391,36 @@ test('road-edge containment keeps car within roadEdgeMargin even under hard diag
   }
 });
 
-test('solid roadside poles and Dandagaun gate pillars deflect the car instead of letting it pass through', () => {
+test('solid roadside poles and start gantry legs deflect the car instead of letting it pass through', () => {
   const obstacles = ensureStaticObstacles();
-  const gatePillar = obstacles.find((o) => o.kind === 'gate_pillar');
-  assert.ok(gatePillar, 'Expected Dandagaun gate pillar obstacle');
+  assert.equal(
+    obstacles.some((o) => o.kind === 'gate_pillar'),
+    false,
+    'Removed Katunje masonry gate should have no gate_pillar obstacle'
+  );
+  const gantryLeg = obstacles.find((o) => o.kind === 'gantry_leg' && o.segmentId === 'ridge_road');
+  assert.ok(gantryLeg, 'Expected Bhaktapur start gantry leg obstacle');
 
   const ridge = getTrackData('ridge_road');
-  const car = createInitialCarState(ridge, 46);
-  // Aim directly toward the gate pillar center
-  car.x = gatePillar.x - 1.5;
-  car.y = gatePillar.y;
-  car.z = gatePillar.z;
+  const car = createInitialCarState(ridge, 22);
+  // Aim directly toward the gantry leg center
+  car.x = gantryLeg.x - 1.5;
+  car.y = gantryLeg.y;
+  car.z = gantryLeg.z;
   car.vx = 18;
   car.vz = 0;
   car.yaw = yawFromTangent(1, 0);
 
-  // Approach nose-first into overlap with pillar cylinder (halfLen=2.02 + radius=0.64 = 2.66m)
-  car.x = gatePillar.x - 2.3;
+  // Approach nose-first into overlap with leg cylinder (halfLen=2.02 + radius=0.38 = 2.40m)
+  car.x = gantryLeg.x - 2.1;
   const res = resolveStaticObstacleCollisions(car, 'ridge_road');
-  assert.ok(res.impactStrength > 0.2, `Expected pillar collision impact, got ${res.impactStrength}`);
-  assert.equal(res.hitKind, 'gate_pillar');
-  assert.ok(car.vx < 0, 'Car velocity should deflect backward off solid gate pillar');
+  assert.ok(res.impactStrength > 0.2, `Expected gantry leg collision impact, got ${res.impactStrength}`);
+  assert.equal(res.hitKind, 'gantry_leg');
+  assert.ok(car.vx < 0, 'Car velocity should deflect backward off solid gantry leg');
 
   // Elevation gating: car on another terrace 8m below must not collide
-  car.x = gatePillar.x - 2.3;
-  car.y = gatePillar.y - 8.0;
+  car.x = gantryLeg.x - 2.1;
+  car.y = gantryLeg.y - 8.0;
   car.vx = 18;
   const farRes = resolveStaticObstacleCollisions(car, 'ridge_road');
   assert.equal(farRes.impactStrength, 0);

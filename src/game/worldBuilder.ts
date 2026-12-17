@@ -9,7 +9,6 @@ import {
   createRallyStartGantry,
   createSteelBridge,
   createTransmissionTower,
-  createVillageGate,
 } from './models';
 import {
   evaluateMacroMeshVertexY,
@@ -292,6 +291,8 @@ export function buildHighlandsWorld(
     disposables.push(geo);
 
     const mesh = new THREE.Mesh(geo, roadMaterials[key]);
+    mesh.name = `Road_${key}`;
+    mesh.userData.exportCategory = 'roads';
     mesh.receiveShadow = true;
     root.add(mesh);
   });
@@ -443,6 +444,9 @@ export function buildHighlandsWorld(
       geo.computeVertexNormals();
       disposables.push(geo);
       const m = new THREE.Mesh(geo, getTransMat(key));
+      m.name = `Road_Transition_${key}`;
+      m.userData.exportCategory = 'roads';
+      m.userData.bakeTransAlpha = true;
       m.receiveShadow = true;
       m.renderOrder = 1;
       root.add(m);
@@ -462,6 +466,8 @@ export function buildHighlandsWorld(
     disposables.push(shMat, shGeo);
 
     const shMesh = new THREE.Mesh(shGeo, shMat);
+    shMesh.name = 'Road_Shoulders_And_Footpaths';
+    shMesh.userData.exportCategory = 'roads';
     shMesh.receiveShadow = true;
     root.add(shMesh);
   }
@@ -515,6 +521,8 @@ export function buildHighlandsWorld(
     disposables.push(macroGeo, macroMat);
 
     const macroMesh = new THREE.Mesh(macroGeo, macroMat);
+    macroMesh.name = 'Macro_Landscape_Terrain';
+    macroMesh.userData.exportCategory = 'terrain';
     root.add(macroMesh);
   }
 
@@ -596,6 +604,8 @@ export function buildHighlandsWorld(
     rGeo.computeVertexNormals();
     disposables.push(riverMat, rGeo);
     const riverMesh = new THREE.Mesh(rGeo, riverMat);
+    riverMesh.name = 'River_Gorge_And_Streams';
+    riverMesh.userData.exportCategory = 'terrain';
     root.add(riverMesh);
   }
 
@@ -609,13 +619,18 @@ export function buildHighlandsWorld(
       const midSample = getSampleAtS(ridge, midS);
       const bridgeLen = endS - startS + 6;
       const bridge = createSteelBridge(bridgeLen, midSample.width, textures);
+      bridge.name = 'Bridge_Gorge_SteelTruss';
+      bridge.userData.exportCategory = 'bridges';
       placeOnSample(bridge, midSample, 0, -0.02);
       root.add(bridge);
     }
 
     // Prayer flags across village gates, passes, bridge approach, and settlements
+    let prayerIndex = 0;
     const addPrayerSpan = (seg: TrackData, s: number, span: number) => {
       const flags = createPrayerFlags(span);
+      flags.name = `PrayerFlags_${seg.id}_${++prayerIndex}`;
+      flags.userData.exportCategory = 'props';
       placeOnSample(flags, getSampleAtS(seg, s));
       root.add(flags);
     };
@@ -642,38 +657,44 @@ export function buildHighlandsWorld(
 
     // Lighter tubular Rally Start Gantries (visually distinct from Dandagaun masonry village gate)
     const ridgeGantry = createRallyStartGantry(textures, ridge.samples[0].width);
+    ridgeGantry.name = 'StartGantry_Bhaktapur';
+    ridgeGantry.userData.exportCategory = 'props';
     placeOnSample(ridgeGantry, getSampleAtS(ridge, 22), 0, -0.05);
     root.add(ridgeGantry);
 
     const rainGantry = createRallyStartGantry(textures, rain.samples[0].width);
+    rainGantry.name = 'StartGantry_Pokhara';
+    rainGantry.userData.exportCategory = 'props';
     placeOnSample(rainGantry, getSampleAtS(rain, 14), 0, -0.05);
     root.add(rainGantry);
 
     const windGantry = createRallyStartGantry(textures, wind.samples[0].width);
+    windGantry.name = 'StartGantry_Mustang';
+    windGantry.userData.exportCategory = 'props';
     placeOnSample(windGantry, getSampleAtS(wind, 14), 0, -0.05);
     root.add(windGantry);
 
     // Readable Village Location Boards angled slightly toward oncoming drivers
-    const placeBoard = (seg: TrackData, s: number, lat: number, tex: THREE.CanvasTexture) => {
+    const placeBoard = (seg: TrackData, s: number, lat: number, tex: THREE.CanvasTexture, name: string) => {
       const samp = getSampleAtS(seg, s);
       const board = createLocationBoard(tex);
+      board.name = name;
+      board.userData.exportCategory = 'signboards';
       placeOnSample(board, samp, lat, 0);
       board.rotation.y += lat > 0 ? -0.32 : 0.32;
       root.add(board);
     };
-    placeBoard(ridge, 38, 6.6, textures.dandagaunBoard);
-    placeBoard(rain, 26, 6.4, textures.pakhobariBoard);
-    placeBoard(rain, 535, 6.5, textures.pakhobariBoard);
-    placeBoard(wind, 28, 7.0, textures.hawakholaBoard);
+    placeBoard(ridge, 38, 6.6, textures.dandagaunBoard, 'Signboard_Katunje');
+    placeBoard(rain, 26, 6.4, textures.pakhobariBoard, 'Signboard_Pokhara_Start');
+    placeBoard(rain, 535, 6.5, textures.pakhobariBoard, 'Signboard_Pokhara_Town');
+    placeBoard(wind, 28, 7.0, textures.hawakholaBoard, 'Signboard_Mustang_Start');
 
-    // Katunje Masonry Town Entry Gate matched to actual road width at s=54
-    const katunjeGate = createVillageGate(textures, getSampleAtS(ridge, 54).width);
-    placeOnSample(katunjeGate, getSampleAtS(ridge, 54), 0, -0.08);
-    root.add(katunjeGate);
-
-    // Authentic Animated Nepal National Flags at Workshop, Katunje Gate, Temples, Pulbazaar & Pakhobari
+    // Authentic Animated Nepal National Flags at Workshop, Temples, Pulbazaar & Pakhobari
+    let flagIdx = 0;
     const addNepalFlagAt = (seg: TrackData, s: number, lat: number, h: number, scale: number, rotOff: number) => {
       const rig = createNepalFlagRig(textures, h, scale);
+      rig.group.name = `NepalFlag_${seg.id}_${++flagIdx}`;
+      rig.group.userData.exportCategory = 'props';
       placeOnSample(rig.group, getSampleAtS(seg, s), lat, -0.05);
       rig.group.rotation.y += rotOff;
       root.add(rig.group);
@@ -681,7 +702,6 @@ export function buildHighlandsWorld(
     };
     addNepalFlagAt(ridge, 4, -9.2, 5.9, 1.0, -0.24);
     addNepalFlagAt(ridge, 28, -7.8, 6.2, 1.05, -0.32);
-    addNepalFlagAt(ridge, 54, -7.7, 6.8, 1.0, -0.45);
     addNepalFlagAt(ridge, 646, 8.2, 6.4, 0.95, 0.35);
     addNepalFlagAt(ridge, 1185, -8.0, 6.5, 1.0, -0.35);
     addNepalFlagAt(ridge, 2720, 7.5, 6.4, 1.0, 0.35);
@@ -701,6 +721,8 @@ export function buildHighlandsWorld(
       const tp = towerPositions[ti];
       const ty = terrainHeightAt(tp.x, tp.z) - 0.6;
       const tower = createTransmissionTower(tp.h);
+      tower.name = `TransmissionTower_${ti + 1}`;
+      tower.userData.exportCategory = 'utilities';
       tower.position.set(tp.x, ty, tp.z);
       tower.rotation.y = ti < 2 ? wireYaw : Math.atan2(-1020 - -1580, 540 - 920) + Math.PI * 0.5;
       root.add(tower);
@@ -749,7 +771,11 @@ export function buildHighlandsWorld(
     hvGeo.setAttribute('position', new THREE.Float32BufferAttribute(hvPoints, 3));
     const hvMat = new THREE.LineBasicMaterial({ color: 0x1e293b });
     disposables.push(hvGeo, hvMat);
-    root.add(new THREE.LineSegments(hvGeo, hvMat));
+    const hvLines = new THREE.LineSegments(hvGeo, hvMat);
+    hvLines.name = 'HV_Powerlines';
+    hvLines.userData.exportCategory = 'utilities';
+    hvLines.userData.wireRadius = 0.09;
+    root.add(hvLines);
   }
 
   // 5. Layered Forested Ridges, Overlapping Blue Hills & Northern Snow-Covered Himalayan Skyline
@@ -791,6 +817,8 @@ export function buildHighlandsWorld(
       const ridgeGeo = new THREE.ConeGeometry(700 + (i % 3) * 140, h, 6);
       disposables.push(ridgeGeo);
       const ridge = new THREE.Mesh(ridgeGeo, mat);
+      ridge.name = `Outer_Ridge_${String(i + 1).padStart(2, '0')}`;
+      ridge.userData.exportCategory = 'terrain';
       ridge.position.set(Math.cos(ang) * distX, h * 0.36, Math.sin(ang) * distZ);
       ridge.rotation.y = i * 0.55;
       root.add(ridge);
@@ -807,6 +835,8 @@ export function buildHighlandsWorld(
         foothillGeo,
         i % 2 === 0 ? hillSageMat : hillBlueMat
       );
+      foothill.name = `Northern_Foothill_${String(i + 1).padStart(2, '0')}`;
+      foothill.userData.exportCategory = 'terrain';
       foothill.position.set(fx, fh * 0.34, fz);
       foothill.rotation.y = i * 0.9;
       root.add(foothill);
@@ -858,6 +888,8 @@ export function buildHighlandsWorld(
       const peakGeo = createHorizonPeakGeometry(pk.r, pk.h, 7);
       disposables.push(peakGeo);
       const peakMesh = new THREE.Mesh(peakGeo, horizonMountainMat);
+      peakMesh.name = `Himalayan_Peak_${String(idx + 1).padStart(2, '0')}`;
+      peakMesh.userData.exportCategory = 'terrain';
       peakMesh.position.set(pk.x, pk.h * 0.42 + 40, pk.z);
       peakMesh.rotation.y = pk.x * 0.005;
       root.add(peakMesh);
@@ -865,6 +897,8 @@ export function buildHighlandsWorld(
       const shoulderGeo = createHorizonPeakGeometry(pk.r * 0.62, pk.h * 0.72, 6);
       disposables.push(shoulderGeo);
       const shoulder = new THREE.Mesh(shoulderGeo, horizonMountainMat);
+      shoulder.name = `Himalayan_Shoulder_${String(idx + 1).padStart(2, '0')}`;
+      shoulder.userData.exportCategory = 'terrain';
       shoulder.position.set(
         pk.x + (idx % 2 === 0 ? 440 : -440),
         pk.h * 0.34 + 30,
@@ -887,11 +921,15 @@ export function buildHighlandsWorld(
   });
   disposables.push(skyDomeGeo, skyDomeMat);
   const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+  skyDome.name = 'Dynamic_SkyDome';
+  skyDome.userData.exportExclude = true;
   skyDome.renderOrder = -10;
   root.add(skyDome);
 
   // Visible cinematic sun disc & soft outer atmospheric glow anchored to sky dome
   const sunGroup = new THREE.Group();
+  sunGroup.name = 'Dynamic_SunGroup';
+  sunGroup.userData.exportExclude = true;
   const sunCoreGeo = new THREE.CircleGeometry(145, 24);
   const sunCoreMat = new THREE.MeshBasicMaterial({
     color: 0xfff3d1,
@@ -920,6 +958,8 @@ export function buildHighlandsWorld(
 
   // Textured Lunar Disc & Soft Cool Glow for Twilight/Night Skies
   const moonGroup = new THREE.Group();
+  moonGroup.name = 'Dynamic_MoonGroup';
+  moonGroup.userData.exportExclude = true;
   const moonDiscGeo = new THREE.CircleGeometry(210, 32);
   const moonDiscMat = new THREE.MeshBasicMaterial({
     map: textures.moonSurface,
@@ -1001,6 +1041,8 @@ export function buildHighlandsWorld(
     depthWrite: false,
   });
   const starPoints = new THREE.Points(starGeo, starMat);
+  starPoints.name = 'Dynamic_Starfield';
+  starPoints.userData.exportExclude = true;
   starPoints.renderOrder = -9;
   starPoints.visible = false;
   disposables.push(starGeo, starMat);
@@ -1032,6 +1074,8 @@ export function buildHighlandsWorld(
 
     for (let i = 0; i < 36; i++) {
       const cg = new THREE.Group();
+      cg.name = `Dynamic_Cloud_${i + 1}`;
+      cg.userData.exportExclude = true;
       const puffCount = 3 + (i % 3);
       for (let p = 0; p < puffCount; p++) {
         const puff = new THREE.Mesh(puffGeo, cloudMat);
@@ -1177,6 +1221,8 @@ export function buildHighlandsWorld(
 
     flockDefs.forEach((def, fi) => {
       const flockGroup = new THREE.Group();
+      flockGroup.name = `Dynamic_BirdFlock_${fi + 1}`;
+      flockGroup.userData.exportExclude = true;
       const birds: BirdMember[] = [];
       for (let i = 0; i < def.count; i++) {
         const pivot = new THREE.Group();
@@ -1231,6 +1277,8 @@ export function buildHighlandsWorld(
 
   // 6. Permanent Stage Start Markers (visible in Free Roam so driver can spot stage entrances)
   const startBeaconGroup = new THREE.Group();
+  startBeaconGroup.name = 'StageStartBeacons';
+  startBeaconGroup.userData.exportExclude = true;
   root.add(startBeaconGroup);
   for (const evId of STAGE_EVENT_IDS) {
     const seg = getSegmentData(evId);
@@ -1253,6 +1301,8 @@ export function buildHighlandsWorld(
 
   // 7. Dynamic Checkpoint Gates & Championship Finish Line Arch for Active Timed Stage
   const activeGatesGroup = new THREE.Group();
+  activeGatesGroup.name = 'Dynamic_ActiveStageGates';
+  activeGatesGroup.userData.exportExclude = true;
   root.add(activeGatesGroup);
   const gatePostMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
   const gatePostCapMat = new THREE.MeshStandardMaterial({

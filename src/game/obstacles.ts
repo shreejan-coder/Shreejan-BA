@@ -170,24 +170,7 @@ function buildStaticObstacles(): StaticObstacle[] {
     }
   }
 
-  // 4. Dandagaun Village Entry Gate Masonry Pillars
-  {
-    const ridge = getSegmentData('ridge_road');
-    const gateSamp = getSampleAtS(ridge, 54);
-    const pillarLat = gateSamp.width * 0.5 + VILLAGE_GATE_EDGE_OFFSET;
-    for (const side of [-1, 1]) {
-      list.push({
-        x: gateSamp.point.x + gateSamp.right.x * pillarLat * side,
-        y: gateSamp.point.y,
-        z: gateSamp.point.z + gateSamp.right.z * pillarLat * side,
-        radius: 0.64,
-        kind: 'gate_pillar',
-        segmentId: 'ridge_road',
-      });
-    }
-  }
-
-  // 5. Permanent Rally Start Gantries (Ridge, After the Rain, Wind Valley)
+  // 4. Permanent Rally Start Gantries (Ridge, After the Rain, Wind Valley)
   const gantryPlacements: { segId: EventId; s: number }[] = [
     { segId: 'ridge_road', s: 22 },
     { segId: 'after_the_rain', s: 14 },

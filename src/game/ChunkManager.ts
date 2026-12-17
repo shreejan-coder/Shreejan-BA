@@ -24,6 +24,7 @@ import {
 } from './models';
 import {
   createKatunjeBlueGlassBuilding,
+  createKatunjeBlueShed,
   createKatunjeFarmPlot,
   createKatunjeRowShophouse,
   createKatunjeSalmonHouse,
@@ -209,6 +210,7 @@ export class ChunkManager {
     this.isSoftwareGl = isSoftwareGl;
     this.isMobilePerf = isMobilePerf;
     this.lowQualityMode = isSoftwareGl;
+    this.root.name = 'World_Chunks';
 
     this.assets = {
       terrainMat: new THREE.MeshStandardMaterial({
@@ -568,8 +570,28 @@ export class ChunkManager {
     }
   }
 
-  private buildChunk(cx: number, cz: number, key: string): StreamedChunk {
+  public buildChunkForExport(
+    cx: number,
+    cz: number,
+    options?: { terrainOnly?: boolean }
+  ): { group: THREE.Group; disposables: { dispose: () => void }[] } {
+    const built = this.buildChunk(cx, cz, `${cx},${cz}`, options);
+    return { group: built.group, disposables: built.disposables };
+  }
+
+  public getChunkSize(): number {
+    return this.chunkSize;
+  }
+
+  private buildChunk(
+    cx: number,
+    cz: number,
+    key: string,
+    exportOptions?: { terrainOnly?: boolean }
+  ): StreamedChunk {
     const group = new THREE.Group();
+    group.name = `Chunk_${cx}_${cz}`;
+    group.userData.chunkCoords = { cx, cz };
     const disposables: { dispose: () => void }[] = [];
     const size = this.chunkSize;
     const minX = cx * size;
@@ -669,8 +691,14 @@ export class ChunkManager {
     disposables.push(terrGeo);
 
     const terrMesh = new THREE.Mesh(terrGeo, this.assets.terrainMat);
+    terrMesh.name = `Terrain_Tile_${cx}_${cz}`;
+    terrMesh.userData.exportCategory = 'terrain';
     terrMesh.receiveShadow = true;
     group.add(terrMesh);
+
+    if (exportOptions?.terrainOnly) {
+      return { key, cx, cz, group, disposables };
+    }
 
     // 2. Road-associated Chunk Details: Deep Retaining Walls, Uphill Drains, Cut Rock Crags, Culverts & Bollards
     const dummy = new THREE.Object3D();
@@ -843,6 +871,8 @@ export class ChunkManager {
         wGeo.computeVertexNormals();
         disposables.push(wGeo);
         const wallMesh = new THREE.Mesh(wGeo, this.assets.wallMat);
+        wallMesh.name = `Retaining_Wall_${cx}_${cz}`;
+        wallMesh.userData.exportCategory = 'walls_and_gates';
         wallMesh.castShadow = !this.isSoftwareGl && !this.isMobilePerf;
         wallMesh.receiveShadow = true;
         group.add(wallMesh);
@@ -856,6 +886,8 @@ export class ChunkManager {
         dGeo.computeVertexNormals();
         disposables.push(dGeo);
         const ditchMesh = new THREE.Mesh(dGeo, this.assets.ditchMat);
+        ditchMesh.name = `Drainage_Ditch_${cx}_${cz}`;
+        ditchMesh.userData.exportCategory = 'roads';
         ditchMesh.receiveShadow = true;
         group.add(ditchMesh);
       }
@@ -866,6 +898,8 @@ export class ChunkManager {
           this.assets.culvertMat,
           culvertTransforms.length
         );
+        cInst.name = `Culverts_${cx}_${cz}`;
+        cInst.userData.exportRole = 'culvert';
         culvertTransforms.forEach((ct, idx) => {
           dummy.position.set(ct.x, ct.y, ct.z);
           dummy.rotation.set(0, ct.yaw, 0);
@@ -884,6 +918,8 @@ export class ChunkManager {
           this.assets.bollardMat,
           bollardTransforms.length
         );
+        bInst.name = `Bollards_${cx}_${cz}`;
+        bInst.userData.exportRole = 'bollard';
         bollardTransforms.forEach((bt, idx) => {
           dummy.position.set(bt.x, bt.y, bt.z);
           dummy.rotation.set(0, bt.yaw, 0);
@@ -903,6 +939,8 @@ export class ChunkManager {
           this.assets.rockMat,
           rockTransforms.length
         );
+        rInst.name = `Rocks_${cx}_${cz}`;
+        rInst.userData.exportRole = 'rock';
         rockTransforms.forEach((rt, idx) => {
           dummy.position.set(rt.x, rt.y, rt.z);
           dummy.rotation.set(0, rt.ry, 0);
@@ -960,11 +998,15 @@ export class ChunkManager {
           this.assets.poleMat,
           polesInChunk.length
         );
+        poleInst.name = `UtilityPoles_${cx}_${cz}`;
+        poleInst.userData.exportRole = 'utility_pole';
         const armInst = new THREE.InstancedMesh(
           this.assets.armGeo,
           this.assets.armMat,
           polesInChunk.length
         );
+        armInst.name = `UtilityCrossarms_${cx}_${cz}`;
+        armInst.userData.exportRole = 'utility_arm';
         polesInChunk.forEach((p, idx) => {
           dummy.position.set(p.x, p.y + 4.1, p.z);
           dummy.rotation.set(0, p.yaw, 0);
@@ -1001,7 +1043,7 @@ export class ChunkManager {
         };
         addServiceDrop(0, 12, -8.5, 3.6);
         addServiceDrop(1, 46, 9.2, 4.1);
-        addServiceDrop(2, 72, -9.2, 4.4);
+        addServiceDrop(2, 70.5, -11.4, 5.4);
         addServiceDrop(2, 100, 8.8, 2.8);
       }
 
@@ -1009,7 +1051,11 @@ export class ChunkManager {
         const wGeo = new THREE.BufferGeometry();
         wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wireVerts, 3));
         disposables.push(wGeo);
-        group.add(new THREE.LineSegments(wGeo, this.assets.wireMat));
+        const wireLines = new THREE.LineSegments(wGeo, this.assets.wireMat);
+        wireLines.name = `UtilityWires_${cx}_${cz}`;
+        wireLines.userData.exportCategory = 'utilities';
+        wireLines.userData.wireRadius = 0.025;
+        group.add(wireLines);
       }
 
       // 3b. Roadside Street Lamps, Glowing Lantern Heads & Warm Light Pools
@@ -1022,26 +1068,36 @@ export class ChunkManager {
           this.assets.streetPostMat,
           lampsInChunk.length
         );
+        postInst.name = `StreetLampPosts_${cx}_${cz}`;
+        postInst.userData.exportRole = 'streetlamp_post';
         const sArmInst = new THREE.InstancedMesh(
           this.assets.streetArmGeo,
           this.assets.streetPostMat,
           lampsInChunk.length
         );
+        sArmInst.name = `StreetLampArms_${cx}_${cz}`;
+        sArmInst.userData.exportRole = 'streetlamp_arm';
         const headInst = new THREE.InstancedMesh(
           this.assets.streetHeadGeo,
           this.assets.streetPostMat,
           lampsInChunk.length
         );
+        headInst.name = `StreetLampHeads_${cx}_${cz}`;
+        headInst.userData.exportRole = 'streetlamp_head';
         const bulbInst = new THREE.InstancedMesh(
           this.assets.streetBulbGeo,
           this.assets.streetBulbMat,
           lampsInChunk.length
         );
+        bulbInst.name = `StreetLampBulbs_${cx}_${cz}`;
+        bulbInst.userData.exportRole = 'streetlamp_bulb';
         const poolInst = new THREE.InstancedMesh(
           this.assets.streetPoolGeo,
           this.assets.streetPoolMat,
           lampsInChunk.length
         );
+        poolInst.name = `StreetLampLightPools_${cx}_${cz}`;
+        poolInst.userData.exportExclude = true;
 
         lampsInChunk.forEach((lp, idx) => {
           const postH = Math.max(4.6, lp.headY + 0.18 - lp.baseY);
@@ -1242,6 +1298,10 @@ export class ChunkManager {
           this.assets.trunkMat,
           totalTrunks
         );
+        trunkInst.name = `TreeTrunks_${cx}_${cz}`;
+        trunkInst.userData.exportRole = 'tree_trunk';
+        trunkInst.userData.pineCount = pinePts.length;
+        trunkInst.userData.broadCount = broadPts.length;
         let idx = 0;
         for (const pt of [...pinePts, ...broadPts]) {
           dummy.position.set(pt.x, pt.y, pt.z);
@@ -1262,6 +1322,8 @@ export class ChunkManager {
           this.assets.pineMat,
           pinePts.length
         );
+        pineInst.name = `TreePineCanopies_${cx}_${cz}`;
+        pineInst.userData.exportRole = 'tree_pine';
         pinePts.forEach((pt, idx) => {
           dummy.position.set(pt.x, pt.y, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
@@ -1282,8 +1344,12 @@ export class ChunkManager {
           this.assets.broadleafMat,
           broadPts.length
         );
+        broadInst.name = `TreeBroadleafCanopies_${cx}_${cz}`;
+        broadInst.userData.exportRole = 'tree_broadleaf';
         const rhodoList = broadPts.filter((p) => p.rhodo);
+        const rhodoBroadIndices: number[] = [];
         broadPts.forEach((pt, idx) => {
+          if (pt.rhodo) rhodoBroadIndices.push(idx);
           dummy.position.set(pt.x, pt.y, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
           dummy.scale.setScalar(pt.s);
@@ -1302,6 +1368,9 @@ export class ChunkManager {
             this.assets.blossomMat,
             rhodoList.length
           );
+          rhodoInst.name = `TreeRhododendronBlossoms_${cx}_${cz}`;
+          rhodoInst.userData.exportRole = 'tree_blossom';
+          rhodoInst.userData.rhodoBroadIndices = rhodoBroadIndices;
           rhodoList.forEach((pt, idx) => {
             dummy.position.set(pt.x, pt.y, pt.z);
             dummy.rotation.set(0, pt.ry, 0);
@@ -1321,6 +1390,8 @@ export class ChunkManager {
           this.assets.scrubMat,
           scrubPts.length
         );
+        scrubInst.name = `ShrubsMustang_${cx}_${cz}`;
+        scrubInst.userData.exportRole = 'shrub';
         scrubPts.forEach((pt, idx) => {
           dummy.position.set(pt.x, pt.y + 0.65 * pt.s, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
@@ -1339,6 +1410,8 @@ export class ChunkManager {
           this.assets.grassMat,
           grassPts.length
         );
+        grassInst.name = `GrassTufts_${cx}_${cz}`;
+        grassInst.userData.exportRole = 'grass';
         grassPts.forEach((pt, idx) => {
           dummy.position.set(pt.x, pt.y + 0.25 * pt.s, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
@@ -1357,6 +1430,8 @@ export class ChunkManager {
           this.assets.flowerMat,
           flowerPts.length
         );
+        flowerInst.name = `Wildflowers_${cx}_${cz}`;
+        flowerInst.userData.exportRole = 'flower';
         flowerPts.forEach((pt, idx) => {
           dummy.position.set(pt.x, pt.y + 0.22 * pt.s, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
@@ -1414,6 +1489,8 @@ export class ChunkManager {
         return createKatunjeSalmonHouse(this.textures);
       case 'katunje_farm_plot':
         return createKatunjeFarmPlot(this.textures, placement.variant);
+      case 'katunje_blue_shed':
+        return createKatunjeBlueShed(this.textures);
       case 'distant_cluster':
         return createDistantVillageCluster(placement.variant);
       case 'distant_house':
@@ -1448,6 +1525,10 @@ export class ChunkManager {
       const b = placements[i];
       if (!inChunk(b.x, b.z)) continue;
       const obj = this.createLandmarkObject(b);
+      obj.name = `${b.kind}_${b.id}`;
+      obj.userData.exportCategory = 'buildings';
+      obj.userData.exportBuildingKind = b.kind;
+      obj.userData.exportBuildingId = b.id;
       obj.position.set(b.x, b.padY, b.z);
       obj.rotation.y = b.yaw;
       collectGeometries(obj);
@@ -1457,6 +1538,8 @@ export class ChunkManager {
     // Signature red-blossomed spreading landmark tree at (-1020, 876) inside Ridge Road hairpin
     if (inChunk(-1020, 876)) {
       const hpTree = createTree('hairpin_flowering');
+      hpTree.name = 'Landmark_Hairpin_Flowering_Tree';
+      hpTree.userData.exportCategory = 'vegetation';
       hpTree.position.set(-1020, sampleLocalHeight(-1020, 876) - 0.18, 876);
       hpTree.scale.setScalar(1.24);
       collectGeometries(hpTree);
