@@ -1,0 +1,1693 @@
+import {
+  get,
+  limitToLast,
+  onChildAdded,
+  onChildChanged,
+  onChildRemoved,
+  onDisconnect,
+  onValue,
+  orderByChild,
+  query,
+  ref,
+  remove,
+  runTransaction,
+  serverTimestamp,
+  set,
+  update,
+} from 'firebase/database';
+import { SpawnManager } from '../../server/SpawnManager';
+import {
+  getFirebaseAuth,
+  getFirebaseRtdb,
+  normalizeAuthError,
+  signInAnonymouslyIfNeeded,
+} from '../firebase/client';
+import type { PlayerRaceStatus } from '../game/multiplayerTypes';
+import type {
+  BotDifficulty,
+  CarColorId,
+  EventId,
+  GlbCarId,
+  NitroStage,
+  SegmentId,
+  TimeOfDayId,
+} from '../game/types';
+import { loadSavedNickname, saveNicknameLocally } from './ConnectionManager';
+import type { NetworkInterpolationBuffer } from './NetworkInterpolation';
+import {
+  computeRaceStandings,
+  generateMpRoomCode,
+  normalizeMpRoomCode,
+  sanitizeCustomization,
+  sanitizeDisplayName,
+  sanitizePlateCode,
+  sanitizeRoomName,
+  validateMpRoomCode,
+} from './protocol';
+import {
+  MP_DEFAULT_MAX_PLAYERS,
+  MP_MAX_PLAYERS,
+  MP_MIN_PLAYERS,
+  MP_SPAWN_PROTECTION_MS,
+  PROTOCOL_VERSION,
+  type AckResult,
+  type ConnectionStatus,
+  type CreateRoomPayload,
+  type GameModeId,
+  type JoinRoomPayload,
+  type PlayerSpawnPoint,
+  type PublicRoomSummary,
+  type QuickPlayPayload,
+  type RaceStandingsItem,
+  type RoomPhase,
+  type RoomPlayerSnapshot,
+  type RoomSettings,
+  type RoomStateSnapshot,
+  type VehicleCustomization,
+  type VehicleStatePacket,
+  type WeatherModeId,
+} from './types';
+import type { LocalTelemetryInput } from './VehicleSyncManager';
+
+const RTDB_TELEMETRY_INTERVAL_MS = 100; // 10 Hz max (Spark free-tier friendly; never per-frame)
+const RTDB_KEEPALIVE_MS = 1200;
+const RTDB_ROOM_STALE_MS = 15 * 60 * 1000;
+const RTDB_CONNECT_TIMEOUT_MS = 8500;
+const RTDB_RECONNECT_TIMEOUT_MS = 12000;
+
+interface RtdbRoomMetaRecord {
+  roomCode: string;
+  roomName?: string;
+  isPublic?: boolean;
+  hostUid: string;
+  gameMode?: GameModeId;
+  eventId: EventId;
+  difficulty: BotDifficulty;
+  timeOfDay?: TimeOfDayId;
+  weather?: WeatherModeId;
+  collisionsEnabled?: boolean;
+  maxPlayers: number;
+  hasPassword?: boolean;
+  passwordDigest?: string;
+  status: 'waiting' | 'countdown' | 'racing' | 'finished' | 'closed';
+  runId: string;
+  countdownStartAt?: number | null;
+  raceStartAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface RtdbRoomPlayerRecord {
+  uid: string;
+  displayName: string;
+  carId: GlbCarId;
+  colorId?: CarColorId;
+  plateCode?: string;
+  slotIndex: number;
+  ready: boolean;
+  connected: boolean;
+  joinedAt: number;
+  lastSeen: number;
+  sessionId: string;
+  raceStatus?: PlayerRaceStatus;
+  finishTimeSec?: number | null;
+  headlightsOn?: boolean;
+}
+
+interface RtdbTelemetryRecord {
+  uid: string;
+  seq?: number;
+  x: number;
+  y: number;
+  z: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+  yaw: number;
+  pitch?: number;
+  roll?: number;
+  steerAngle?: number;
+  speed: number;
+  wheelSpin?: number;
+  gear?: number;
+  rpm?: number;
+  drifting?: boolean;
+  driftScore?: number;
+  braking?: boolean;
+  reversing?: boolean;
+  headlightsOn?: boolean;
+  nitroActive?: boolean;
+  nitroStage?: NitroStage;
+  segmentId?: SegmentId;
+  currentS: number;
+  checkpointIndex?: number;
+  finished?: boolean;
+  finishTimeSec?: number | null;
+  raceStatus: PlayerRaceStatus;
+  wasRecovery?: boolean;
+  updatedAt: number;
+}
+
+interface RtdbPublicRoomRecord {
+  roomCode: string;
+  roomName: string;
+  hostUid: string;
+  hostName: string;
+  gameMode: GameModeId;
+  mapId: EventId;
+  playerCount: number;
+  maxPlayers: number;
+  phase: RoomPhase;
+  hasPassword: boolean;
+  timeOfDay: TimeOfDayId;
+  weather: WeatherModeId;
+  updatedAt: number;
+}
+
+export interface RtdbTransportCallbacks {
+  onStatusChange?: (status: ConnectionStatus, errorMessage: string | null) => void;
+  onPingUpdate?: (pingMs: number) => void;
+  onPublicRoomsChange?: (rooms: PublicRoomSummary[]) => void;
+  onRoomChange?: (room: RoomStateSnapshot | null) => void;
+  onSessionLaunch?: (payload: {
+    room: RoomStateSnapshot;
+    spawns: Record<string, PlayerSpawnPoint>;
+    spawnProtectionUntilMs: number;
+    immediateActive: boolean;
+  }) => void;
+  onKicked?: (reason: string) => void;
+  onError?: (message: string) => void;
+  onRemoteHorn?: (playerId: string, active: boolean) => void;
+  onRemoteHeadlights?: (playerId: string, on: boolean) => void;
+  onStandingsUpdate?: (standings: RaceStandingsItem[]) => void;
+  onRaceFinished?: (standings: RaceStandingsItem[]) => void;
+}
+
+function createSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `rtdb_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function hashPasswordWithSalt(
+  password: string,
+  existingSaltHex?: string
+): Promise<string> {
+  const clean = password.trim();
+  const saltBytes = existingSaltHex
+    ? new Uint8Array(
+        existingSaltHex.match(/.{1,2}/g)?.map((h) => parseInt(h, 16)) ?? []
+      )
+    : crypto.getRandomValues(new Uint8Array(12));
+  const saltHex = Array.from(saltBytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(`${saltHex}:${clean}`);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    const digestHex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `${saltHex}:${digestHex}`;
+  }
+
+  let acc = 0;
+  const raw = `${saltHex}:${clean}`;
+  for (let i = 0; i < raw.length; i++) {
+    acc = (acc * 31 + raw.charCodeAt(i)) >>> 0;
+  }
+  return `${saltHex}:${acc.toString(16)}`;
+}
+
+async function verifyPasswordDigest(
+  password: string,
+  storedDigest: string
+): Promise<boolean> {
+  const [saltHex] = storedDigest.split(':');
+  if (!saltHex) return false;
+  const computed = await hashPasswordWithSalt(password, saltHex);
+  return computed === storedDigest;
+}
+
+function mapRtdbStatusToPhase(
+  status: RtdbRoomMetaRecord['status']
+): RoomPhase {
+  switch (status) {
+    case 'waiting':
+      return 'lobby';
+    case 'countdown':
+      return 'countdown';
+    case 'racing':
+      return 'active';
+    case 'finished':
+      return 'results';
+    case 'closed':
+    default:
+      return 'closed';
+  }
+}
+
+function mapPhaseToRtdbStatus(
+  phase: RoomPhase
+): RtdbRoomMetaRecord['status'] {
+  switch (phase) {
+    case 'lobby':
+      return 'waiting';
+    case 'countdown':
+      return 'countdown';
+    case 'active':
+      return 'racing';
+    case 'results':
+      return 'finished';
+    case 'closed':
+    default:
+      return 'closed';
+  }
+}
+
+export function normalizeRtdbError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  const lower = msg.toLowerCase();
+  if (lower.includes('permission_denied') || lower.includes('permission denied')) {
+    return 'Firebase Realtime Database denied access. Verify your published Realtime Database Security Rules and Anonymous/Google Auth sign-in.';
+  }
+  if (lower.includes('auth/operation-not-allowed')) {
+    return 'Anonymous Authentication is not enabled in Firebase Console -> Authentication -> Sign-in method.';
+  }
+  if (lower.includes('network') || lower.includes('offline')) {
+    return 'Network error reaching Firebase Realtime Database. Check your internet connection.';
+  }
+  return msg || 'Firebase Realtime Database multiplayer error.';
+}
+
+export class RtdbTransport {
+  private readonly callbacks: RtdbTransportCallbacks;
+  private readonly interpolation: NetworkInterpolationBuffer;
+  private readonly spawnManager = new SpawnManager();
+
+  private status: ConnectionStatus = 'disconnected';
+  private rtdbConnected = false;
+  private authUid: string | null = null;
+  private desiredDisplayName: string = loadSavedNickname();
+  private sessionId = createSessionId();
+  private serverOffsetMs = 0;
+
+  private activeRoomCode: string | null = null;
+  private rawMeta: RtdbRoomMetaRecord | null = null;
+  private rawPlayers: Record<string, RtdbRoomPlayerRecord> = {};
+  private remoteStates = new Map<string, VehicleStatePacket>();
+  private remoteHeadlights = new Map<string, boolean>();
+  private remoteHorns = new Map<string, boolean>();
+  private currentRoom: RoomStateSnapshot | null = null;
+  private spawns: Record<string, PlayerSpawnPoint> = {};
+  private spawnProtectionUntilMs = 0;
+  private launchedRunId: string | null = null;
+  private countdownTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private presenceTimer: ReturnType<typeof setInterval> | null = null;
+
+  private unsubConnected: (() => void) | null = null;
+  private unsubOffset: (() => void) | null = null;
+  private roomUnsubs: (() => void)[] = [];
+
+  private telemetrySeq = 0;
+  private lastTelemetrySentMs = 0;
+  private lastSentX = 0;
+  private lastSentY = 0;
+  private lastSentZ = 0;
+  private lastSentYaw = 0;
+  private lastSentBrake = false;
+  private lastSentNitro = false;
+  private lastSentHeadlights = false;
+  private lastSentStatus: PlayerRaceStatus = 'grid';
+
+  constructor(
+    interpolation: NetworkInterpolationBuffer,
+    callbacks: RtdbTransportCallbacks = {}
+  ) {
+    this.interpolation = interpolation;
+    this.callbacks = callbacks;
+  }
+
+  public getStatus(): ConnectionStatus {
+    return this.status;
+  }
+
+  public getLocalPlayerId(): string | null {
+    return this.authUid ?? getFirebaseAuth()?.currentUser?.uid ?? null;
+  }
+
+  public getDisplayName(): string {
+    return this.desiredDisplayName;
+  }
+
+  public getCurrentRoom(): RoomStateSnapshot | null {
+    return this.currentRoom;
+  }
+
+  public getSpawns(): Record<string, PlayerSpawnPoint> {
+    return this.spawns;
+  }
+
+  public getSpawnProtectionUntilMs(): number {
+    return this.spawnProtectionUntilMs;
+  }
+
+  private getEstimatedServerNow(): number {
+    return Date.now() + this.serverOffsetMs;
+  }
+
+  private setStatus(status: ConnectionStatus, errorMessage: string | null = null): void {
+    this.status = status;
+    this.callbacks.onStatusChange?.(status, errorMessage);
+  }
+
+  private clearWatchdog(): void {
+    if (this.connectWatchdog) {
+      clearTimeout(this.connectWatchdog);
+      this.connectWatchdog = null;
+    }
+  }
+
+  private armWatchdog(timeoutMs: number, message: string): void {
+    this.clearWatchdog();
+    this.connectWatchdog = setTimeout(() => {
+      if (!this.rtdbConnected && (this.status === 'connecting' || this.status === 'reconnecting')) {
+        this.setStatus('error', message);
+      }
+    }, timeoutMs);
+  }
+
+  public async connect(): Promise<boolean> {
+    const rtdb = getFirebaseRtdb();
+    if (!rtdb) {
+      this.setStatus(
+        'error',
+        'Firebase Realtime Database URL is not configured (VITE_FIREBASE_DATABASE_URL).'
+      );
+      return false;
+    }
+
+    if (this.unsubConnected) {
+      if (this.rtdbConnected && this.authUid) {
+        this.setStatus('connected', null);
+        return true;
+      }
+      if (this.status === 'error' || this.status === 'disconnected') {
+        this.unsubConnected();
+        this.unsubConnected = null;
+        this.unsubOffset?.();
+        this.unsubOffset = null;
+      } else {
+        return this.rtdbConnected;
+      }
+    }
+
+    this.setStatus('connecting', null);
+    this.armWatchdog(
+      RTDB_CONNECT_TIMEOUT_MS,
+      'Timed out connecting to Firebase Realtime Database. Verify database URL, network access, and RTDB rules.'
+    );
+
+    try {
+      const user = await signInAnonymouslyIfNeeded();
+      this.authUid = user.uid;
+      if (user.displayName && !user.isAnonymous) {
+        this.desiredDisplayName = sanitizeDisplayName(
+          user.displayName,
+          this.desiredDisplayName
+        );
+      }
+    } catch (err) {
+      this.clearWatchdog();
+      this.setStatus('error', normalizeAuthError(err));
+      return false;
+    }
+
+    const offsetRef = ref(rtdb, '.info/serverTimeOffset');
+    this.unsubOffset = onValue(offsetRef, (snap) => {
+      const val = snap.val();
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        this.serverOffsetMs = val;
+        this.interpolation.updateClockOffset(Date.now() + val, Date.now());
+      }
+    });
+
+    let sawConnectedOnce = false;
+    const connRef = ref(rtdb, '.info/connected');
+    this.unsubConnected = onValue(connRef, (snap) => {
+      const connected = Boolean(snap.val());
+      this.rtdbConnected = connected;
+      if (connected) {
+        sawConnectedOnce = true;
+        this.clearWatchdog();
+        this.setStatus('connected', null);
+        this.callbacks.onPingUpdate?.(Math.max(15, Math.min(250, Math.abs(Math.round(this.serverOffsetMs)) || 45)));
+        if (this.activeRoomCode && this.authUid) {
+          void this.registerPresence(this.activeRoomCode, this.authUid);
+        }
+        void this.refreshRooms();
+      } else if (sawConnectedOnce) {
+        this.setStatus(
+          'reconnecting',
+          'Lost connection to Firebase Realtime Database. Reconnecting...'
+        );
+        this.armWatchdog(
+          RTDB_RECONNECT_TIMEOUT_MS,
+          'Could not reconnect to Firebase Realtime Database.'
+        );
+      }
+    });
+
+    return true;
+  }
+
+  public disconnect(): void {
+    this.clearWatchdog();
+    this.cleanupRoomSubscriptions();
+    this.unsubConnected?.();
+    this.unsubConnected = null;
+    this.unsubOffset?.();
+    this.unsubOffset = null;
+    this.rtdbConnected = false;
+    this.activeRoomCode = null;
+    this.rawMeta = null;
+    this.rawPlayers = {};
+    this.currentRoom = null;
+    this.spawns = {};
+    this.remoteStates.clear();
+    this.setStatus('disconnected', null);
+  }
+
+  public setProfile(displayName: string, firebaseUid: string | null = null): void {
+    const clean = sanitizeDisplayName(displayName, this.desiredDisplayName);
+    this.desiredDisplayName = clean;
+    if (firebaseUid) {
+      this.authUid = firebaseUid;
+    } else {
+      saveNicknameLocally(clean);
+    }
+
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    if (rtdb && this.activeRoomCode && uid && this.rawPlayers[uid]) {
+      void update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+        displayName: clean,
+        lastSeen: serverTimestamp(),
+      }).catch(() => {});
+    }
+  }
+
+  private async ensureReady(): Promise<string> {
+    const ok = await this.connect();
+    const uid = this.getLocalPlayerId();
+    if (!ok || !uid) {
+      throw new Error(
+        'Firebase Realtime Database or Authentication is not ready. Check connection and Firebase Console settings.'
+      );
+    }
+    return uid;
+  }
+
+  private buildRoomSnapshot(): RoomStateSnapshot | null {
+    if (!this.rawMeta) return null;
+    const m = this.rawMeta;
+    const players: RoomPlayerSnapshot[] = Object.values(this.rawPlayers)
+      .sort((a, b) => a.slotIndex - b.slotIndex)
+      .map((p) => ({
+        playerId: p.uid,
+        displayName: sanitizeDisplayName(p.displayName, 'Driver'),
+        isHost: p.uid === m.hostUid,
+        isReady: p.uid === m.hostUid ? true : Boolean(p.ready),
+        connected: Boolean(p.connected),
+        slotIndex: p.slotIndex,
+        pingMs: 0,
+        joinedAt: p.joinedAt ?? m.createdAt,
+        raceStatus: p.raceStatus ?? 'grid',
+        finishTimeSec: p.finishTimeSec ?? null,
+        customization: {
+          carId: p.carId,
+          colorId: p.colorId ?? 'crimson',
+          plateCode: sanitizePlateCode(p.plateCode, 'B AA 0101'),
+        },
+      }));
+
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      roomCode: m.roomCode,
+      runId: m.runId,
+      phase: mapRtdbStatusToPhase(m.status),
+      hostId: m.hostUid,
+      hasPassword: Boolean(m.hasPassword),
+      settings: {
+        roomName: sanitizeRoomName(m.roomName, `${m.roomCode} Room`),
+        isPublic: m.isPublic !== false,
+        maxPlayers: Math.max(MP_MIN_PLAYERS, Math.min(MP_MAX_PLAYERS, m.maxPlayers || MP_DEFAULT_MAX_PLAYERS)),
+        gameMode: m.gameMode === 'stage_race' ? 'stage_race' : 'free_roam',
+        mapId: m.eventId,
+        timeOfDay: m.timeOfDay ?? 'morning',
+        weather: m.weather ?? 'clear',
+        collisionsEnabled: Boolean(m.collisionsEnabled),
+        trafficEnabled: false,
+      },
+      players,
+      countdownStartAtMs: m.countdownStartAt ?? null,
+      raceStartAtMs: m.raceStartAt ?? null,
+      serverNowMs: this.getEstimatedServerNow(),
+      createdAtMs: m.createdAt,
+    };
+  }
+
+  private async syncPublicDirectoryEntry(snapshot: RoomStateSnapshot): Promise<void> {
+    const rtdb = getFirebaseRtdb();
+    if (!rtdb) return;
+    const pubRef = ref(rtdb, `publicRooms/${snapshot.roomCode}`);
+    if (!snapshot.settings.isPublic || snapshot.phase === 'closed') {
+      await remove(pubRef).catch(() => {});
+      return;
+    }
+    const hostPlayer =
+      snapshot.players.find((p) => p.playerId === snapshot.hostId) ??
+      snapshot.players[0];
+    const entry: RtdbPublicRoomRecord = {
+      roomCode: snapshot.roomCode,
+      roomName: snapshot.settings.roomName,
+      hostUid: snapshot.hostId,
+      hostName: hostPlayer?.displayName ?? 'Driver',
+      gameMode: snapshot.settings.gameMode,
+      mapId: snapshot.settings.mapId,
+      playerCount: snapshot.players.filter((p) => p.connected).length,
+      maxPlayers: snapshot.settings.maxPlayers,
+      phase: snapshot.phase,
+      hasPassword: snapshot.hasPassword,
+      timeOfDay: snapshot.settings.timeOfDay,
+      weather: snapshot.settings.weather,
+      updatedAt: this.getEstimatedServerNow(),
+    };
+    await set(pubRef, entry).catch(() => {});
+  }
+
+  private recomputeAndEmitRoomState(): void {
+    const snapshot = this.buildRoomSnapshot();
+    this.currentRoom = snapshot;
+    if (!snapshot) {
+      this.callbacks.onRoomChange?.(null);
+      return;
+    }
+
+    this.spawns = this.spawnManager.assignSpawns(
+      snapshot.settings.mapId,
+      snapshot.settings.gameMode,
+      snapshot.players
+    );
+
+    // Deterministic pre-race host transfer if host disconnects
+    const uid = this.getLocalPlayerId();
+    const hostRec = this.rawPlayers[snapshot.hostId];
+    if (
+      uid &&
+      snapshot.phase === 'lobby' &&
+      (!hostRec || !hostRec.connected)
+    ) {
+      const nextHost = snapshot.players
+        .filter((p) => p.connected && p.playerId !== snapshot.hostId)
+        .sort((a, b) => a.slotIndex - b.slotIndex)[0];
+      if (nextHost && nextHost.playerId === uid) {
+        const rtdb = getFirebaseRtdb();
+        if (rtdb) {
+          void runTransaction(
+            ref(rtdb, `lobbies/${snapshot.roomCode}/meta/hostUid`),
+            (curr) => (curr === snapshot.hostId ? uid : undefined)
+          ).catch(() => {});
+        }
+      }
+    }
+
+    this.callbacks.onRoomChange?.(snapshot);
+
+    if (
+      (snapshot.phase === 'countdown' || snapshot.phase === 'active') &&
+      this.launchedRunId !== snapshot.runId
+    ) {
+      this.launchedRunId = snapshot.runId;
+      this.interpolation.clear();
+      this.remoteStates.clear();
+      this.spawnProtectionUntilMs = Date.now() + MP_SPAWN_PROTECTION_MS;
+      this.callbacks.onSessionLaunch?.({
+        room: snapshot,
+        spawns: this.spawns,
+        spawnProtectionUntilMs: this.spawnProtectionUntilMs,
+        immediateActive: snapshot.phase === 'active',
+      });
+    } else if (snapshot.phase === 'lobby' && this.launchedRunId !== null) {
+      this.launchedRunId = null;
+      this.remoteStates.clear();
+      this.interpolation.clear();
+    }
+
+    if (
+      snapshot.settings.gameMode === 'stage_race' &&
+      (snapshot.phase === 'active' || snapshot.phase === 'results')
+    ) {
+      const standings = computeRaceStandings(snapshot.players, this.remoteStates);
+      this.callbacks.onStandingsUpdate?.(standings);
+      if (snapshot.phase === 'results') {
+        this.callbacks.onRaceFinished?.(standings);
+      }
+    }
+  }
+
+  private async registerPresence(roomCode: string, uid: string): Promise<void> {
+    const rtdb = getFirebaseRtdb();
+    if (!rtdb) return;
+    const playerRef = ref(rtdb, `lobbies/${roomCode}/players/${uid}`);
+    try {
+      await onDisconnect(playerRef).update({
+        connected: false,
+        lastSeen: serverTimestamp(),
+      });
+      await update(playerRef, {
+        connected: true,
+        sessionId: this.sessionId,
+        lastSeen: serverTimestamp(),
+      });
+    } catch {
+      // ignore transient presence errors
+    }
+  }
+
+  private subscribeToRoom(roomCode: string, uid: string): void {
+    const rtdb = getFirebaseRtdb();
+    if (!rtdb) return;
+
+    this.cleanupRoomSubscriptions();
+    this.activeRoomCode = roomCode;
+
+    this.presenceTimer = setInterval(() => {
+      if (!this.rtdbConnected || !this.activeRoomCode || !this.authUid) return;
+      void update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${this.authUid}`), {
+        lastSeen: serverTimestamp(),
+        connected: true,
+      }).catch(() => {});
+    }, 20_000);
+
+    const metaRef = ref(rtdb, `lobbies/${roomCode}/meta`);
+    this.roomUnsubs.push(
+      onValue(
+        metaRef,
+        (snap) => {
+          if (!snap.exists()) {
+            this.handleForcedRoomExit('Room was closed by the host.');
+            return;
+          }
+          const meta = snap.val() as RtdbRoomMetaRecord;
+          if (meta.status === 'closed') {
+            this.handleForcedRoomExit('Room has closed.');
+            return;
+          }
+          this.rawMeta = meta;
+          this.recomputeAndEmitRoomState();
+        },
+        (err) => {
+          this.callbacks.onError?.(normalizeRtdbError(err));
+        }
+      )
+    );
+
+    const playersRef = ref(rtdb, `lobbies/${roomCode}/players`);
+    this.roomUnsubs.push(
+      onValue(
+        playersRef,
+        (snap) => {
+          const players = (snap.val() as Record<string, RtdbRoomPlayerRecord> | null) ?? {};
+          const me = players[uid];
+          if (!me) {
+            this.handleForcedRoomExit('You are no longer in this room.');
+            return;
+          }
+          if (me.sessionId && me.sessionId !== this.sessionId) {
+            this.handleForcedRoomExit('Session moved to another tab or device.');
+            return;
+          }
+
+          for (const [pid, rec] of Object.entries(players)) {
+            if (pid === uid) continue;
+            const prevHl = this.remoteHeadlights.get(pid);
+            const nextHl = Boolean(rec.headlightsOn);
+            if (prevHl !== undefined && prevHl !== nextHl) {
+              this.callbacks.onRemoteHeadlights?.(pid, nextHl);
+            }
+            this.remoteHeadlights.set(pid, nextHl);
+          }
+
+          this.rawPlayers = players;
+          this.recomputeAndEmitRoomState();
+        },
+        (err) => {
+          this.callbacks.onError?.(normalizeRtdbError(err));
+        }
+      )
+    );
+
+    const kickedRef = ref(rtdb, `lobbies/${roomCode}/kicked/${uid}`);
+    this.roomUnsubs.push(
+      onValue(kickedRef, (snap) => {
+        if (snap.val() === true) {
+          this.handleForcedRoomExit('You were removed from the room by the host.');
+        }
+      })
+    );
+
+    const telemetryRef = ref(rtdb, `lobbies/${roomCode}/telemetry`);
+    const ingestTelemetrySnap = (val: RtdbTelemetryRecord | null) => {
+      if (!val || !val.uid || val.uid === uid) return;
+      const packet: VehicleStatePacket = {
+        playerId: val.uid,
+        seq: val.seq ?? 0,
+        clientTimeMs: val.updatedAt,
+        serverTimeMs: val.updatedAt,
+        x: val.x,
+        y: val.y,
+        z: val.z,
+        vx: val.vx ?? 0,
+        vy: val.vy ?? 0,
+        vz: val.vz ?? 0,
+        yaw: val.yaw,
+        pitch: val.pitch ?? 0,
+        roll: val.roll ?? 0,
+        steerAngle: val.steerAngle ?? 0,
+        speed: val.speed,
+        wheelSpin: val.wheelSpin ?? 0,
+        gear: val.gear ?? 1,
+        rpm: val.rpm ?? 1000,
+        drifting: Boolean(val.drifting),
+        driftScore: val.driftScore ?? 0,
+        braking: Boolean(val.braking),
+        reversing: Boolean(val.reversing),
+        headlightsOn: Boolean(val.headlightsOn),
+        nitroActive: Boolean(val.nitroActive),
+        nitroStage: val.nitroStage ?? 0,
+        segmentId: val.segmentId ?? (this.rawMeta?.eventId ?? 'ridge_road'),
+        currentS: val.currentS,
+        checkpointIndex: val.checkpointIndex ?? 0,
+        finished: Boolean(val.finished),
+        finishTimeSec: val.finishTimeSec ?? null,
+        raceStatus: val.raceStatus,
+        wasRecovery: Boolean(val.wasRecovery),
+      };
+      this.remoteStates.set(val.uid, packet);
+      this.interpolation.pushSnapshot(packet);
+    };
+
+    this.roomUnsubs.push(
+      onChildAdded(telemetryRef, (snap) =>
+        ingestTelemetrySnap(snap.val() as RtdbTelemetryRecord | null)
+      )
+    );
+    this.roomUnsubs.push(
+      onChildChanged(telemetryRef, (snap) =>
+        ingestTelemetrySnap(snap.val() as RtdbTelemetryRecord | null)
+      )
+    );
+    this.roomUnsubs.push(
+      onChildRemoved(telemetryRef, (snap) => {
+        if (snap.key) {
+          this.remoteStates.delete(snap.key);
+          this.interpolation.removePlayer(snap.key);
+        }
+      })
+    );
+
+    const hornsRef = ref(rtdb, `lobbies/${roomCode}/horns`);
+    const ingestHornSnap = (uidKey: string | null, val: { active?: boolean } | null) => {
+      if (!uidKey || uidKey === uid || !val) return;
+      const active = Boolean(val.active);
+      if (this.remoteHorns.get(uidKey) !== active) {
+        this.remoteHorns.set(uidKey, active);
+        this.callbacks.onRemoteHorn?.(uidKey, active);
+      }
+    };
+    this.roomUnsubs.push(
+      onChildAdded(hornsRef, (snap) => ingestHornSnap(snap.key, snap.val()))
+    );
+    this.roomUnsubs.push(
+      onChildChanged(hornsRef, (snap) => ingestHornSnap(snap.key, snap.val()))
+    );
+  }
+
+  private handleForcedRoomExit(reason: string): void {
+    this.cleanupRoomSubscriptions();
+    this.activeRoomCode = null;
+    this.rawMeta = null;
+    this.rawPlayers = {};
+    this.currentRoom = null;
+    this.spawns = {};
+    this.launchedRunId = null;
+    this.remoteStates.clear();
+    this.interpolation.clear();
+    this.callbacks.onRoomChange?.(null);
+    this.callbacks.onKicked?.(reason);
+  }
+
+  private cleanupRoomSubscriptions(): void {
+    for (const unsub of this.roomUnsubs) {
+      unsub();
+    }
+    this.roomUnsubs = [];
+    if (this.presenceTimer) {
+      clearInterval(this.presenceTimer);
+      this.presenceTimer = null;
+    }
+    if (this.countdownTimer) {
+      clearTimeout(this.countdownTimer);
+      this.countdownTimer = null;
+    }
+  }
+
+  public async refreshRooms(): Promise<PublicRoomSummary[]> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      if (!rtdb) return [];
+      await this.ensureReady();
+      const q = query(
+        ref(rtdb, 'publicRooms'),
+        orderByChild('updatedAt'),
+        limitToLast(20)
+      );
+      const snap = await get(q);
+      const now = this.getEstimatedServerNow();
+      const raw = (snap.val() as Record<string, RtdbPublicRoomRecord> | null) ?? {};
+      const list: PublicRoomSummary[] = [];
+      for (const item of Object.values(raw)) {
+        if (!item || item.phase === 'closed') continue;
+        if (now - (item.updatedAt ?? 0) > RTDB_ROOM_STALE_MS) continue;
+        list.push({
+          roomCode: item.roomCode,
+          roomName: item.roomName,
+          hostName: item.hostName,
+          gameMode: item.gameMode,
+          mapId: item.mapId,
+          playerCount: Math.max(1, item.playerCount),
+          maxPlayers: item.maxPlayers,
+          phase: item.phase,
+          hasPassword: Boolean(item.hasPassword),
+          timeOfDay: item.timeOfDay,
+          weather: item.weather,
+        });
+      }
+      list.sort((a, b) => a.playerCount - b.playerCount);
+      this.callbacks.onPublicRoomsChange?.(list);
+      return list;
+    } catch (err) {
+      this.callbacks.onError?.(normalizeRtdbError(err));
+      return [];
+    }
+  }
+
+  public async createRoom(
+    payload: CreateRoomPayload
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const uid = await this.ensureReady();
+      const rtdb = getFirebaseRtdb()!;
+      if (this.activeRoomCode) {
+        await this.leaveRoom();
+      }
+
+      const displayName = sanitizeDisplayName(
+        payload.displayName ?? this.desiredDisplayName,
+        this.desiredDisplayName
+      );
+      this.desiredDisplayName = displayName;
+      const custom = sanitizeCustomization(payload.customization, 0);
+      const maxPlayers = Math.max(
+        MP_MIN_PLAYERS,
+        Math.min(MP_MAX_PLAYERS, payload.settings?.maxPlayers ?? MP_DEFAULT_MAX_PLAYERS)
+      );
+      const gameMode: GameModeId =
+        payload.settings?.gameMode === 'stage_race' ? 'stage_race' : 'free_roam';
+      const eventId: EventId =
+        payload.settings?.mapId === 'after_the_rain' ||
+        payload.settings?.mapId === 'wind_valley'
+          ? payload.settings.mapId
+          : 'ridge_road';
+      const timeOfDay: TimeOfDayId = payload.settings?.timeOfDay ?? 'morning';
+      const weather: WeatherModeId = payload.settings?.weather ?? 'clear';
+      const isPublic = payload.settings?.isPublic !== false;
+      const roomName = sanitizeRoomName(
+        payload.settings?.roomName,
+        `${displayName.slice(0, 14)}'s Drift Room`
+      );
+      const rawPw = payload.password?.trim() ?? '';
+      const hasPassword = rawPw.length > 0;
+      const passwordDigest = hasPassword
+        ? await hashPasswordWithSalt(rawPw)
+        : undefined;
+
+      this.sessionId = createSessionId();
+
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const roomCode = generateMpRoomCode();
+        const metaSnap = await get(ref(rtdb, `lobbies/${roomCode}/meta`));
+        const existing = metaSnap.val() as RtdbRoomMetaRecord | null;
+        if (
+          existing &&
+          existing.status !== 'closed' &&
+          this.getEstimatedServerNow() - existing.updatedAt < RTDB_ROOM_STALE_MS
+        ) {
+          continue;
+        }
+
+        const now = this.getEstimatedServerNow();
+        const meta: RtdbRoomMetaRecord = {
+          roomCode,
+          roomName,
+          isPublic,
+          hostUid: uid,
+          gameMode,
+          eventId,
+          difficulty: 'medium',
+          timeOfDay,
+          weather,
+          collisionsEnabled: false,
+          maxPlayers,
+          hasPassword,
+          ...(passwordDigest ? { passwordDigest } : {}),
+          status: 'waiting',
+          runId: `rtdb_${roomCode}_${now}`,
+          countdownStartAt: null,
+          raceStartAt: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const hostPlayer: RtdbRoomPlayerRecord = {
+          uid,
+          displayName,
+          carId: custom.carId,
+          colorId: custom.colorId,
+          plateCode: custom.plateCode,
+          slotIndex: 0,
+          ready: true,
+          connected: true,
+          joinedAt: now,
+          lastSeen: now,
+          sessionId: this.sessionId,
+          raceStatus: 'grid',
+          finishTimeSec: null,
+          headlightsOn: false,
+        };
+
+        await set(ref(rtdb, `lobbies/${roomCode}`), {
+          meta,
+          slots: { '0': uid },
+          players: { [uid]: hostPlayer },
+        });
+
+        this.rawMeta = meta;
+        this.rawPlayers = { [uid]: hostPlayer };
+        const snapshot = this.buildRoomSnapshot()!;
+        this.currentRoom = snapshot;
+        await this.syncPublicDirectoryEntry(snapshot);
+        await this.registerPresence(roomCode, uid);
+        this.subscribeToRoom(roomCode, uid);
+        this.callbacks.onRoomChange?.(snapshot);
+        void this.refreshRooms();
+        return { ok: true, data: { room: snapshot } };
+      }
+
+      return { ok: false, error: 'Could not allocate a unique room code.' };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async joinRoom(
+    payload: JoinRoomPayload
+  ): Promise<AckResult<{ room: RoomStateSnapshot; spawn?: PlayerSpawnPoint }>> {
+    try {
+      const uid = await this.ensureReady();
+      const rtdb = getFirebaseRtdb()!;
+
+      const check = validateMpRoomCode(payload.roomCode);
+      if (!check.valid) {
+        return { ok: false, error: check.error ?? 'Invalid 6-character room code.' };
+      }
+      const roomCode = normalizeMpRoomCode(check.code);
+      if (this.activeRoomCode && this.activeRoomCode !== roomCode) {
+        await this.leaveRoom();
+      }
+
+      const lobbySnap = await get(ref(rtdb, `lobbies/${roomCode}`));
+      if (!lobbySnap.exists()) {
+        return { ok: false, error: `Room #${roomCode} was not found.` };
+      }
+
+      const raw = lobbySnap.val() as {
+        meta?: RtdbRoomMetaRecord;
+        players?: Record<string, RtdbRoomPlayerRecord>;
+        slots?: Record<string, string>;
+        kicked?: Record<string, boolean>;
+      };
+      const meta = raw.meta;
+      const players = raw.players ?? {};
+      const slots = raw.slots ?? {};
+      const kicked = raw.kicked ?? {};
+
+      if (!meta || meta.status === 'closed') {
+        return { ok: false, error: `Room #${roomCode} is closed.` };
+      }
+      if (kicked[uid]) {
+        return { ok: false, error: 'You were removed from this room by the host.' };
+      }
+
+      if (meta.hasPassword && meta.passwordDigest && !players[uid]) {
+        const entered = (payload.password ?? '').trim();
+        if (!entered) {
+          return { ok: false, error: 'This room requires a password.' };
+        }
+        const okPw = await verifyPasswordDigest(entered, meta.passwordDigest);
+        if (!okPw) {
+          return { ok: false, error: 'Incorrect room password.' };
+        }
+      }
+
+      const displayName = sanitizeDisplayName(
+        payload.displayName ?? this.desiredDisplayName,
+        this.desiredDisplayName
+      );
+      this.desiredDisplayName = displayName;
+      this.sessionId = createSessionId();
+
+      const existing = players[uid];
+      const custom = sanitizeCustomization(
+        payload.customization,
+        existing?.slotIndex ?? Object.keys(players).length
+      );
+      const now = this.getEstimatedServerNow();
+
+      let playerRec: RtdbRoomPlayerRecord;
+      if (existing) {
+        playerRec = {
+          ...existing,
+          displayName,
+          carId: custom.carId,
+          colorId: custom.colorId,
+          plateCode: custom.plateCode,
+          connected: true,
+          sessionId: this.sessionId,
+          lastSeen: now,
+        };
+        await update(ref(rtdb, `lobbies/${roomCode}/players/${uid}`), {
+          displayName,
+          carId: custom.carId,
+          colorId: custom.colorId,
+          plateCode: custom.plateCode,
+          connected: true,
+          sessionId: this.sessionId,
+          lastSeen: serverTimestamp(),
+        });
+      } else {
+        const canDropInFreeRoam =
+          meta.status === 'racing' && meta.gameMode === 'free_roam';
+        if (meta.status !== 'waiting' && !canDropInFreeRoam) {
+          return {
+            ok: false,
+            error: 'This Stage Race has already started. Try another room or Free Roam.',
+          };
+        }
+
+        let claimedSlot: number | null = null;
+        for (let idx = 0; idx < meta.maxPlayers; idx++) {
+          if (slots[String(idx)] !== undefined && slots[String(idx)] !== null) {
+            continue;
+          }
+          const slotRef = ref(rtdb, `lobbies/${roomCode}/slots/${idx}`);
+          const tx = await runTransaction(slotRef, (curr) =>
+            curr === null || curr === undefined ? uid : undefined
+          );
+          if (tx.committed && tx.snapshot.val() === uid) {
+            claimedSlot = idx;
+            break;
+          }
+        }
+
+        if (claimedSlot === null) {
+          return {
+            ok: false,
+            error: `Room #${roomCode} is full (${meta.maxPlayers}/${meta.maxPlayers}).`,
+          };
+        }
+
+        playerRec = {
+          uid,
+          displayName,
+          carId: custom.carId,
+          colorId: custom.colorId,
+          plateCode: custom.plateCode,
+          slotIndex: claimedSlot,
+          ready: false,
+          connected: true,
+          joinedAt: now,
+          lastSeen: now,
+          sessionId: this.sessionId,
+          raceStatus: meta.status === 'racing' ? 'racing' : 'grid',
+          finishTimeSec: null,
+          headlightsOn: false,
+        };
+
+        try {
+          await set(ref(rtdb, `lobbies/${roomCode}/players/${uid}`), playerRec);
+        } catch (err) {
+          await remove(ref(rtdb, `lobbies/${roomCode}/slots/${claimedSlot}`)).catch(
+            () => {}
+          );
+          throw err;
+        }
+      }
+
+      this.rawMeta = meta;
+      this.rawPlayers = { ...players, [uid]: playerRec };
+      const snapshot = this.buildRoomSnapshot()!;
+      this.currentRoom = snapshot;
+      this.spawns = this.spawnManager.assignSpawns(
+        snapshot.settings.mapId,
+        snapshot.settings.gameMode,
+        snapshot.players
+      );
+      await this.syncPublicDirectoryEntry(snapshot);
+      await this.registerPresence(roomCode, uid);
+      this.subscribeToRoom(roomCode, uid);
+      this.callbacks.onRoomChange?.(snapshot);
+
+      const mySpawn = this.spawns[uid];
+      if (snapshot.phase === 'active' && mySpawn) {
+        this.launchedRunId = snapshot.runId;
+        this.spawnProtectionUntilMs = Date.now() + MP_SPAWN_PROTECTION_MS;
+        this.callbacks.onSessionLaunch?.({
+          room: snapshot,
+          spawns: this.spawns,
+          spawnProtectionUntilMs: this.spawnProtectionUntilMs,
+          immediateActive: true,
+        });
+      }
+
+      return { ok: true, data: { room: snapshot, spawn: mySpawn } };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async quickPlay(
+    payload: QuickPlayPayload
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    const rooms = await this.refreshRooms();
+    const candidate = rooms.find(
+      (r) =>
+        !r.hasPassword &&
+        r.playerCount < r.maxPlayers &&
+        r.gameMode === payload.gameMode &&
+        (r.phase === 'lobby' ||
+          (payload.gameMode === 'free_roam' && r.phase === 'active'))
+    );
+    if (candidate) {
+      const joined = await this.joinRoom({
+        roomCode: candidate.roomCode,
+        displayName: payload.displayName,
+        customization: payload.customization,
+      });
+      if (joined.ok && joined.data) {
+        return { ok: true, data: { room: joined.data.room } };
+      }
+    }
+    return this.createRoom({
+      displayName: payload.displayName,
+      customization: payload.customization,
+      settings: {
+        gameMode: payload.gameMode,
+        mapId: payload.mapId ?? 'ridge_road',
+        isPublic: true,
+        collisionsEnabled: false,
+      },
+    });
+  }
+
+  public async leaveRoom(): Promise<void> {
+    const rtdb = getFirebaseRtdb();
+    const roomCode = this.activeRoomCode;
+    const uid = this.getLocalPlayerId();
+    const meta = this.rawMeta;
+    const players = { ...this.rawPlayers };
+
+    this.cleanupRoomSubscriptions();
+    this.activeRoomCode = null;
+    this.rawMeta = null;
+    this.rawPlayers = {};
+    this.currentRoom = null;
+    this.spawns = {};
+    this.launchedRunId = null;
+    this.remoteStates.clear();
+    this.interpolation.clear();
+    this.callbacks.onRoomChange?.(null);
+
+    if (!rtdb || !roomCode || !uid) return;
+    try {
+      await onDisconnect(ref(rtdb, `lobbies/${roomCode}/players/${uid}`))
+        .cancel()
+        .catch(() => {});
+      const me = players[uid];
+      const remaining = Object.values(players).filter(
+        (p) => p.uid !== uid && p.connected
+      );
+      if (remaining.length === 0) {
+        await remove(ref(rtdb, `publicRooms/${roomCode}`)).catch(() => {});
+        if (meta?.hostUid === uid) {
+          await remove(ref(rtdb, `lobbies/${roomCode}`)).catch(() => {});
+          return;
+        }
+      }
+
+      if (meta?.hostUid === uid && remaining.length > 0) {
+        const nextHost = remaining.sort((a, b) => a.slotIndex - b.slotIndex)[0];
+        await update(ref(rtdb, `lobbies/${roomCode}/meta`), {
+          hostUid: nextHost.uid,
+          updatedAt: this.getEstimatedServerNow(),
+        }).catch(() => {});
+      }
+
+      if (me) {
+        await remove(ref(rtdb, `lobbies/${roomCode}/telemetry/${uid}`)).catch(() => {});
+        await remove(ref(rtdb, `lobbies/${roomCode}/horns/${uid}`)).catch(() => {});
+        await remove(ref(rtdb, `lobbies/${roomCode}/players/${uid}`)).catch(() => {});
+        await remove(ref(rtdb, `lobbies/${roomCode}/slots/${me.slotIndex}`)).catch(
+          () => {}
+        );
+      }
+
+      if (meta?.isPublic && remaining.length > 0) {
+        const nextHost =
+          meta.hostUid === uid
+            ? remaining.sort((a, b) => a.slotIndex - b.slotIndex)[0]
+            : players[meta.hostUid] ?? remaining[0];
+        await update(ref(rtdb, `publicRooms/${roomCode}`), {
+          hostUid: nextHost.uid,
+          hostName: nextHost.displayName,
+          playerCount: remaining.length,
+          updatedAt: this.getEstimatedServerNow(),
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore network cleanup failure
+    }
+  }
+
+  public async setReady(
+    ready: boolean
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+        ready: Boolean(ready),
+        lastSeen: serverTimestamp(),
+      });
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async updateSettings(
+    settings: Partial<RoomSettings>
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !this.rawMeta || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      if (this.rawMeta.hostUid !== uid) {
+        return { ok: false, error: 'Only the room host can change session settings.' };
+      }
+      const patch: Record<string, unknown> = {
+        updatedAt: this.getEstimatedServerNow(),
+      };
+      if (settings.roomName !== undefined) {
+        patch.roomName = sanitizeRoomName(settings.roomName, this.rawMeta.roomName ?? 'Drift Room');
+      }
+      if (settings.isPublic !== undefined) patch.isPublic = Boolean(settings.isPublic);
+      if (settings.gameMode !== undefined) {
+        patch.gameMode = settings.gameMode === 'stage_race' ? 'stage_race' : 'free_roam';
+      }
+      if (settings.mapId !== undefined) patch.eventId = settings.mapId;
+      if (settings.timeOfDay !== undefined) patch.timeOfDay = settings.timeOfDay;
+      if (settings.weather !== undefined) patch.weather = settings.weather;
+      if (settings.maxPlayers !== undefined) {
+        patch.maxPlayers = Math.max(MP_MIN_PLAYERS, Math.min(MP_MAX_PLAYERS, settings.maxPlayers));
+      }
+      // Keep RTDB free of authoritative collision disputes; preserve explicit setting if requested
+      if (settings.collisionsEnabled !== undefined) {
+        patch.collisionsEnabled = Boolean(settings.collisionsEnabled);
+      }
+
+      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/meta`), patch);
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async updateCustomization(
+    customization: Partial<VehicleCustomization>
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      const cur = this.rawPlayers[uid];
+      const merged = sanitizeCustomization(
+        {
+          carId: customization.carId ?? cur?.carId,
+          colorId: customization.colorId ?? cur?.colorId,
+          plateCode: customization.plateCode ?? cur?.plateCode,
+        },
+        cur?.slotIndex ?? 0
+      );
+      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+        carId: merged.carId,
+        colorId: merged.colorId,
+        plateCode: merged.plateCode,
+        lastSeen: serverTimestamp(),
+      });
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async kickPlayer(targetPlayerId: string): Promise<AckResult> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !this.rawMeta || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      if (this.rawMeta.hostUid !== uid) {
+        return { ok: false, error: 'Only the room host can kick players.' };
+      }
+      if (targetPlayerId === uid) {
+        return { ok: false, error: 'Cannot kick yourself.' };
+      }
+      const target = this.rawPlayers[targetPlayerId];
+      await set(
+        ref(rtdb, `lobbies/${this.activeRoomCode}/kicked/${targetPlayerId}`),
+        true
+      );
+      await remove(ref(rtdb, `lobbies/${this.activeRoomCode}/telemetry/${targetPlayerId}`)).catch(() => {});
+      await remove(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${targetPlayerId}`));
+      if (target) {
+        await remove(
+          ref(rtdb, `lobbies/${this.activeRoomCode}/slots/${target.slotIndex}`)
+        ).catch(() => {});
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async startSession(): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !this.rawMeta || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      if (this.rawMeta.hostUid !== uid) {
+        return { ok: false, error: 'Only the room host can launch the session.' };
+      }
+      const isStageRace = this.rawMeta.gameMode === 'stage_race';
+      if (isStageRace) {
+        const unready = Object.values(this.rawPlayers).filter(
+          (p) => p.connected && p.uid !== uid && !p.ready
+        );
+        if (unready.length > 0) {
+          return {
+            ok: false,
+            error: `Waiting for ${unready.length} driver(s) to mark Ready.`,
+          };
+        }
+      }
+
+      const now = this.getEstimatedServerNow();
+      const runId = `rtdb_${this.activeRoomCode}_${now}`;
+      const roomCode = this.activeRoomCode;
+      const updates: Record<string, unknown> = {
+        [`lobbies/${roomCode}/meta/status`]: isStageRace ? 'countdown' : 'racing',
+        [`lobbies/${roomCode}/meta/runId`]: runId,
+        [`lobbies/${roomCode}/meta/countdownStartAt`]: isStageRace ? now : null,
+        [`lobbies/${roomCode}/meta/raceStartAt`]: isStageRace ? now + 3400 : now,
+        [`lobbies/${roomCode}/meta/updatedAt`]: now,
+      };
+      for (const p of Object.values(this.rawPlayers)) {
+        updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = isStageRace
+          ? 'grid'
+          : 'racing';
+        updates[`lobbies/${roomCode}/players/${p.uid}/finishTimeSec`] = null;
+      }
+      await update(ref(rtdb), updates);
+
+      if (this.rawMeta.isPublic) {
+        await update(ref(rtdb, `publicRooms/${roomCode}`), {
+          phase: isStageRace ? 'countdown' : 'active',
+          updatedAt: now,
+        }).catch(() => {});
+      }
+
+      if (isStageRace) {
+        this.countdownTimer = setTimeout(() => {
+          if (this.activeRoomCode !== roomCode) return;
+          const activeNow = this.getEstimatedServerNow();
+          const goUpdates: Record<string, unknown> = {
+            [`lobbies/${roomCode}/meta/status`]: 'racing',
+            [`lobbies/${roomCode}/meta/updatedAt`]: activeNow,
+          };
+          for (const p of Object.values(this.rawPlayers)) {
+            goUpdates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = 'racing';
+          }
+          void update(ref(rtdb), goUpdates).catch(() => {});
+          if (this.rawMeta?.isPublic) {
+            void update(ref(rtdb, `publicRooms/${roomCode}`), {
+              phase: 'active',
+              updatedAt: activeNow,
+            }).catch(() => {});
+          }
+        }, 3200);
+      }
+
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async resetToLobby(): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !this.rawMeta || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      if (this.rawMeta.hostUid !== uid) {
+        return { ok: false, error: 'Only the host can return the room to lobby.' };
+      }
+      const roomCode = this.activeRoomCode;
+      const now = this.getEstimatedServerNow();
+      const updates: Record<string, unknown> = {
+        [`lobbies/${roomCode}/meta/status`]: 'waiting',
+        [`lobbies/${roomCode}/meta/countdownStartAt`]: null,
+        [`lobbies/${roomCode}/meta/raceStartAt`]: null,
+        [`lobbies/${roomCode}/meta/updatedAt`]: now,
+        [`lobbies/${roomCode}/telemetry`]: null,
+      };
+      for (const p of Object.values(this.rawPlayers)) {
+        updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = 'grid';
+        updates[`lobbies/${roomCode}/players/${p.uid}/finishTimeSec`] = null;
+        updates[`lobbies/${roomCode}/players/${p.uid}/ready`] = p.uid === uid;
+      }
+      await update(ref(rtdb), updates);
+      if (this.rawMeta.isPublic) {
+        await update(ref(rtdb, `publicRooms/${roomCode}`), {
+          phase: mapPhaseToRtdbStatus('lobby') === 'waiting' ? 'lobby' : 'lobby',
+          updatedAt: now,
+        }).catch(() => {});
+      }
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public emitLocalTelemetry(
+    _dtSec: number,
+    input: LocalTelemetryInput,
+    force = false
+  ): void {
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    if (!rtdb || !this.rtdbConnected || !this.activeRoomCode || !uid) return;
+
+    const now = this.getEstimatedServerNow();
+    if (!force && !input.wasRecovery && now - this.lastTelemetrySentMs < RTDB_TELEMETRY_INTERVAL_MS) {
+      return;
+    }
+
+    const { car } = input;
+    const braking = car.brake > 0.1 || car.handbrake > 0.1;
+    const changed =
+      force ||
+      Boolean(input.wasRecovery) ||
+      Math.abs(car.x - this.lastSentX) >= 0.04 ||
+      Math.abs(car.y - this.lastSentY) >= 0.04 ||
+      Math.abs(car.z - this.lastSentZ) >= 0.04 ||
+      Math.abs(car.yaw - this.lastSentYaw) >= 0.008 ||
+      braking !== this.lastSentBrake ||
+      car.nitroActive !== this.lastSentNitro ||
+      input.headlightsOn !== this.lastSentHeadlights ||
+      input.raceStatus !== this.lastSentStatus;
+
+    if (!changed && now - this.lastTelemetrySentMs < RTDB_KEEPALIVE_MS) {
+      return;
+    }
+
+    this.lastTelemetrySentMs = now;
+    this.lastSentX = car.x;
+    this.lastSentY = car.y;
+    this.lastSentZ = car.z;
+    this.lastSentYaw = car.yaw;
+    this.lastSentBrake = braking;
+    this.lastSentNitro = car.nitroActive;
+    this.lastSentHeadlights = input.headlightsOn;
+    this.lastSentStatus = input.raceStatus;
+    this.telemetrySeq += 1;
+
+    const payload: RtdbTelemetryRecord = {
+      uid,
+      seq: this.telemetrySeq,
+      x: Math.round(car.x * 100) / 100,
+      y: Math.round(car.y * 100) / 100,
+      z: Math.round(car.z * 100) / 100,
+      vx: Math.round(car.vx * 100) / 100,
+      vy: Math.round(car.vy * 100) / 100,
+      vz: Math.round(car.vz * 100) / 100,
+      yaw: Math.round(car.yaw * 1000) / 1000,
+      pitch: Math.round(car.pitch * 1000) / 1000,
+      roll: Math.round(car.roll * 1000) / 1000,
+      steerAngle: Math.round(car.steerAngle * 1000) / 1000,
+      speed: Math.round(car.speed * 100) / 100,
+      wheelSpin: Math.round(car.wheelSpinAngle * 100) / 100,
+      gear: car.gear,
+      rpm: Math.round(car.rpm),
+      drifting: input.drifting,
+      driftScore: Math.round(input.driftScore),
+      braking,
+      reversing: car.forwardSpeed < -0.5,
+      headlightsOn: input.headlightsOn,
+      nitroActive: car.nitroActive,
+      nitroStage: car.nitroStage,
+      segmentId: car.activeSegmentId,
+      currentS: Math.round(car.currentS * 100) / 100,
+      checkpointIndex: car.nextCheckpointIndex,
+      finished: car.finished,
+      finishTimeSec:
+        input.finishTimeSec !== null
+          ? Math.round(input.finishTimeSec * 1000) / 1000
+          : null,
+      raceStatus: input.raceStatus,
+      wasRecovery: Boolean(input.wasRecovery),
+      updatedAt: now,
+    };
+
+    void set(
+      ref(rtdb, `lobbies/${this.activeRoomCode}/telemetry/${uid}`),
+      payload
+    ).catch(() => {});
+  }
+
+  public sendHorn(active: boolean): void {
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    if (!rtdb || !this.rtdbConnected || !this.activeRoomCode || !uid) return;
+    void set(ref(rtdb, `lobbies/${this.activeRoomCode}/horns/${uid}`), {
+      active: Boolean(active),
+      updatedAt: this.getEstimatedServerNow(),
+    }).catch(() => {});
+  }
+
+  public sendHeadlights(on: boolean): void {
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    if (!rtdb || !this.rtdbConnected || !this.activeRoomCode || !uid) return;
+    void update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+      headlightsOn: Boolean(on),
+      lastSeen: serverTimestamp(),
+    }).catch(() => {});
+  }
+
+  public async submitRaceFinish(
+    finishTimeSec: number,
+    currentS: number,
+    _checkpointIndex: number
+  ): Promise<AckResult<{ standings: RaceStandingsItem[] }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !uid) {
+        return { ok: false, error: 'Not in an active room.' };
+      }
+      const cleanTime = Math.round(finishTimeSec * 1000) / 1000;
+      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+        raceStatus: 'finished',
+        finishTimeSec: cleanTime,
+        lastSeen: serverTimestamp(),
+      });
+      if (this.rawPlayers[uid]) {
+        this.rawPlayers[uid] = {
+          ...this.rawPlayers[uid],
+          raceStatus: 'finished',
+          finishTimeSec: cleanTime,
+        };
+      }
+      this.recomputeAndEmitRoomState();
+
+      // If all connected players finished, host marks room results
+      if (this.rawMeta && this.rawMeta.hostUid === uid) {
+        const activePlayers = Object.values(this.rawPlayers).filter(
+          (p) => p.connected
+        );
+        const allFinished =
+          activePlayers.length > 0 &&
+          activePlayers.every((p) => p.raceStatus === 'finished');
+        if (allFinished) {
+          await update(ref(rtdb, `lobbies/${this.activeRoomCode}/meta`), {
+            status: 'finished',
+            updatedAt: this.getEstimatedServerNow(),
+          }).catch(() => {});
+        }
+      }
+
+      const standings = this.currentRoom
+        ? computeRaceStandings(this.currentRoom.players, this.remoteStates)
+        : [];
+      return { ok: true, data: { standings } };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+}

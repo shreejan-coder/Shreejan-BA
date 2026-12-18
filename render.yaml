@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: drift-race-nepal-mp
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: NODE_ENV=production STANDALONE_MULTIPLAYER=true npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STANDALONE_MULTIPLAYER
+        value: "true"
+      - key: MULTIPLAYER_CORS_ORIGINS
+        value: https://shreejan-ba.vercel.app
+      - key: FIREBASE_PROJECT_ID
+        value: drift-race-nepal

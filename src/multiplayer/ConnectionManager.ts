@@ -1,4 +1,5 @@
 import { io, type Socket } from 'socket.io-client';
+import { getFirebaseAuth } from '../firebase/client';
 import type {
   ClientToServerEvents,
   ConnectionStatus,
@@ -20,6 +21,62 @@ export interface ConnectionManagerCallbacks {
 }
 
 const NICKNAME_STORAGE_KEY = 'drift_race_nepal_mp_nickname_v1';
+const MAX_RECONNECT_ATTEMPTS = 4;
+
+export function getConfiguredMultiplayerServerUrl(): string | null {
+  const env =
+    ((import.meta as unknown as { env?: Record<string, string | undefined> })
+      ?.env as Record<string, string | undefined> | undefined) ?? {};
+  const raw = (env.VITE_MULTIPLAYER_SERVER_URL ?? '').trim();
+  if (!raw) return null;
+  const normalized = raw
+    .replace(/^wss:\/\//i, 'https://')
+    .replace(/^ws:\/\//i, 'http://')
+    .replace(/\/+$/, '');
+  if (!/^https?:\/\/.+/i.test(normalized)) return null;
+  return normalized;
+}
+
+export async function probeSameOriginSocketIoBackend(
+  timeoutMs = 6000
+): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return false;
+  }
+  const tryOnce = async (): Promise<boolean> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch('/api/health', {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (!res.ok) return false;
+      const ct = res.headers.get('content-type') ?? '';
+      if (!ct.toLowerCase().includes('application/json')) return false;
+      const json = (await res.json()) as {
+        ok?: unknown;
+        protocolVersion?: unknown;
+      };
+      return json.ok === true && typeof json.protocolVersion === 'number';
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    return await tryOnce();
+  } catch (err) {
+    console.info('[ConnectionManager] /api/health probe retry after transient error:', err);
+    await new Promise((r) => setTimeout(r, 250));
+    try {
+      return await tryOnce();
+    } catch {
+      return false;
+    }
+  }
+}
 
 export function loadSavedNickname(): string {
   if (typeof window === 'undefined') return 'Driver';
@@ -41,6 +98,20 @@ export function saveNicknameLocally(name: string): void {
   }
 }
 
+function formatSocketErrorMessage(
+  rawMessage: string | undefined,
+  targetUrl: string | null
+): string {
+  const host =
+    typeof window !== 'undefined' ? window.location.hostname : 'this host';
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+  if (!targetUrl && !isLocalHost) {
+    return `WebSocket server unavailable on ${host} (${rawMessage || 'no Socket.IO backend'}). Deploy the multiplayer server and set VITE_MULTIPLAYER_SERVER_URL, or switch to Firebase RTDB.`;
+  }
+  const dest = targetUrl ?? (typeof window !== 'undefined' ? window.location.origin : 'server');
+  return `WebSocket connection failed (${rawMessage || 'timeout'}) at ${dest}. Verify the Socket.IO server is running, uses HTTPS/WSS, and allows CORS from ${host}.`;
+}
+
 export class ConnectionManager {
   public socket: Socket<ServerToClientEvents, ClientToServerEvents> | null = null;
   private status: ConnectionStatus = 'disconnected';
@@ -49,9 +120,11 @@ export class ConnectionManager {
   private desiredDisplayName: string;
   private firebaseUid: string | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private connectWatchdog: ReturnType<typeof setTimeout> | null = null;
   private pingMs = 0;
   private clockOffsetMs = 0;
   private callbacks: ConnectionManagerCallbacks;
+  private targetServerUrl: string | null = null;
 
   constructor(callbacks: ConnectionManagerCallbacks = {}) {
     this.callbacks = callbacks;
@@ -60,6 +133,10 @@ export class ConnectionManager {
 
   public getStatus(): ConnectionStatus {
     return this.status;
+  }
+
+  public getTargetServerUrl(): string | null {
+    return this.targetServerUrl ?? getConfiguredMultiplayerServerUrl();
   }
 
   public getPingMs(): number {
@@ -86,7 +163,7 @@ export class ConnectionManager {
       saveNicknameLocally(clean);
     }
     if (this.socket?.connected) {
-      this.identifyNow();
+      void this.identifyNow();
     }
   }
 
@@ -95,30 +172,80 @@ export class ConnectionManager {
     this.callbacks.onStatusChange?.(status, errorMessage);
   }
 
-  public connect(): Socket<ServerToClientEvents, ClientToServerEvents> {
-    if (this.socket) {
-      if (!this.socket.connected) {
-        this.updateStatus('connecting');
-        this.socket.connect();
+  private clearWatchdog(): void {
+    if (this.connectWatchdog) {
+      clearTimeout(this.connectWatchdog);
+      this.connectWatchdog = null;
+    }
+  }
+
+  private armWatchdog(targetUrl: string | null): void {
+    this.clearWatchdog();
+    this.connectWatchdog = setTimeout(() => {
+      if (
+        this.socket &&
+        !this.socket.connected &&
+        (this.status === 'connecting' || this.status === 'reconnecting')
+      ) {
+        this.stopPingLoop();
+        this.socket.removeAllListeners();
+        this.socket.io.off('reconnect_attempt');
+        this.socket.io.off('reconnect_failed');
+        this.socket.disconnect();
+        this.socket = null;
+        this.updateStatus(
+          'error',
+          formatSocketErrorMessage('connection timeout', targetUrl)
+        );
       }
-      return this.socket;
+    }, 9000);
+  }
+
+  public connect(explicitServerUrl?: string | null): Socket<ServerToClientEvents, ClientToServerEvents> {
+    const resolvedUrl =
+      explicitServerUrl !== undefined
+        ? explicitServerUrl
+        : getConfiguredMultiplayerServerUrl();
+    this.targetServerUrl = resolvedUrl;
+
+    if (this.socket) {
+      if (this.socket.connected) {
+        return this.socket;
+      }
+      if (this.status === 'error' || this.status === 'disconnected') {
+        this.socket.removeAllListeners();
+        this.socket.disconnect();
+        this.socket = null;
+      } else {
+        this.updateStatus('connecting');
+        this.armWatchdog(resolvedUrl);
+        this.socket.connect();
+        return this.socket;
+      }
     }
 
     this.updateStatus('connecting');
-    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io({
+    this.armWatchdog(resolvedUrl);
+
+    const ioOptions = {
       path: '/socket.io',
-      transports: ['websocket', 'polling'],
+      transports: ['websocket', 'polling'] as ('websocket' | 'polling')[],
       reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 800,
-      reconnectionDelayMax: 4000,
-      timeout: 15000,
+      reconnectionAttempts: MAX_RECONNECT_ATTEMPTS,
+      reconnectionDelay: 1000,
+      reconnectionDelayMax: 3000,
+      timeout: 8000,
       withCredentials: true,
-    });
+    };
+
+    const socket: Socket<ServerToClientEvents, ClientToServerEvents> = resolvedUrl
+      ? io(resolvedUrl, ioOptions)
+      : io(ioOptions);
 
     socket.on('connect', () => {
-      this.updateStatus('connected');
-      this.identifyNow();
+      this.clearWatchdog();
+      this.updateStatus('connected', null);
+      void this.identifyNow();
       this.startPingLoop();
     });
 
@@ -132,24 +259,54 @@ export class ConnectionManager {
       this.callbacks.onWelcome?.(payload);
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       this.stopPingLoop();
-      this.updateStatus('reconnecting');
+      if (reason === 'io client disconnect') {
+        this.clearWatchdog();
+        this.updateStatus('disconnected');
+        return;
+      }
+      this.updateStatus('reconnecting', 'Connection lost. Attempting to reconnect...');
+      this.armWatchdog(resolvedUrl);
     });
 
-    socket.io.on('reconnect_attempt', () => {
-      this.updateStatus('reconnecting');
+    socket.io.on('reconnect_attempt', (attempt) => {
+      this.updateStatus(
+        'reconnecting',
+        `Reconnecting to WebSocket server (${attempt}/${MAX_RECONNECT_ATTEMPTS})...`
+      );
+    });
+
+    socket.io.on('reconnect_failed', () => {
+      this.clearWatchdog();
+      this.stopPingLoop();
+      this.updateStatus(
+        'error',
+        formatSocketErrorMessage('reconnection failed', resolvedUrl)
+      );
     });
 
     socket.on('connect_error', (err) => {
-      this.updateStatus('error', err?.message || 'Unable to connect to multiplayer server.');
+      const msg = formatSocketErrorMessage(err?.message, resolvedUrl);
+      this.updateStatus('reconnecting', msg);
     });
 
     this.socket = socket;
     return socket;
   }
 
-  public identifyNow(): void {
+  public async identifyNow(): Promise<void> {
+    if (!this.socket?.connected) return;
+    let firebaseIdToken: string | null = null;
+    try {
+      const currentUser = getFirebaseAuth()?.currentUser ?? null;
+      if (currentUser) {
+        firebaseIdToken = await currentUser.getIdToken();
+      }
+    } catch {
+      firebaseIdToken = null;
+    }
+
     if (!this.socket?.connected) return;
     this.socket.emit(
       'auth:identify',
@@ -158,6 +315,7 @@ export class ConnectionManager {
         sessionToken: this.identity?.sessionToken,
         displayName: this.desiredDisplayName,
         firebaseUid: this.firebaseUid,
+        firebaseIdToken,
       },
       (res) => {
         if (res?.ok && res.data) {
@@ -202,12 +360,15 @@ export class ConnectionManager {
   }
 
   public disconnect(): void {
+    this.clearWatchdog();
     this.stopPingLoop();
     if (this.socket) {
       this.socket.removeAllListeners();
+      this.socket.io.off('reconnect_attempt');
+      this.socket.io.off('reconnect_failed');
       this.socket.disconnect();
       this.socket = null;
     }
-    this.updateStatus('disconnected');
+    this.updateStatus('disconnected', null);
   }
 }

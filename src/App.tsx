@@ -75,6 +75,7 @@ import type {
   ConnectionStatus,
   CreateRoomPayload,
   JoinRoomPayload,
+  MultiplayerTransportMode,
   PublicRoomSummary,
   QuickPlayPayload,
   RaceStandingsItem,
@@ -196,8 +197,10 @@ export default function App() {
   const [pendingMigration, setPendingMigration] =
     useState<PendingGuestMigration | null>(null);
 
-  // Real-Time Socket.IO Multiplayer State
+  // Real-Time Multiplayer State (Socket.IO / Firebase RTDB)
   const [multiplayerOpen, setMultiplayerOpen] = useState(false);
+  const [mpTransportMode, setMpTransportMode] =
+    useState<MultiplayerTransportMode>('socketio');
   const [mpConnectionStatus, setMpConnectionStatus] =
     useState<ConnectionStatus>('disconnected');
   const [mpPingMs, setMpPingMs] = useState(0);
@@ -878,14 +881,13 @@ export default function App() {
         if (errorMessage) {
           setMpError(errorMessage);
         } else if (status === 'connected') {
-          setMpError((prev) =>
-            prev === 'timeout' ||
-            prev === 'websocket error' ||
-            prev === 'Unable to connect to multiplayer server.'
-              ? null
-              : prev
-          );
+          setMpError(null);
         }
+      },
+      onTransportChange: (mode) => {
+        setMpTransportMode(mode);
+        setMpError(null);
+        setMpPingMs(0);
       },
       onPingUpdate: (pingMs) => {
         setMpPingMs(pingMs);
@@ -2067,6 +2069,8 @@ export default function App() {
       {screen === 'title' && multiplayerOpen && (
         <MultiplayerModal
           career={career}
+          transportMode={mpTransportMode}
+          rtdbAvailable={firebaseAvailability.rtdbAvailable}
           connectionStatus={mpConnectionStatus}
           pingMs={mpPingMs}
           localPlayerId={networkRef.current?.getLocalPlayerId() ?? null}
@@ -2078,6 +2082,15 @@ export default function App() {
           raceResultsSummary={mpFinalStandings}
           busyAction={mpBusy}
           errorMessage={mpError}
+          onSwitchTransport={(mode) =>
+            networkRef.current
+              ? networkRef.current.switchTransport(mode)
+              : Promise.resolve()
+          }
+          onRetryConnection={() => {
+            setMpError(null);
+            networkRef.current?.reconnectActiveTransport();
+          }}
           onSaveNickname={handleSaveNickname}
           onRefreshRooms={handleRefreshRooms}
           onQuickPlay={handleQuickPlay}
@@ -2141,7 +2154,7 @@ export default function App() {
                 engineRef.current?.triggerHorn();
               }}
               onReconnect={() => {
-                networkRef.current?.connect();
+                networkRef.current?.reconnectActiveTransport();
               }}
               onLeaveSession={handleReturnToWorkshop}
             />

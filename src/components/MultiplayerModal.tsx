@@ -38,6 +38,7 @@ import {
   type CreateRoomPayload,
   type GameModeId,
   type JoinRoomPayload,
+  type MultiplayerTransportMode,
   type PublicRoomSummary,
   type QuickPlayPayload,
   type RaceStandingsItem,
@@ -49,6 +50,8 @@ import {
 
 export interface MultiplayerModalProps {
   career: CareerState;
+  transportMode: MultiplayerTransportMode;
+  rtdbAvailable: boolean;
   connectionStatus: ConnectionStatus;
   pingMs: number;
   localPlayerId: string | null;
@@ -67,6 +70,8 @@ export interface MultiplayerModalProps {
   } | null;
   busyAction: boolean;
   errorMessage: string | null;
+  onSwitchTransport: (mode: MultiplayerTransportMode) => Promise<void>;
+  onRetryConnection: () => void;
   onSaveNickname: (name: string) => void;
   onRefreshRooms: () => Promise<void>;
   onQuickPlay: (payload: QuickPlayPayload) => Promise<void>;
@@ -93,6 +98,8 @@ const WEATHER_OPTIONS: { id: WeatherModeId; label: string }[] = [
 
 export function MultiplayerModal({
   career,
+  transportMode,
+  rtdbAvailable,
   connectionStatus,
   pingMs,
   localPlayerId,
@@ -104,6 +111,8 @@ export function MultiplayerModal({
   raceResultsSummary,
   busyAction,
   errorMessage,
+  onSwitchTransport,
+  onRetryConnection,
   onSaveNickname,
   onRefreshRooms,
   onQuickPlay,
@@ -325,6 +334,8 @@ export function MultiplayerModal({
     }
   };
 
+  const transportShortLabel = transportMode === 'rtdb' ? 'RTDB' : 'WS';
+
   const renderConnectionBadge = () => {
     if (connectionStatus === 'connected') {
       return (
@@ -333,7 +344,10 @@ export function MultiplayerModal({
           className="inline-flex items-center gap-1 rounded border border-emerald-400/60 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300"
         >
           <Wifi className="w-3 h-3" />
-          <span>Online{pingMs > 0 ? ` · ${pingMs}ms` : ''}</span>
+          <span>
+            Online · {transportShortLabel}
+            {pingMs > 0 ? ` · ${pingMs}ms` : ''}
+          </span>
         </span>
       );
     }
@@ -344,7 +358,10 @@ export function MultiplayerModal({
           className="inline-flex items-center gap-1 rounded border border-amber-400/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300"
         >
           <RefreshCw className="w-3 h-3 animate-spin" />
-          <span>{connectionStatus === 'connecting' ? 'Connecting' : 'Reconnecting'}</span>
+          <span>
+            {connectionStatus === 'connecting' ? 'Connecting' : 'Reconnecting'} ·{' '}
+            {transportShortLabel}
+          </span>
         </span>
       );
     }
@@ -354,7 +371,10 @@ export function MultiplayerModal({
         className="inline-flex items-center gap-1 rounded border border-red-400/60 bg-red-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-red-300"
       >
         <WifiOff className="w-3 h-3" />
-        <span>Offline</span>
+        <span>
+          {connectionStatus === 'error' ? 'Connection Error' : 'Offline'} ·{' '}
+          {transportShortLabel}
+        </span>
       </span>
     );
   };
@@ -420,6 +440,16 @@ export function MultiplayerModal({
           >
             <AlertCircle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
             <div className="flex-1 leading-relaxed">{errorMessage}</div>
+            {(connectionStatus === 'error' || connectionStatus === 'disconnected') && (
+              <button
+                type="button"
+                data-testid="mp-btn-retry-connection"
+                onClick={onRetryConnection}
+                className="rounded border border-red-300/60 bg-red-900/70 hover:bg-red-800 px-2.5 py-1 text-[11px] font-bold text-white shrink-0 cursor-pointer"
+              >
+                Retry Connection
+              </button>
+            )}
             <button
               type="button"
               onClick={onClearError}
@@ -924,8 +954,56 @@ export function MultiplayerModal({
             </div>
           </div>
         ) : (
-          /* VIEW 3: MULTIPLAYER HUB (PROFILE + QUICK PLAY + BROWSE / CREATE / CODE) */
+          /* VIEW 3: MULTIPLAYER HUB (PROFILE + TRANSPORT + QUICK PLAY + BROWSE / CREATE / CODE) */
           <div data-testid="mp-hub-view" className="mt-3 space-y-3.5">
+            {/* Transport Selector Bar */}
+            <div
+              data-testid="mp-transport-bar"
+              className="rounded-lg border border-zinc-800 bg-zinc-900/75 px-3 py-2 space-y-1.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                  Network Mode
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="mp-transport-rtdb"
+                    disabled={busyAction || !rtdbAvailable}
+                    onClick={() => void onSwitchTransport('rtdb')}
+                    className={`rounded border px-2.5 py-1 text-[11px] font-bold cursor-pointer disabled:opacity-45 ${
+                      transportMode === 'rtdb'
+                        ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                        : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:bg-zinc-800'
+                    }`}
+                  >
+                    Firebase RTDB (Serverless)
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mp-transport-socketio"
+                    disabled={busyAction}
+                    onClick={() => void onSwitchTransport('socketio')}
+                    className={`rounded border px-2.5 py-1 text-[11px] font-bold cursor-pointer disabled:opacity-45 ${
+                      transportMode === 'socketio'
+                        ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                        : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:bg-zinc-800'
+                    }`}
+                  >
+                    WebSocket Server
+                  </button>
+                </div>
+              </div>
+              {transportMode === 'rtdb' && (
+                <p
+                  data-testid="mp-rtdb-tradeoff-note"
+                  className="text-[11px] text-zinc-400 leading-snug"
+                >
+                  Serverless Firebase RTDB mode uses 10 Hz delta vehicle sync (~80–200ms pub/sub latency). Ghost Cars mode is recommended for casual Free Roam; competitive races have no server-side anti-cheat.
+                </p>
+              )}
+            </div>
+
             {/* Driver Nickname Bar */}
             <form
               onSubmit={handleNicknameSubmit}

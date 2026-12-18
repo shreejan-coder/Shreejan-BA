@@ -20,6 +20,7 @@ export const MP_SPAWN_PROTECTION_MS = 4_000;
 export type GameModeId = 'free_roam' | 'stage_race';
 export type WeatherModeId = 'clear' | 'mist' | 'rain';
 export type RoomPhase = 'lobby' | 'countdown' | 'active' | 'results' | 'closed';
+export type MultiplayerTransportMode = 'socketio' | 'rtdb';
 
 export type ConnectionStatus =
   | 'disconnected'
@@ -190,6 +191,7 @@ export interface ClientToServerEvents {
       sessionToken?: string;
       displayName: string;
       firebaseUid?: string | null;
+      firebaseIdToken?: string | null;
     },
     ack?: (res: AckResult<{ playerId: string; sessionToken: string; displayName: string }>) => void
   ) => void;

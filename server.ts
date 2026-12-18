@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,7 @@ import { MultiplayerServer } from './server/MultiplayerServer';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT ?? 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+const standaloneMultiplayer = process.env.STANDALONE_MULTIPLAYER === 'true';
 
 async function startServer() {
   const app = express();
@@ -18,17 +20,33 @@ async function startServer() {
 
   const allowedOrigins: string[] = [];
   if (process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL') {
-    allowedOrigins.push(process.env.APP_URL.trim());
+    allowedOrigins.push(process.env.APP_URL.trim().replace(/\/+$/, ''));
   }
   if (process.env.MULTIPLAYER_CORS_ORIGINS) {
     for (const o of process.env.MULTIPLAYER_CORS_ORIGINS.split(',')) {
-      const trimmed = o.trim();
+      const trimmed = o.trim().replace(/\/+$/, '');
       if (trimmed) allowedOrigins.push(trimmed);
     }
   }
-  if (allowedOrigins.length > 0) {
+  if (allowedOrigins.length > 0 && !allowedOrigins.includes('*')) {
     allowedOrigins.push(`http://localhost:${port}`, `http://127.0.0.1:${port}`);
   }
+
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (
+      origin &&
+      (allowedOrigins.length === 0 ||
+        allowedOrigins.includes('*') ||
+        allowedOrigins.includes(origin) ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
+    next();
+  });
 
   const httpServer = http.createServer(app);
   const mpServer = new MultiplayerServer(httpServer, { allowedOrigins });
@@ -38,6 +56,7 @@ async function startServer() {
     res.json({
       ok: true,
       status: 'healthy',
+      service: 'drift-race-nepal-multiplayer',
       protocolVersion: PROTOCOL_VERSION,
       uptimeSec: Math.round(process.uptime()),
       activeRooms: stats.activeRooms,
@@ -46,7 +65,10 @@ async function startServer() {
     });
   });
 
-  if (!isProduction) {
+  const distDir = path.resolve(__dirname, 'dist');
+  const hasBuiltFrontend = fs.existsSync(path.join(distDir, 'index.html'));
+
+  if (!isProduction && !standaloneMultiplayer) {
     if (process.env.ENABLE_HMR !== 'true' && process.env.DISABLE_HMR !== 'false') {
       process.env.DISABLE_HMR = 'true';
     }
@@ -114,8 +136,7 @@ export class ErrorOverlay {}
       });
     }
     app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(__dirname, 'dist');
+  } else if (!standaloneMultiplayer && hasBuiltFrontend) {
     app.use(express.static(distDir));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api/') || req.path.startsWith('/socket.io')) {
@@ -123,6 +144,18 @@ export class ErrorOverlay {}
         return;
       }
       res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    app.get('/', (_req, res) => {
+      const stats = mpServer.getStats();
+      res.json({
+        ok: true,
+        service: 'drift-race-nepal-multiplayer',
+        health: '/api/health',
+        socketPath: '/socket.io',
+        activeRooms: stats.activeRooms,
+        connectedPlayers: stats.connectedPlayers,
+      });
     });
   }
 

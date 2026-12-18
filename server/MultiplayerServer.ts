@@ -13,12 +13,14 @@ import {
   type PlayerSpawnPoint,
   type ServerToClientEvents,
 } from '../src/multiplayer/types';
+import { verifyFirebaseIdToken } from './firebaseTokenVerifier';
 import { PlayerManager } from './PlayerManager';
 import { RoomManager, type ManagedRoom } from './RoomManager';
 
 export interface MultiplayerServerOptions {
   allowedOrigins?: string[];
   reconnectGraceMs?: number;
+  firebaseProjectId?: string;
 }
 
 export class MultiplayerServer {
@@ -26,17 +28,20 @@ export class MultiplayerServer {
   public readonly roomManager = new RoomManager();
   public readonly playerManager = new PlayerManager();
   private readonly reconnectGraceMs: number;
+  private readonly firebaseProjectId: string;
   private tickInterval: ReturnType<typeof setInterval>;
 
   constructor(httpServer: HttpServer, options: MultiplayerServerOptions = {}) {
     this.reconnectGraceMs = options.reconnectGraceMs ?? MP_RECONNECT_GRACE_MS;
+    this.firebaseProjectId =
+      options.firebaseProjectId ?? process.env.FIREBASE_PROJECT_ID ?? 'drift-race-nepal';
     const allowedOrigins = options.allowedOrigins ?? [];
 
     this.io = new Server<ClientToServerEvents, ServerToClientEvents>(httpServer, {
       path: '/socket.io',
       cors: {
         origin: (origin, callback) => {
-          if (!origin || allowedOrigins.length === 0) {
+          if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes('*')) {
             callback(null, true);
             return;
           }
@@ -93,14 +98,24 @@ export class MultiplayerServer {
   private handleConnection(
     socket: Socket<ClientToServerEvents, ServerToClientEvents>
   ): void {
-    socket.on('auth:identify', (payload, ack) => {
+    socket.on('auth:identify', async (payload, ack) => {
       const nowMs = Date.now();
+      let verifiedUid: string | null = null;
+      if (typeof payload?.firebaseIdToken === 'string' && payload.firebaseIdToken.trim()) {
+        const verified = await verifyFirebaseIdToken(
+          payload.firebaseIdToken.trim(),
+          this.firebaseProjectId
+        );
+        if (verified) {
+          verifiedUid = verified.uid;
+        }
+      }
       const { session, reconnected } = this.playerManager.identify({
         socketId: socket.id,
         requestedPlayerId: payload?.playerId,
         requestedToken: payload?.sessionToken,
         displayName: payload?.displayName ?? 'Driver',
-        firebaseUid: payload?.firebaseUid ?? null,
+        firebaseUid: verifiedUid,
       });
 
       let rejoinedRoom = null;
