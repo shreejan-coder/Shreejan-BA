@@ -104,6 +104,7 @@ export class RealtimeLobbyController {
   private activeUid: string | null = null;
   private sessionId: string = createClientSessionId();
   private lastTelemetrySentMs = 0;
+  private lastTelemetrySig = '';
   private presenceTimer: number | null = null;
 
   public getEstimatedServerNow(): number {
@@ -198,9 +199,9 @@ export class RealtimeLobbyController {
 
     for (let attempt = 0; attempt < 6; attempt++) {
       const roomCode = generateRoomCode();
-      const lobbySnap = await get(ref(rtdb, `lobbies/${roomCode}`));
-      const existing = lobbySnap.val() as LobbySnapshot | null;
-      if (existing && !isLobbyExpired(existing.meta, existing.players, this.getEstimatedServerNow())) {
+      const metaSnap = await get(ref(rtdb, `lobbies/${roomCode}/meta`));
+      const existingMeta = metaSnap.val() as LobbyMeta | null;
+      if (existingMeta && !isLobbyExpired(existingMeta, null, this.getEstimatedServerNow())) {
         continue;
       }
 
@@ -402,14 +403,14 @@ export class RealtimeLobbyController {
     this.activeRoomCode = roomCode;
     this.activeUid = uid;
 
-    // Periodic heartbeat keeps lastSeen fresh and ensures presence stays alive
+    // Periodic heartbeat keeps lastSeen fresh and ensures presence stays alive (15s for Spark efficiency)
     this.presenceTimer = window.setInterval(() => {
       if (!this.rtdbConnected || !this.activeRoomCode || !this.activeUid) return;
       void update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${this.activeUid}`), {
         lastSeen: serverTimestamp(),
         connected: true,
       }).catch(() => {});
-    }, 10000);
+    }, 15000);
 
     const lobbyRef = ref(rtdb, `lobbies/${roomCode}`);
     this.unsubLobby = onValue(
@@ -575,16 +576,25 @@ export class RealtimeLobbyController {
     const rtdb = getFirebaseRtdb();
     if (!rtdb || !this.rtdbConnected) return;
     const now = this.getEstimatedServerNow();
-    if (!force && now - this.lastTelemetrySentMs < 75) {
+    if (!force && now - this.lastTelemetrySentMs < 100) {
+      return;
+    }
+    const rx = Math.round(payload.x * 100) / 100;
+    const ry = Math.round(payload.y * 100) / 100;
+    const rz = Math.round(payload.z * 100) / 100;
+    const ryaw = Math.round(payload.yaw * 1000) / 1000;
+    const sig = `${rx}|${ry}|${rz}|${ryaw}|${payload.brake}|${payload.nitroActive}|${payload.raceStatus}|${payload.finished}`;
+    if (!force && sig === this.lastTelemetrySig && now - this.lastTelemetrySentMs < 900) {
       return;
     }
     this.lastTelemetrySentMs = now;
+    this.lastTelemetrySig = sig;
     const fullPayload: CompactTelemetryPayload = {
       uid,
-      x: Math.round(payload.x * 100) / 100,
-      y: Math.round(payload.y * 100) / 100,
-      z: Math.round(payload.z * 100) / 100,
-      yaw: Math.round(payload.yaw * 1000) / 1000,
+      x: rx,
+      y: ry,
+      z: rz,
+      yaw: ryaw,
       vx: Math.round(payload.vx * 100) / 100,
       vz: Math.round(payload.vz * 100) / 100,
       speed: Math.round(payload.speed * 100) / 100,

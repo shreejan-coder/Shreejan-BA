@@ -875,7 +875,17 @@ export default function App() {
     const net = new NetworkManager({
       onStatusChange: (status, errorMessage) => {
         setMpConnectionStatus(status);
-        if (errorMessage) setMpError(errorMessage);
+        if (errorMessage) {
+          setMpError(errorMessage);
+        } else if (status === 'connected') {
+          setMpError((prev) =>
+            prev === 'timeout' ||
+            prev === 'websocket error' ||
+            prev === 'Unable to connect to multiplayer server.'
+              ? null
+              : prev
+          );
+        }
       },
       onPingUpdate: (pingMs) => {
         setMpPingMs(pingMs);
@@ -960,7 +970,7 @@ export default function App() {
       const token = ++authSessionTokenRef.current;
       setFirebaseAvailability(getFirebaseAvailability());
 
-      if (!fbUser) {
+      if (!fbUser || fbUser.isAnonymous) {
         if (cloudSaveTimerRef.current !== null) {
           window.clearTimeout(cloudSaveTimerRef.current);
           cloudSaveTimerRef.current = null;

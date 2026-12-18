@@ -7,6 +7,7 @@ import {
   Cloud,
   Coins,
   Compass,
+  Copy,
   Lock,
   LogIn,
   LogOut,
@@ -22,6 +23,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { getCurrentAppHostname } from '../firebase/client';
 import {
   EVENTS_META,
   formatRallyTime,
@@ -117,6 +119,14 @@ export function WorkshopScreen({
 }: WorkshopScreenProps) {
   const [confirmingPurchase, setConfirmingPurchase] = useState(false);
   const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const currentHostname = getCurrentAppHostname();
+  const isUnauthorizedDomainAuthError = Boolean(
+    authError &&
+      (authError.includes('Authorized domains') ||
+        authError.includes('Authorized Domains') ||
+        authError.includes('auth/unauthorized-domain'))
+  );
 
   useEffect(() => {
     setConfirmingPurchase(false);
@@ -399,11 +409,46 @@ export function WorkshopScreen({
             <div
               role="alert"
               data-testid="auth-error-banner"
-              className="pointer-events-auto flex items-start gap-2 rounded border border-amber-500/70 px-3 py-2 text-xs text-amber-100 w-72 max-w-[90vw]"
+              className="pointer-events-auto flex items-start gap-2 rounded border border-amber-500/70 px-3 py-2 text-xs text-amber-100 w-72 sm:w-80 max-w-[90vw]"
               style={{ backgroundColor: 'rgba(38, 26, 10, 0.94)' }}
             >
               <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0 leading-snug break-words">{authError}</div>
+              <div className="flex-1 min-w-0 leading-snug break-words">
+                <div>{authError}</div>
+                {isUnauthorizedDomainAuthError && currentHostname && (
+                  <div className="mt-1.5 flex items-center justify-between gap-1.5 rounded border border-amber-500/40 bg-zinc-950/75 px-2 py-1">
+                    <code
+                      data-testid="auth-detected-domain"
+                      className="text-[11px] font-mono text-amber-200 truncate"
+                    >
+                      {currentHostname}
+                    </code>
+                    <button
+                      type="button"
+                      data-testid="btn-copy-auth-domain"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(currentHostname).then(() => {
+                          setCopiedDomain(true);
+                          window.setTimeout(() => setCopiedDomain(false), 1800);
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-400/15 hover:bg-amber-400/25 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-200 cursor-pointer shrink-0"
+                    >
+                      {copiedDomain ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-300" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
               <button
                 type="button"
                 onClick={onDismissAuthError}

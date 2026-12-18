@@ -112,7 +112,7 @@ export class ConnectionManager {
       reconnectionAttempts: Infinity,
       reconnectionDelay: 800,
       reconnectionDelayMax: 4000,
-      timeout: 8000,
+      timeout: 15000,
       withCredentials: true,
     });
 

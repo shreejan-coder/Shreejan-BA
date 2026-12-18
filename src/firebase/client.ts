@@ -1,14 +1,20 @@
 import { initializeApp, type FirebaseApp, type FirebaseOptions } from 'firebase/app';
 import {
+  getAnalytics,
+  isSupported as isAnalyticsSupported,
+  type Analytics,
+} from 'firebase/analytics';
+import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInAnonymously,
   signInWithPopup,
   signOut,
   type Auth,
   type User,
 } from 'firebase/auth';
-import { getDatabase, type Database } from 'firebase/database';
+import { getDatabase, onValue, ref, type Database } from 'firebase/database';
 import {
   doc,
   getDocFromServer,
@@ -100,6 +106,11 @@ function readRuntimeFirebaseConfig(): FirebaseRuntimeConfig | null {
     ''
   ).trim();
   const appId = (fileMod?.appId ?? env.VITE_FIREBASE_APP_ID ?? '').trim();
+  const measurementId = (
+    fileMod?.measurementId ??
+    env.VITE_FIREBASE_MEASUREMENT_ID ??
+    ''
+  ).trim();
   const firestoreDatabaseId = (
     fileMod?.firestoreDatabaseId ??
     env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ??
@@ -114,6 +125,7 @@ function readRuntimeFirebaseConfig(): FirebaseRuntimeConfig | null {
     ...(storageBucket ? { storageBucket } : {}),
     ...(messagingSenderId ? { messagingSenderId } : {}),
     ...(appId ? { appId } : {}),
+    ...(measurementId ? { measurementId } : {}),
     ...(firestoreDatabaseId ? { firestoreDatabaseId } : {}),
   };
 }
@@ -122,6 +134,7 @@ let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 let cachedDb: Firestore | null = null;
 let cachedRtdb: Database | null = null;
+let cachedAnalytics: Analytics | null = null;
 let cachedConfig: FirebaseRuntimeConfig | null = null;
 let initialized = false;
 let initErrorReason: string | null = null;
@@ -146,6 +159,15 @@ function ensureInitialized(): void {
       : getFirestore(cachedApp);
     if (cachedConfig.databaseURL) {
       cachedRtdb = getDatabase(cachedApp, cachedConfig.databaseURL);
+    }
+    if (typeof window !== 'undefined' && cachedConfig.measurementId) {
+      void isAnalyticsSupported()
+        .then((supported) => {
+          if (supported && cachedApp && !cachedAnalytics) {
+            cachedAnalytics = getAnalytics(cachedApp);
+          }
+        })
+        .catch(() => {});
     }
     void testFirestoreConnection();
   } catch (err) {
@@ -172,6 +194,30 @@ export async function testFirestoreConnection(): Promise<boolean> {
     firestoreOffline = false;
     return true;
   }
+}
+
+export async function testRtdbConnection(timeoutMs = 5000): Promise<boolean> {
+  ensureInitialized();
+  if (!cachedRtdb) return false;
+  const rtdb = cachedRtdb;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    let unsub: (() => void) | null = null;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unsub?.();
+      resolve(false);
+    }, timeoutMs);
+    unsub = onValue(ref(rtdb, '.info/connected'), (snap) => {
+      if (snap.val() === true && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(true);
+      }
+    });
+  });
 }
 
 export function getFirebaseAvailability(): FirebaseAvailability {
@@ -210,6 +256,11 @@ export function getFirebaseRtdb(): Database | null {
   return cachedRtdb;
 }
 
+export function getFirebaseAnalytics(): Analytics | null {
+  ensureInitialized();
+  return cachedAnalytics;
+}
+
 export function subscribeToAuth(
   callback: (user: User | null) => void
 ): () => void {
@@ -219,6 +270,20 @@ export function subscribeToAuth(
     return () => {};
   }
   return onAuthStateChanged(auth, callback);
+}
+
+export async function signInAnonymouslyIfNeeded(): Promise<User> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error(
+      'Firebase Authentication is not configured yet. Please configure Firebase settings first.'
+    );
+  }
+  if (auth.currentUser) {
+    return auth.currentUser;
+  }
+  const cred = await signInAnonymously(auth);
+  return cred.user;
 }
 
 export function handleFirestoreError(
@@ -249,6 +314,12 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
+export function getCurrentAppHostname(): string | null {
+  if (typeof window === 'undefined') return null;
+  const host = window.location?.hostname?.trim() ?? '';
+  return host.length > 0 ? host : null;
+}
+
 export function normalizeAuthError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? '');
   if (raw.includes('auth/popup-closed-by-user')) {
@@ -258,7 +329,14 @@ export function normalizeAuthError(error: unknown): string {
     return 'Sign-in popup was blocked by your browser. Allow popups and try again.';
   }
   if (raw.includes('auth/unauthorized-domain')) {
+    const detectedDomain = getCurrentAppHostname();
+    if (detectedDomain) {
+      return `Add "${detectedDomain}" to Firebase Auth -> Settings -> Authorized domains in Firebase Console.`;
+    }
     return 'This app domain is not yet added to Firebase Auth Authorized Domains in Firebase Console.';
+  }
+  if (raw.includes('auth/operation-not-allowed')) {
+    return 'This sign-in provider is not enabled yet in Firebase Console -> Authentication -> Sign-in method.';
   }
   if (raw.includes('auth/network-request-failed')) {
     return 'Network error during sign-in. Check your connection and retry.';
