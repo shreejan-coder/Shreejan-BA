@@ -25,8 +25,17 @@ import {
 } from './multiplayerPure';
 import type {
   CompactTelemetryPayload,
+  PlayerRaceStatus,
   RemoteRacerState,
 } from './multiplayerTypes';
+import type { InterpolatedVehicleSample } from '../multiplayer/NetworkInterpolation';
+import { RemoteVehicleController } from '../multiplayer/RemoteVehicleController';
+import type {
+  GameModeId,
+  PlayerSpawnPoint,
+  RoomPlayerSnapshot,
+  WeatherModeId,
+} from '../multiplayer/types';
 import {
   createCustomRallyCar,
   createGlbRallyCar,
@@ -166,6 +175,22 @@ export interface RallyEngineCallbacks {
   onLocalTelemetry?: (
     payload: Omit<CompactTelemetryPayload, 'uid' | 'updatedAt'>
   ) => void;
+  onMultiplayerTelemetry?: (
+    dtSec: number,
+    input: {
+      car: CarState;
+      headlightsOn: boolean;
+      driftScore: number;
+      drifting: boolean;
+      raceStatus: PlayerRaceStatus;
+      finishTimeSec: number | null;
+      wasRecovery?: boolean;
+    },
+    forceImmediate?: boolean
+  ) => void;
+  onMultiplayerHorn?: (active: boolean) => void;
+  onMultiplayerHeadlights?: (on: boolean) => void;
+  sampleRemotePlayer?: (playerId: string) => InterpolatedVehicleSample | null;
   onScreenChange: (screen: GameScreenState) => void;
   onCameraModeChange?: (mode: CameraViewId) => void;
   onTogglePerf?: () => void;
@@ -324,6 +349,15 @@ export class RallyEngine {
   private remoteRacers = new Map<string, RemoteVisualRacer>();
   private remoteTelemetryEmitTimer = 0;
   private serverNowOffsetEstimateMs = 0;
+  private remoteController!: RemoteVehicleController;
+  private mpRoomPlayers: RoomPlayerSnapshot[] = [];
+  private mpOverrideTimeOfDay: CareerState['timeOfDay'] | null = null;
+  private mpWeather: WeatherModeId = 'clear';
+  private mpCollisionsEnabled = false;
+  private mpSpawnProtectionUntilMs = 0;
+  private mpSessionIdActive = false;
+  private localHeadlightsManual: boolean | null = null;
+  private driftAccumulatedScore = 0;
   private previewGlbCarId: GlbCarId | null = null;
   private activeCustomCarTemplate: THREE.Group | null = null;
   private activeCustomCarAdj: CustomCarAdjustments = { ...DEFAULT_CUSTOM_CAR_ADJUSTMENTS };
@@ -613,6 +647,12 @@ export class RallyEngine {
     this.scene.add(this.showroom.root);
 
     this.glbLibrary = new GlbCarLibrary();
+    this.remoteController = new RemoteVehicleController(
+      this.scene,
+      this.textures,
+      this.glbLibrary,
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
     this.callbacks.onCarModelsStatusChange?.(this.glbLibrary.getStatusList());
     this.reassignBotModels();
     this.rebuildCarMesh();
@@ -630,6 +670,7 @@ export class RallyEngine {
       this.reassignBotModels();
       this.rebuildBotMeshes();
       this.rebuildRemoteMeshesForCarId(updatedId);
+      this.remoteController.rebuildForCarId(updatedId);
     });
 
     if (!this.isSoftwareGl) {
@@ -1061,7 +1102,18 @@ export class RallyEngine {
   }
 
   private getLighting(): EvaluatedTimeLighting {
-    return evaluateTimeLighting(this.career.timeOfDay, this.autoCycleElapsedSec);
+    const activeTime =
+      this.multiplayerActive && this.mpOverrideTimeOfDay
+        ? this.mpOverrideTimeOfDay
+        : this.career.timeOfDay;
+    const base = evaluateTimeLighting(activeTime, this.autoCycleElapsedSec);
+    if (this.multiplayerActive && this.mpWeather === 'mist') {
+      return { ...base, fogDensityScale: base.fogDensityScale * 1.45 };
+    }
+    if (this.multiplayerActive && this.mpWeather === 'rain') {
+      return { ...base, fogDensityScale: base.fogDensityScale * 1.3 };
+    }
+    return base;
   }
 
   public setAutoCyclePhaseSeconds(sec: number): void {
@@ -1300,9 +1352,10 @@ export class RallyEngine {
     this.remoteTelemetryEmitTimer = 0;
     this.nitroController = createNitroControllerState();
     this.rebuildNitroPickups();
-    this.nearbyStartEvent = this.freeRoam
-      ? findNearbyStageStart(this.car.x, this.car.z)
-      : null;
+    this.nearbyStartEvent =
+      this.freeRoam && !this.multiplayerActive
+        ? findNearbyStageStart(this.car.x, this.car.z)
+        : null;
     this.resetTireTracks();
     this.syncSceneModeVisibility();
     this.world?.setActiveStageGates(this.freeRoam ? null : this.currentEventId);
@@ -1401,6 +1454,11 @@ export class RallyEngine {
 
   public startStage(eventId?: EventId, skipCountdown = false): void {
     this.multiplayerActive = false;
+    this.mpSessionIdActive = false;
+    this.mpOverrideTimeOfDay = null;
+    this.mpWeather = 'clear';
+    this.localHeadlightsManual = null;
+    this.remoteController.clear();
     this.clearRemoteRacers();
     if (eventId) {
       this.currentEventId = eventId;
@@ -1428,6 +1486,11 @@ export class RallyEngine {
 
   public startFreeRoam(startEventId?: EventId): void {
     this.multiplayerActive = false;
+    this.mpSessionIdActive = false;
+    this.mpOverrideTimeOfDay = null;
+    this.mpWeather = 'clear';
+    this.localHeadlightsManual = null;
+    this.remoteController.clear();
     this.clearRemoteRacers();
     if (startEventId) {
       this.currentEventId = startEventId;
@@ -1451,6 +1514,163 @@ export class RallyEngine {
     document.body.dataset.state = 'playing';
     this.callbacks.onScreenChange('playing');
     this.emitHud();
+  }
+
+  public startOnlineMultiplayerSession(params: {
+    runId: string;
+    gameMode: GameModeId;
+    mapId: EventId;
+    timeOfDay: CareerState['timeOfDay'];
+    weather: WeatherModeId;
+    collisionsEnabled: boolean;
+    spawnProtectionUntilMs: number;
+    localPlayerId: string;
+    localDisplayName: string;
+    localSlotIndex: number;
+    localSpawn: PlayerSpawnPoint;
+    players: RoomPlayerSnapshot[];
+    spawns: Record<string, PlayerSpawnPoint>;
+    countdownRemainingSec: number;
+  }): void {
+    this.multiplayerActive = true;
+    this.mpSessionIdActive = true;
+    this.freeRoam = params.gameMode === 'free_roam';
+    this.multiplayerLocalUid = params.localPlayerId;
+    this.multiplayerLocalName = params.localDisplayName || 'Driver';
+    this.multiplayerLocalSlot = params.localSlotIndex;
+    this.multiplayerDifficulty = 'medium';
+    this.mpOverrideTimeOfDay = params.timeOfDay;
+    this.mpWeather = params.weather;
+    this.mpCollisionsEnabled = params.collisionsEnabled;
+    this.mpSpawnProtectionUntilMs = params.spawnProtectionUntilMs;
+    this.mpRoomPlayers = params.players;
+    this.localHeadlightsManual = null;
+    this.driftAccumulatedScore = 0;
+    this.currentEventId = params.mapId;
+
+    this.clearRemoteRacers();
+    this.remoteController.clear();
+    this.screen = 'playing';
+    this.previewGlbCarId = null;
+    if (this.previewCustomCarTemplate) {
+      if (this.previewCustomCarTemplate !== this.activeCustomCarTemplate) {
+        disposeObject3DResources(this.previewCustomCarTemplate);
+      }
+      this.previewCustomCarTemplate = null;
+    }
+    this.rebuildPlayerCarMeshOnly();
+    this.resetRunState();
+    this.activeRunId = params.runId;
+
+    // Position player accurately on their assigned non-overlapping road spawn
+    this.car.x = params.localSpawn.x;
+    this.car.y = params.localSpawn.y;
+    this.car.z = params.localSpawn.z;
+    this.car.yaw = params.localSpawn.yaw;
+    this.car.vx = 0;
+    this.car.vy = 0;
+    this.car.vz = 0;
+    this.car.speed = 0;
+    this.car.currentS = params.localSpawn.s;
+    this.car.safeS = params.localSpawn.s;
+    this.car.safeX = params.localSpawn.x;
+    this.car.safeY = params.localSpawn.y;
+    this.car.safeZ = params.localSpawn.z;
+    this.car.safeYaw = params.localSpawn.yaw;
+    this.car.safeSegmentId = params.localSpawn.segmentId;
+    snapshotCarPose(this.car, this.prevPlayerPose);
+    this.world?.chunkManager.warmUp(this.car.x, this.car.z);
+    this.camInitialized = false;
+    this.syncCarTransform();
+    this.snapCameraImmediate();
+
+    this.remoteController.syncRoster(
+      params.players,
+      params.localPlayerId,
+      params.spawns
+    );
+
+    this.audio.unlock();
+    this.clearInputs();
+    this.countdownTimer =
+      params.gameMode === 'free_roam'
+        ? 0
+        : Math.max(0, params.countdownRemainingSec);
+    this.lastBeepSecond = this.countdownTimer > 0 ? Math.ceil(this.countdownTimer) + 1 : 0;
+    this.lastScreenChangeAtMs = performance.now();
+    document.body.dataset.state = 'playing';
+    this.callbacks.onScreenChange('playing');
+
+    this.callbacks.onMultiplayerTelemetry?.(
+      0,
+      {
+        car: this.car,
+        headlightsOn: this.isHeadlightsActive(),
+        driftScore: 0,
+        drifting: false,
+        raceStatus: this.countdownTimer > 0 ? 'grid' : 'racing',
+        finishTimeSec: null,
+        wasRecovery: true,
+      },
+      true
+    );
+    this.emitHud();
+  }
+
+  public syncOnlineRoster(
+    players: RoomPlayerSnapshot[],
+    spawns: Record<string, PlayerSpawnPoint>
+  ): void {
+    if (!this.mpSessionIdActive) return;
+    this.mpRoomPlayers = players;
+    this.remoteController.syncRoster(
+      players,
+      this.multiplayerLocalUid,
+      spawns
+    );
+  }
+
+  public handleRemoteHorn(playerId: string, active: boolean): void {
+    if (!this.mpSessionIdActive) return;
+    this.remoteController.triggerHorn(playerId, active);
+    if (active) {
+      const rem = this.remoteController
+        .getRemotePositions()
+        .find((r) => r.playerId === playerId);
+      const dist = rem
+        ? Math.hypot(rem.x - this.car.x, rem.z - this.car.z)
+        : 0;
+      if (dist < 140) {
+        this.audio.playHorn(true);
+      }
+    }
+  }
+
+  public handleRemoteHeadlights(playerId: string, on: boolean): void {
+    if (!this.mpSessionIdActive) return;
+    this.remoteController.setHeadlights(playerId, on);
+  }
+
+  public toggleHeadlights(): boolean {
+    const next = !this.isHeadlightsActive();
+    this.localHeadlightsManual = next;
+    this.callbacks.onMultiplayerHeadlights?.(next);
+    this.emitHud();
+    return next;
+  }
+
+  public triggerHorn(): void {
+    this.audio.unlock();
+    this.audio.playHorn(false);
+    this.callbacks.onMultiplayerHorn?.(true);
+  }
+
+  private isHeadlightsActive(lighting?: EvaluatedTimeLighting): boolean {
+    if (this.localHeadlightsManual !== null) {
+      return this.localHeadlightsManual;
+    }
+    const preset = lighting ?? this.getLighting();
+    return preset.headlightLevel > 0.05;
   }
 
   public startMultiplayerStage(params: {
@@ -1610,6 +1830,7 @@ export class RallyEngine {
   }
 
   public startNearbyStage(): void {
+    if (this.multiplayerActive) return;
     if (this.freeRoam && this.nearbyStartEvent) {
       this.startStage(this.nearbyStartEvent);
     }
@@ -1647,9 +1868,10 @@ export class RallyEngine {
         }
       }
     }
-    this.nearbyStartEvent = this.freeRoam
-      ? findNearbyStageStart(this.car.x, this.car.z)
-      : null;
+    this.nearbyStartEvent =
+      this.freeRoam && !this.multiplayerActive
+        ? findNearbyStageStart(this.car.x, this.car.z)
+        : null;
     this.resetTireTracks();
     this.syncSceneModeVisibility();
     this.world?.setActiveStageGates(this.freeRoam ? null : this.currentEventId);
@@ -1699,6 +1921,12 @@ export class RallyEngine {
     this.clearInputs();
     this.audio.silence();
     this.multiplayerActive = false;
+    this.mpSessionIdActive = false;
+    this.mpOverrideTimeOfDay = null;
+    this.mpWeather = 'clear';
+    this.mpRoomPlayers = [];
+    this.localHeadlightsManual = null;
+    this.remoteController.clear();
     this.clearRemoteRacers();
     this.freeRoam = false;
     this.screen = 'title';
@@ -1725,6 +1953,21 @@ export class RallyEngine {
     this.world?.chunkManager.warmUp(this.car.x, this.car.z);
     this.camInitialized = false;
     this.snapCameraImmediate();
+    if (this.mpSessionIdActive) {
+      this.callbacks.onMultiplayerTelemetry?.(
+        0,
+        {
+          car: this.car,
+          headlightsOn: this.isHeadlightsActive(),
+          driftScore: this.driftAccumulatedScore,
+          drifting: false,
+          raceStatus: this.car.finished ? 'finished' : 'racing',
+          finishTimeSec: this.car.finished ? this.car.elapsedTime : null,
+          wasRecovery: true,
+        },
+        true
+      );
+    }
     this.emitHud();
   }
 
@@ -1988,7 +2231,13 @@ export class RallyEngine {
 
     if (this.screen !== 'playing') return;
 
-    if (code === 'KeyE' && this.freeRoam && this.nearbyStartEvent && !e.repeat) {
+    if (
+      code === 'KeyE' &&
+      this.freeRoam &&
+      !this.multiplayerActive &&
+      this.nearbyStartEvent &&
+      !e.repeat
+    ) {
       this.startNearbyStage();
       return;
     }
@@ -2000,6 +2249,14 @@ export class RallyEngine {
 
     if (code === 'KeyR') {
       if (!e.repeat) this.triggerRecover();
+      return;
+    }
+    if (code === 'KeyH' && !e.repeat) {
+      this.toggleHeadlights();
+      return;
+    }
+    if (code === 'KeyG' && !e.repeat) {
+      this.triggerHorn();
       return;
     }
     if (code === 'KeyW' || code === 'ArrowUp') this.input.throttle = true;
@@ -2407,6 +2664,18 @@ export class RallyEngine {
             GLB_CAR_SPEC_BY_ID[playerCarId]?.label ?? 'Gold Mustang';
 
           if (this.multiplayerActive) {
+            this.callbacks.onMultiplayerTelemetry?.(
+              0,
+              {
+                car: this.car,
+                headlightsOn: this.isHeadlightsActive(),
+                driftScore: this.driftAccumulatedScore,
+                drifting: false,
+                raceStatus: 'finished',
+                finishTimeSec: this.car.elapsedTime,
+              },
+              true
+            );
             this.callbacks.onLocalTelemetry?.({
               x: this.car.x,
               y: this.car.y,
@@ -2491,9 +2760,10 @@ export class RallyEngine {
       );
       this.updateRegionalAtmosphere(lighting);
 
-      this.nearbyStartEvent = this.freeRoam
-        ? findNearbyStageStart(this.car.x, this.car.z)
-        : null;
+      this.nearbyStartEvent =
+        this.freeRoam && !this.multiplayerActive
+          ? findNearbyStageStart(this.car.x, this.car.z)
+          : null;
 
       this.updateDustAndTracks(dt);
       this.audio.updateContinuous({
@@ -2520,32 +2790,83 @@ export class RallyEngine {
       this.syncCarTransform(smoothPlayerPose);
       this.syncBotTransforms(renderAlpha);
       if (this.multiplayerActive) {
-        this.syncRemoteTransforms(dt, now);
-        this.remoteTelemetryEmitTimer += dt;
-        if (this.remoteTelemetryEmitTimer >= 0.08) {
-          this.remoteTelemetryEmitTimer = 0;
-          this.callbacks.onLocalTelemetry?.({
-            x: this.car.x,
-            y: this.car.y,
-            z: this.car.z,
-            yaw: this.car.yaw,
-            vx: this.car.vx,
-            vz: this.car.vz,
-            speed: this.car.speed,
-            steerAngle: this.car.steerAngle,
-            brake: this.activeBrakeInput,
-            nitroActive: this.car.nitroActive,
-            nitroStage: this.car.nitroStage,
-            currentS: this.car.currentS,
-            checkpointIndex: this.car.nextCheckpointIndex,
-            finished: this.car.finished,
-            finishTimeSec: this.car.finished ? this.car.elapsedTime : null,
+        const isDriftingNow =
+          this.car.speed > 5.5 && Math.abs(this.car.slipAngle) > 0.22;
+        if (isDriftingNow) {
+          this.driftAccumulatedScore += dt * this.car.speed * 14;
+        }
+        if (this.mpSessionIdActive) {
+          const sampleFn =
+            this.callbacks.sampleRemotePlayer ?? (() => null);
+          this.remoteController.update({
+            dtSec: dt,
+            localCarX: this.car.x,
+            localCarY: this.car.y,
+            localCarZ: this.car.z,
+            visible: true,
+            nightFactor: lighting.headlightLevel,
+            samplePlayer: sampleFn,
+          });
+          // Soft separation impulse when Collisions enabled and spawn protection has ended
+          if (
+            this.mpCollisionsEnabled &&
+            Date.now() > this.mpSpawnProtectionUntilMs
+          ) {
+            const others = this.remoteController.getRemotePositions();
+            for (const rem of others) {
+              const dx = this.car.x - rem.x;
+              const dz = this.car.z - rem.z;
+              const distSq = dx * dx + dz * dz;
+              if (distSq > 0.001 && distSq < 6.2) {
+                const dist = Math.sqrt(distSq);
+                const push = (2.5 - dist) * 0.45;
+                this.car.x += (dx / dist) * push;
+                this.car.z += (dz / dist) * push;
+                this.car.vx += (dx / dist) * 1.8;
+                this.car.vz += (dz / dist) * 1.8;
+              }
+            }
+          }
+          this.callbacks.onMultiplayerTelemetry?.(dt, {
+            car: this.car,
+            headlightsOn: this.isHeadlightsActive(lighting),
+            driftScore: this.driftAccumulatedScore,
+            drifting: isDriftingNow,
             raceStatus: this.car.finished
               ? 'finished'
-              : this.countdownTimer > 0
+              : !this.freeRoam && this.countdownTimer > 0
                 ? 'grid'
                 : 'racing',
+            finishTimeSec: this.car.finished ? this.car.elapsedTime : null,
           });
+        } else {
+          this.syncRemoteTransforms(dt, now);
+          this.remoteTelemetryEmitTimer += dt;
+          if (this.remoteTelemetryEmitTimer >= 0.08) {
+            this.remoteTelemetryEmitTimer = 0;
+            this.callbacks.onLocalTelemetry?.({
+              x: this.car.x,
+              y: this.car.y,
+              z: this.car.z,
+              yaw: this.car.yaw,
+              vx: this.car.vx,
+              vz: this.car.vz,
+              speed: this.car.speed,
+              steerAngle: this.car.steerAngle,
+              brake: this.activeBrakeInput,
+              nitroActive: this.car.nitroActive,
+              nitroStage: this.car.nitroStage,
+              currentS: this.car.currentS,
+              checkpointIndex: this.car.nextCheckpointIndex,
+              finished: this.car.finished,
+              finishTimeSec: this.car.finished ? this.car.elapsedTime : null,
+              raceStatus: this.car.finished
+                ? 'finished'
+                : this.countdownTimer > 0
+                  ? 'grid'
+                  : 'racing',
+            });
+          }
         }
       }
       this.updateChaseCamera(dt, smoothPlayerPose);
@@ -2833,8 +3154,14 @@ export class RallyEngine {
       }
     }
 
-    // Player car forward headlights & lens glow: strictly OFF during daytime, ON only at night
-    const headLvl = preset.headlightLevel;
+    // Player car forward headlights & lens glow: on at night OR when manually toggled with [H]
+    const manualOn = this.localHeadlightsManual;
+    const headLvl =
+      manualOn === true
+        ? Math.max(0.9, preset.headlightLevel)
+        : manualOn === false
+          ? 0
+          : preset.headlightLevel;
     const lensGlow = headLvl > 0.02 ? headLvl * 1.35 : 0;
     if (this.carRig?.headlightMats) {
       for (const m of this.carRig.headlightMats) {
@@ -2844,7 +3171,7 @@ export class RallyEngine {
     for (const bot of this.bots) {
       if (bot.rig?.headlightMats) {
         for (const m of bot.rig.headlightMats) {
-          m.emissiveIntensity = lensGlow;
+          m.emissiveIntensity = preset.headlightLevel > 0.02 ? preset.headlightLevel * 1.35 : 0;
         }
       }
     }
@@ -3131,6 +3458,37 @@ export class RallyEngine {
       },
     ];
 
+    if (this.mpSessionIdActive) {
+      const remByPos = new Map(
+        this.remoteController.getRemotePositions().map((r) => [r.playerId, r])
+      );
+      for (const rp of this.mpRoomPlayers) {
+        if (rp.playerId === this.multiplayerLocalUid) continue;
+        const sampled = this.callbacks.sampleRemotePlayer?.(rp.playerId) ?? null;
+        const pos = remByPos.get(rp.playerId);
+        const carProxy = createInitialCarState(this.track);
+        carProxy.x = sampled?.x ?? pos?.x ?? 0;
+        carProxy.y = sampled?.y ?? pos?.y ?? 0;
+        carProxy.z = sampled?.z ?? pos?.z ?? 0;
+        carProxy.yaw = sampled?.yaw ?? 0;
+        carProxy.speed = sampled?.speed ?? pos?.speed ?? 0;
+        carProxy.currentS = sampled?.currentS ?? 0;
+        carProxy.finished = rp.raceStatus === 'finished';
+        const carLabel =
+          GLB_CAR_SPEC_BY_ID[rp.customization.carId]?.label ?? 'Gold Mustang';
+        items.push({
+          id: rp.playerId,
+          name: rp.connected ? rp.displayName : `${rp.displayName} (Offline)`,
+          carName: carLabel,
+          number: rp.slotIndex + 1,
+          isPlayer: false,
+          car: carProxy,
+          finishTimeSec: rp.finishTimeSec,
+        });
+      }
+      return items;
+    }
+
     for (const entry of this.remoteRacers.values()) {
       const carProxy = createInitialCarState(this.track);
       carProxy.x = entry.renderedX;
@@ -3212,6 +3570,7 @@ export class RallyEngine {
       nitroStage: this.car.nitroStage,
       cameraMode: this.cameraMode,
       gamepadConnected: this.gamepadConnected,
+      headlightsOn: this.isHeadlightsActive(),
       perf: { ...this.perfStats },
     });
   }
@@ -3240,6 +3599,7 @@ export class RallyEngine {
 
     this.clearBotMeshes();
     this.clearRemoteRacers();
+    this.remoteController.dispose();
     this.glbLibrary.dispose();
     this.audio.dispose();
     if (this.previewCustomCarTemplate) {

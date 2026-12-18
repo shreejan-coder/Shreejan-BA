@@ -275,6 +275,7 @@ export interface HudSnapshot {
   nitroStage: NitroStage;
   cameraMode: CameraViewId;
   gamepadConnected: boolean;
+  headlightsOn?: boolean;
   perf: PerfStats;
 }
 

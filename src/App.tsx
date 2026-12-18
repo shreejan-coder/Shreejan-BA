@@ -4,6 +4,7 @@ import { FinishModal } from './components/FinishModal';
 import { GarageModal } from './components/GarageModal';
 import { GuestMigrationModal } from './components/GuestMigrationModal';
 import { MapMenuModal } from './components/MapMenuModal';
+import { MultiplayerHudOverlay } from './components/MultiplayerHudOverlay';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { OrientationOverlay } from './components/OrientationOverlay';
 import { PauseModal } from './components/PauseModal';
@@ -58,29 +59,29 @@ import {
   type InputSourceKind,
   type MergedTouchInputs,
 } from './game/inputMode';
-import {
-  loadActiveLobbyRecord,
-  normalizeLobbyError,
-  RealtimeLobbyController,
-  saveActiveLobbyRecord,
-} from './game/multiplayerLobby';
-import {
-  buildMultiplayerStandings,
-  canAwardMultiplayerResult,
-  computeSyncedCountdownRemainingSec,
-} from './game/multiplayerPure';
+import { canAwardMultiplayerResult } from './game/multiplayerPure';
 import type {
   CompactTelemetryPayload,
-  LobbySnapshot,
-  MultiplayerConnectionState,
-  MultiplayerStandingsEntry,
-  RemoteRacerState,
+  PlayerRaceStatus,
 } from './game/multiplayerTypes';
 import {
   RallyEngine,
   type GamepadMenuAction,
   type StageFinishPayload,
 } from './game/RallyEngine';
+import { loadSavedNickname } from './multiplayer/ConnectionManager';
+import { NetworkManager } from './multiplayer/NetworkManager';
+import type {
+  ConnectionStatus,
+  CreateRoomPayload,
+  JoinRoomPayload,
+  PublicRoomSummary,
+  QuickPlayPayload,
+  RaceStandingsItem,
+  RoomSettings,
+  RoomStateSnapshot,
+  VehicleCustomization,
+} from './multiplayer/types';
 import type {
   BotDifficulty,
   CameraViewId,
@@ -117,7 +118,7 @@ interface PendingGuestMigration {
 }
 
 interface MultiplayerResultsSummary {
-  standings: MultiplayerStandingsEntry[];
+  standings: RaceStandingsItem[];
   coinsEarned: number;
   wonRace: boolean;
   stageTime: number;
@@ -165,29 +166,10 @@ const INITIAL_HUD: HudSnapshot = {
   },
 };
 
-function buildRemoteRacersFromSnapshot(
-  snap: LobbySnapshot,
-  localUid: string
-): RemoteRacerState[] {
-  return Object.values(snap.players)
-    .filter((p) => p.uid !== localUid)
-    .sort((a, b) => a.slotIndex - b.slotIndex)
-    .map((p) => ({
-      uid: p.uid,
-      displayName: p.displayName,
-      carId: p.carId,
-      slotIndex: p.slotIndex,
-      connected: p.connected,
-      raceStatus: p.raceStatus ?? 'grid',
-      finishTimeSec: p.finishTimeSec ?? null,
-      telemetry: snap.telemetry[p.uid] ?? null,
-    }));
-}
-
 export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<RallyEngine | null>(null);
-  const lobbyCtrlRef = useRef<RealtimeLobbyController>(new RealtimeLobbyController());
+  const networkRef = useRef<NetworkManager | null>(null);
 
   const [career, setCareer] = useState<CareerState>(() => loadCareerState());
   const [screen, setScreen] = useState<GameScreenState>('title');
@@ -214,14 +196,18 @@ export default function App() {
   const [pendingMigration, setPendingMigration] =
     useState<PendingGuestMigration | null>(null);
 
-  // Online Multiplayer Lobby & Live Race State
+  // Real-Time Socket.IO Multiplayer State
   const [multiplayerOpen, setMultiplayerOpen] = useState(false);
-  const [mpConnectionState, setMpConnectionState] =
-    useState<MultiplayerConnectionState>(() =>
-      lobbyCtrlRef.current.getConnectionState()
-    );
-  const [lobbySnapshot, setLobbySnapshot] = useState<LobbySnapshot | null>(null);
-  const [lobbyError, setLobbyError] = useState<string | null>(null);
+  const [mpConnectionStatus, setMpConnectionStatus] =
+    useState<ConnectionStatus>('disconnected');
+  const [mpPingMs, setMpPingMs] = useState(0);
+  const [mpSavedNickname, setMpSavedNickname] = useState<string>(() =>
+    loadSavedNickname()
+  );
+  const [mpRoom, setMpRoom] = useState<RoomStateSnapshot | null>(null);
+  const [mpPublicRooms, setMpPublicRooms] = useState<PublicRoomSummary[]>([]);
+  const [mpStandings, setMpStandings] = useState<RaceStandingsItem[]>([]);
+  const [mpError, setMpError] = useState<string | null>(null);
   const [mpBusy, setMpBusy] = useState(false);
   const [mpFinalStandings, setMpFinalStandings] =
     useState<MultiplayerResultsSummary | null>(null);
@@ -284,8 +270,8 @@ export default function App() {
   pendingMigrationRef.current = pendingMigration;
   const cloudSaveTimerRef = useRef<number | null>(null);
 
-  const lobbySnapshotRef = useRef<LobbySnapshot | null>(null);
-  lobbySnapshotRef.current = lobbySnapshot;
+  const mpRoomRef = useRef<RoomStateSnapshot | null>(null);
+  mpRoomRef.current = mpRoom;
   const activeMpRunIdRef = useRef<string | null>(null);
   const mpFinalStandingsRef = useRef<MultiplayerResultsSummary | null>(null);
   mpFinalStandingsRef.current = mpFinalStandings;
@@ -382,38 +368,10 @@ export default function App() {
 
   const handleMultiplayerFinished = useCallback(
     (payload: StageFinishPayload) => {
-      const snap = lobbySnapshotRef.current;
-      const user = authUserRef.current;
-      const ctrl = lobbyCtrlRef.current;
-
+      const net = networkRef.current;
+      const room = mpRoomRef.current;
+      const localId = net?.getLocalPlayerId() ?? 'local';
       localRaceStateRef.current.finishTimeSec = payload.stageTime;
-
-      if (snap && user) {
-        void ctrl.markLocalFinished(snap.meta.roomCode, user.uid, payload.stageTime).catch(() => {});
-        ctrl.publishTelemetry(
-          snap.meta.roomCode,
-          user.uid,
-          {
-            x: localRaceStateRef.current.x,
-            y: localRaceStateRef.current.y,
-            z: localRaceStateRef.current.z,
-            yaw: 0,
-            vx: 0,
-            vz: 0,
-            speed: 0,
-            steerAngle: 0,
-            brake: false,
-            nitroActive: false,
-            nitroStage: 0,
-            currentS: localRaceStateRef.current.s,
-            checkpointIndex: 7,
-            finished: true,
-            finishTimeSec: payload.stageTime,
-            raceStatus: 'finished',
-          },
-          true
-        );
-      }
 
       const eligible = canAwardMultiplayerResult({
         finished: true,
@@ -451,31 +409,58 @@ export default function App() {
         });
       }
 
-      const mePlayer = snap && user ? snap.players[user.uid] : null;
-      const remoteRacers =
-        snap && user ? buildRemoteRacersFromSnapshot(snap, user.uid) : [];
-      const built = buildMultiplayerStandings({
-        localUid: user?.uid ?? 'local',
-        localDisplayName: mePlayer?.displayName ?? user?.displayName ?? 'You',
-        localCarId: payload.playerCarId,
-        localSlotIndex: mePlayer?.slotIndex ?? 0,
-        localX: localRaceStateRef.current.x,
-        localZ: localRaceStateRef.current.z,
-        localS: localRaceStateRef.current.s,
-        localFinished: true,
-        localFinishTimeSec: payload.stageTime,
-        localRaceStatus: 'finished',
-        remoteRacers,
+      const fallbackStandings: RaceStandingsItem[] = payload.standings.map((s, idx) => {
+        const rp = room?.players.find((p) => p.playerId === s.id);
+        return {
+          playerId: s.id,
+          displayName: s.name,
+          carId: rp?.customization.carId ?? payload.playerCarId,
+          colorId: rp?.customization.colorId ?? 'crimson',
+          slotIndex: rp?.slotIndex ?? idx,
+          position: idx + 1,
+          progressS: s.progressS,
+          finished: s.finished,
+          finishTimeSec: s.finishTimeSec,
+          raceStatus: s.finished ? 'finished' : 'racing',
+          connected: rp?.connected ?? true,
+          speedKmh: 0,
+        };
       });
 
       setMpFinalStandings({
-        standings: built.standings,
+        standings: fallbackStandings,
         coinsEarned,
-        wonRace: built.localPosition === 1,
+        wonRace: payload.racePosition === 1,
         stageTime: payload.stageTime,
-        playerPosition: built.localPosition,
+        playerPosition: payload.racePosition,
         alreadyAwarded,
       });
+
+      if (net) {
+        void net
+          .submitRaceFinish(
+            payload.stageTime,
+            localRaceStateRef.current.s,
+            7
+          )
+          .then((res) => {
+            if (res.ok && res.data?.standings) {
+              const rows = res.data.standings;
+              const mine = rows.find((r) => r.playerId === localId);
+              setMpStandings(rows);
+              setMpFinalStandings((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      standings: rows,
+                      playerPosition: mine?.position ?? prev.playerPosition,
+                      wonRace: (mine?.position ?? prev.playerPosition) === 1,
+                    }
+                  : prev
+              );
+            }
+          });
+      }
 
       setFinishSummary(null);
       engineRef.current?.returnToWorkshop();
@@ -490,11 +475,6 @@ export default function App() {
       localRaceStateRef.current.y = payload.y;
       localRaceStateRef.current.z = payload.z;
       localRaceStateRef.current.s = payload.currentS;
-
-      const snap = lobbySnapshotRef.current;
-      const user = authUserRef.current;
-      if (!snap || !user) return;
-      lobbyCtrlRef.current.publishTelemetry(snap.meta.roomCode, user.uid, payload);
     },
     []
   );
@@ -518,136 +498,69 @@ export default function App() {
     [updateAndSaveCareer]
   );
 
-  const subscribeToActiveLobby = useCallback(
-    (roomCode: string, uid: string) => {
-      const ctrl = lobbyCtrlRef.current;
-      ctrl.subscribeLobby(roomCode, uid, {
-        onSnapshot: (snap) => {
-          lobbySnapshotRef.current = snap;
-          setLobbySnapshot(snap);
+  const launchOnlineSession = useCallback(
+    (payload: {
+      room: RoomStateSnapshot;
+      spawns: Record<string, import('./multiplayer/types').PlayerSpawnPoint>;
+      spawnProtectionUntilMs: number;
+      immediateActive: boolean;
+    }) => {
+      const net = networkRef.current;
+      const localId = net?.getLocalPlayerId();
+      if (!net || !localId) return;
+      const me = payload.room.players.find((p) => p.playerId === localId);
+      if (!me) return;
+      const localSpawn =
+        payload.spawns[localId] ?? Object.values(payload.spawns)[0];
+      if (!localSpawn) return;
 
-          const user = authUserRef.current;
-          if (!user || user.uid !== uid) return;
+      activeMpRunIdRef.current = payload.room.runId;
+      localRaceStateRef.current.finishTimeSec = null;
+      setMpFinalStandings(null);
+      setMpStandings([]);
+      setMultiplayerOpen(false);
+      setGarageOpen(false);
+      setMapOpen(false);
+      setSettingsOpen(false);
+      setFinishSummary(null);
 
-          const remoteRacers = buildRemoteRacersFromSnapshot(snap, uid);
-          const serverNow = ctrl.getEstimatedServerNow();
+      if (
+        careerRef.current.selectedGlbCar !== me.customization.carId &&
+        careerRef.current.ownedCars.includes(me.customization.carId)
+      ) {
+        const updated = selectOwnedGlbCar(
+          careerRef.current,
+          me.customization.carId
+        );
+        careerRef.current = updated;
+        setCareer(updated);
+        saveCareerState(updated);
+        engineRef.current?.updateCareer(updated);
+      }
 
-          if (snap.meta.status === 'countdown' || snap.meta.status === 'racing') {
-            if (activeMpRunIdRef.current !== snap.meta.runId) {
-              const me = snap.players[uid];
-              if (!me) return;
-              activeMpRunIdRef.current = snap.meta.runId;
-              localRaceStateRef.current.finishTimeSec = null;
-              setMpFinalStandings(null);
-              setMultiplayerOpen(false);
-              setGarageOpen(false);
-              setMapOpen(false);
-              setSettingsOpen(false);
-              setFinishSummary(null);
+      const countdownRemainingSec =
+        payload.immediateActive || !payload.room.raceStartAtMs
+          ? 0
+          : Math.max(
+              0,
+              (payload.room.raceStartAtMs - payload.room.serverNowMs) / 1000
+            );
 
-              // Ensure local career car matches the lobby vehicle chosen by player
-              if (
-                careerRef.current.selectedGlbCar !== me.carId &&
-                careerRef.current.ownedCars.includes(me.carId)
-              ) {
-                const updated = selectOwnedGlbCar(careerRef.current, me.carId);
-                careerRef.current = updated;
-                setCareer(updated);
-                saveCareerState(updated);
-                engineRef.current?.updateCareer(updated);
-              }
-
-              const remainingSec = computeSyncedCountdownRemainingSec(
-                snap.meta.raceStartAt,
-                serverNow
-              );
-              engineRef.current?.startMultiplayerStage({
-                runId: snap.meta.runId,
-                eventId: snap.meta.eventId,
-                difficulty: snap.meta.difficulty,
-                localUid: me.uid,
-                localDisplayName: me.displayName,
-                localSlotIndex: me.slotIndex,
-                countdownRemainingSec: remainingSec,
-                initialRemoteRacers: remoteRacers,
-                serverNowMs: serverNow,
-                reconnectTelemetry: snap.telemetry[me.uid] ?? null,
-              });
-            } else if (
-              screenRef.current === 'playing' ||
-              screenRef.current === 'paused'
-            ) {
-              engineRef.current?.setRemoteRacers(remoteRacers, serverNow);
-              if (snap.meta.status === 'countdown') {
-                const remainingSec = computeSyncedCountdownRemainingSec(
-                  snap.meta.raceStartAt,
-                  serverNow
-                );
-                engineRef.current?.syncMultiplayerCountdown(remainingSec);
-                if (snap.meta.hostUid === uid && remainingSec <= 0) {
-                  void ctrl.markRaceActive(snap.meta.roomCode);
-                }
-              }
-            } else if (mpFinalStandingsRef.current) {
-              // Refresh live finish classification as other drivers cross the line
-              const me = snap.players[uid];
-              const prevFinal = mpFinalStandingsRef.current;
-              const built = buildMultiplayerStandings({
-                localUid: uid,
-                localDisplayName: me?.displayName ?? user.displayName,
-                localCarId: me?.carId ?? careerRef.current.selectedGlbCar,
-                localSlotIndex: me?.slotIndex ?? 0,
-                localX: localRaceStateRef.current.x,
-                localZ: localRaceStateRef.current.z,
-                localS: localRaceStateRef.current.s,
-                localFinished: true,
-                localFinishTimeSec: prevFinal.stageTime,
-                localRaceStatus: 'finished',
-                remoteRacers,
-              });
-              setMpFinalStandings({
-                ...prevFinal,
-                standings: built.standings,
-                playerPosition: built.localPosition,
-                wonRace: built.localPosition === 1,
-              });
-            }
-          } else if (snap.meta.status === 'waiting') {
-            if (activeMpRunIdRef.current !== null && screenRef.current === 'title') {
-              activeMpRunIdRef.current = null;
-              setMpFinalStandings(null);
-            }
-          }
-        },
-        onKickedOrClosed: (reason) => {
-          lobbySnapshotRef.current = null;
-          setLobbySnapshot(null);
-          setMpFinalStandings(null);
-          setLobbyError(reason);
-          if (activeMpRunIdRef.current) {
-            activeMpRunIdRef.current = null;
-            engineRef.current?.returnToWorkshop();
-            setMultiplayerOpen(true);
-          }
-        },
-        onSessionReplaced: () => {
-          ctrl.unsubscribeLobby();
-          saveActiveLobbyRecord(null);
-          lobbySnapshotRef.current = null;
-          setLobbySnapshot(null);
-          setMpFinalStandings(null);
-          setLobbyError(
-            'You opened this lobby in another browser tab or device, so this tab was disconnected.'
-          );
-          if (activeMpRunIdRef.current) {
-            activeMpRunIdRef.current = null;
-            engineRef.current?.returnToWorkshop();
-            setMultiplayerOpen(true);
-          }
-        },
-        onError: (msg) => {
-          setLobbyError(msg);
-        },
+      engineRef.current?.startOnlineMultiplayerSession({
+        runId: payload.room.runId,
+        gameMode: payload.room.settings.gameMode,
+        mapId: payload.room.settings.mapId,
+        timeOfDay: payload.room.settings.timeOfDay,
+        weather: payload.room.settings.weather,
+        collisionsEnabled: payload.room.settings.collisionsEnabled,
+        spawnProtectionUntilMs: payload.spawnProtectionUntilMs,
+        localPlayerId: me.playerId,
+        localDisplayName: me.displayName,
+        localSlotIndex: me.slotIndex,
+        localSpawn,
+        players: payload.room.players,
+        spawns: payload.spawns,
+        countdownRemainingSec,
       });
     },
     []
@@ -678,6 +591,33 @@ export default function App() {
     onStageFinished: handleStageFinished,
     onMultiplayerFinish: handleMultiplayerFinished,
     onLocalTelemetry: handleLocalTelemetry,
+    onMultiplayerTelemetry: (
+      dtSec: number,
+      input: {
+        car: import('./game/types').CarState;
+        headlightsOn: boolean;
+        driftScore: number;
+        drifting: boolean;
+        raceStatus: PlayerRaceStatus;
+        finishTimeSec: number | null;
+        wasRecovery?: boolean;
+      },
+      force?: boolean
+    ) => {
+      localRaceStateRef.current.x = input.car.x;
+      localRaceStateRef.current.y = input.car.y;
+      localRaceStateRef.current.z = input.car.z;
+      localRaceStateRef.current.s = input.car.currentS;
+      networkRef.current?.emitLocalTelemetry(dtSec, input, force);
+    },
+    onMultiplayerHorn: (active: boolean) => {
+      networkRef.current?.sendHorn(active);
+    },
+    onMultiplayerHeadlights: (on: boolean) => {
+      networkRef.current?.sendHeadlights(on);
+    },
+    sampleRemotePlayer: (playerId: string) =>
+      networkRef.current?.sampleRemotePlayer(playerId) ?? null,
     onScreenChange: (nextScreen: GameScreenState) => {
       setScreen(nextScreen);
       if (nextScreen !== 'paused') {
@@ -930,19 +870,91 @@ export default function App() {
     };
   }, []);
 
-  // Monitor RTDB connection status
+  // Real-time Socket.IO NetworkManager lifecycle
   useEffect(() => {
-    const ctrl = lobbyCtrlRef.current;
-    const stop = ctrl.startConnectionMonitors((state) => {
-      setMpConnectionState(state);
+    const net = new NetworkManager({
+      onStatusChange: (status, errorMessage) => {
+        setMpConnectionStatus(status);
+        if (errorMessage) setMpError(errorMessage);
+      },
+      onPingUpdate: (pingMs) => {
+        setMpPingMs(pingMs);
+      },
+      onPublicRoomsChange: (rooms) => {
+        setMpPublicRooms(rooms);
+      },
+      onRoomChange: (nextRoom) => {
+        mpRoomRef.current = nextRoom;
+        setMpRoom(nextRoom);
+        if (!nextRoom) {
+          activeMpRunIdRef.current = null;
+          setMpStandings([]);
+          return;
+        }
+        if (
+          (nextRoom.phase === 'active' || nextRoom.phase === 'countdown') &&
+          activeMpRunIdRef.current === nextRoom.runId &&
+          (screenRef.current === 'playing' || screenRef.current === 'paused')
+        ) {
+          engineRef.current?.syncOnlineRoster(nextRoom.players, net.getSpawns());
+        } else if (nextRoom.phase === 'lobby' && activeMpRunIdRef.current !== null) {
+          activeMpRunIdRef.current = null;
+          setMpFinalStandings(null);
+          setMpStandings([]);
+        }
+      },
+      onSessionLaunch: (launchPayload) => {
+        launchOnlineSession(launchPayload);
+      },
+      onKicked: (reason) => {
+        setMpError(reason);
+        setMpFinalStandings(null);
+        setMpStandings([]);
+        if (activeMpRunIdRef.current) {
+          activeMpRunIdRef.current = null;
+          engineRef.current?.returnToWorkshop();
+          setMultiplayerOpen(true);
+        }
+      },
+      onError: (msg) => {
+        setMpError(msg);
+      },
+      onRemoteHorn: (playerId, active) => {
+        engineRef.current?.handleRemoteHorn(playerId, active);
+      },
+      onRemoteHeadlights: (playerId, on) => {
+        engineRef.current?.handleRemoteHeadlights(playerId, on);
+      },
+      onStandingsUpdate: (standings) => {
+        setMpStandings(standings);
+      },
+      onRaceFinished: (standings) => {
+        setMpStandings(standings);
+        const localId = net.getLocalPlayerId();
+        const mine = localId
+          ? standings.find((r) => r.playerId === localId)
+          : undefined;
+        setMpFinalStandings((prev) =>
+          prev
+            ? {
+                ...prev,
+                standings,
+                playerPosition: mine?.position ?? prev.playerPosition,
+                wonRace: (mine?.position ?? prev.playerPosition) === 1,
+              }
+            : prev
+        );
+      },
     });
+    networkRef.current = net;
+    net.connect();
     return () => {
-      stop();
-      ctrl.unsubscribeLobby();
+      net.dispose();
+      networkRef.current = null;
     };
-  }, []);
+  }, [launchOnlineSession]);
 
-  // Subscribe to Firebase Auth state & sync Firestore profile / career + active lobby recovery
+  // Subscribe to Firebase Auth state & sync Firestore profile / career (optional cloud saves)
   useEffect(() => {
     const unsub = subscribeToAuth((fbUser) => {
       const token = ++authSessionTokenRef.current;
@@ -953,28 +965,11 @@ export default function App() {
           window.clearTimeout(cloudSaveTimerRef.current);
           cloudSaveTimerRef.current = null;
         }
-        const prevUser = authUserRef.current;
-        const prevLobby = lobbySnapshotRef.current;
-        if (prevUser && prevLobby) {
-          void lobbyCtrlRef.current.leaveLobby(
-            prevLobby.meta.roomCode,
-            prevUser.uid,
-            prevLobby
-          );
-        } else {
-          lobbyCtrlRef.current.unsubscribeLobby();
-        }
-        if (activeMpRunIdRef.current) {
-          activeMpRunIdRef.current = null;
-          engineRef.current?.returnToWorkshop();
-        }
-        lobbySnapshotRef.current = null;
-        setLobbySnapshot(null);
-        setMpFinalStandings(null);
         setAuthUser(null);
         setPendingMigration(null);
         cloudCreatedAtRef.current = null;
         guestMigratedRef.current = false;
+        networkRef.current?.setProfile(loadSavedNickname(), null);
         return;
       }
 
@@ -990,6 +985,7 @@ export default function App() {
       };
       setAuthUser(profile);
       setAuthError(null);
+      networkRef.current?.setProfile(displayName, fbUser.uid);
 
       void (async () => {
         try {
@@ -1030,32 +1026,6 @@ export default function App() {
             });
             if (createdVal) cloudCreatedAtRef.current = createdVal;
           }
-
-          // Reconnect cleanly into an active lobby/race after browser refresh
-          const savedLobby = loadActiveLobbyRecord();
-          if (
-            savedLobby &&
-            savedLobby.uid === fbUser.uid &&
-            !lobbySnapshotRef.current &&
-            getFirebaseAvailability().rtdbAvailable
-          ) {
-            try {
-              const res = await lobbyCtrlRef.current.joinLobby({
-                rawCode: savedLobby.roomCode,
-                uid: profile.uid,
-                displayName: profile.displayName,
-                photoUrl: profile.photoUrl,
-                carId: careerRef.current.selectedGlbCar,
-              });
-              if (authSessionTokenRef.current !== token) return;
-              subscribeToActiveLobby(res.roomCode, profile.uid);
-              if (!res.reconnected) {
-                setMultiplayerOpen(true);
-              }
-            } catch {
-              saveActiveLobbyRecord(null);
-            }
-          }
         } catch (err) {
           if (authSessionTokenRef.current !== token) return;
           console.warn('[AuthSync] Failed loading cloud profile:', err);
@@ -1067,7 +1037,7 @@ export default function App() {
     });
 
     return () => unsub();
-  }, [subscribeToActiveLobby]);
+  }, []);
 
   useEffect(() => {
     const mount = canvasMountRef.current;
@@ -1112,6 +1082,14 @@ export default function App() {
         callbacksRef.current.onMultiplayerFinish(payload),
       onLocalTelemetry: (payload) =>
         callbacksRef.current.onLocalTelemetry(payload),
+      onMultiplayerTelemetry: (dtSec, input, force) =>
+        callbacksRef.current.onMultiplayerTelemetry(dtSec, input, force),
+      onMultiplayerHorn: (active) =>
+        callbacksRef.current.onMultiplayerHorn(active),
+      onMultiplayerHeadlights: (on) =>
+        callbacksRef.current.onMultiplayerHeadlights(on),
+      sampleRemotePlayer: (playerId) =>
+        callbacksRef.current.sampleRemotePlayer(playerId),
       onScreenChange: (sc) => callbacksRef.current.onScreenChange(sc),
       onCameraModeChange: (mode) => callbacksRef.current.onCameraModeChange(mode),
       onTogglePerf: () => callbacksRef.current.onTogglePerf(),
@@ -1225,121 +1203,132 @@ export default function App() {
     scheduleCloudSave(chosen, true);
   }, [scheduleCloudSave]);
 
-  const handleRetryAvailability = useCallback(() => {
-    setFirebaseAvailability(getFirebaseAvailability());
-    setMpConnectionState(lobbyCtrlRef.current.getConnectionState());
-    setAuthError(null);
-    setLobbyError(null);
+  const handleSaveNickname = useCallback((name: string) => {
+    const clean = name.trim().slice(0, 18);
+    if (clean.length < 2) return;
+    setMpSavedNickname(clean);
+    networkRef.current?.setProfile(clean, authUserRef.current?.uid ?? null);
   }, []);
 
-  const handleCreateLobby = useCallback(
-    async (opts: {
-      eventId: EventId;
-      difficulty: BotDifficulty;
-      maxPlayers: number;
-    }) => {
-      const user = authUserRef.current;
-      if (!user) return;
-      setMpBusy(true);
-      setLobbyError(null);
-      try {
-        const roomCode = await lobbyCtrlRef.current.createLobby({
-          uid: user.uid,
-          displayName: user.displayName,
-          photoUrl: user.photoUrl,
-          carId: careerRef.current.selectedGlbCar,
-          eventId: opts.eventId,
-          difficulty: opts.difficulty,
-          maxPlayers: opts.maxPlayers,
-        });
-        subscribeToActiveLobby(roomCode, user.uid);
-      } catch (err) {
-        setLobbyError(normalizeLobbyError(err));
-      } finally {
-        setMpBusy(false);
-      }
-    },
-    [subscribeToActiveLobby]
-  );
-
-  const handleJoinLobby = useCallback(
-    async (code: string) => {
-      const user = authUserRef.current;
-      if (!user) return;
-      setMpBusy(true);
-      setLobbyError(null);
-      try {
-        const res = await lobbyCtrlRef.current.joinLobby({
-          rawCode: code,
-          uid: user.uid,
-          displayName: user.displayName,
-          photoUrl: user.photoUrl,
-          carId: careerRef.current.selectedGlbCar,
-        });
-        subscribeToActiveLobby(res.roomCode, user.uid);
-      } catch (err) {
-        setLobbyError(normalizeLobbyError(err));
-      } finally {
-        setMpBusy(false);
-      }
-    },
-    [subscribeToActiveLobby]
-  );
-
-  const handleLeaveLobby = useCallback(async () => {
-    const snap = lobbySnapshotRef.current;
-    const user = authUserRef.current;
+  const handleRefreshRooms = useCallback(async () => {
+    const net = networkRef.current;
+    if (!net) return;
     setMpBusy(true);
-    setLobbyError(null);
     try {
-      if (snap && user) {
-        await lobbyCtrlRef.current.leaveLobby(snap.meta.roomCode, user.uid, snap);
-      } else {
-        lobbyCtrlRef.current.unsubscribeLobby();
-        saveActiveLobbyRecord(null);
+      net.connect();
+      await net.refreshRooms();
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleQuickPlay = useCallback(async (payload: QuickPlayPayload) => {
+    const net = networkRef.current;
+    if (!net) return;
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      const res = await net.quickPlay(payload);
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to matchmake right now.');
+      }
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleCreateRoom = useCallback(async (payload: CreateRoomPayload) => {
+    const net = networkRef.current;
+    if (!net) return;
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      const res = await net.createRoom(payload);
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to create room.');
+      }
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleJoinRoom = useCallback(async (payload: JoinRoomPayload) => {
+    const net = networkRef.current;
+    if (!net) return;
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      const res = await net.joinRoom(payload);
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to join room.');
+      }
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleLeaveRoom = useCallback(async () => {
+    const net = networkRef.current;
+    setMpBusy(true);
+    setMpError(null);
+    try {
+      if (net) {
+        await net.leaveRoom();
       }
       activeMpRunIdRef.current = null;
-      lobbySnapshotRef.current = null;
-      setLobbySnapshot(null);
+      mpRoomRef.current = null;
+      setMpRoom(null);
+      setMpStandings([]);
       setMpFinalStandings(null);
-    } catch (err) {
-      setLobbyError(normalizeLobbyError(err));
     } finally {
       setMpBusy(false);
     }
   }, []);
 
   const handleToggleReady = useCallback(async (ready: boolean) => {
-    const snap = lobbySnapshotRef.current;
-    const user = authUserRef.current;
-    if (!snap || !user) return;
+    const net = networkRef.current;
+    if (!net) return;
     setMpBusy(true);
-    setLobbyError(null);
+    setMpError(null);
     try {
-      await lobbyCtrlRef.current.setPlayerReady(snap.meta.roomCode, user.uid, ready);
-    } catch (err) {
-      setLobbyError(normalizeLobbyError(err));
+      const res = await net.setReady(ready);
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to update ready state.');
+      }
     } finally {
       setMpBusy(false);
     }
   }, []);
 
-  const handleSelectMultiplayerCar = useCallback(
-    async (carId: GlbCarId) => {
-      if (!careerRef.current.ownedCars.includes(carId)) return;
-      setFocusedCarId(carId);
-      engineRef.current?.setPreviewGlbCar(null);
-      updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, carId));
+  const handleUpdateRoomSettings = useCallback(
+    async (patch: Partial<RoomSettings>) => {
+      const net = networkRef.current;
+      if (!net) return;
+      setMpError(null);
+      const res = await net.updateSettings(patch);
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to update room settings.');
+      }
+    },
+    []
+  );
 
-      const snap = lobbySnapshotRef.current;
-      const user = authUserRef.current;
-      if (!snap || !user) return;
+  const handleUpdateCustomization = useCallback(
+    async (patch: Partial<VehicleCustomization>) => {
+      if (patch.carId && careerRef.current.ownedCars.includes(patch.carId)) {
+        setFocusedCarId(patch.carId);
+        engineRef.current?.setPreviewGlbCar(null);
+        updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, patch.carId!));
+      }
+      const net = networkRef.current;
+      if (!net || !mpRoomRef.current) return;
       setMpBusy(true);
-      setLobbyError(null);
+      setMpError(null);
       try {
-        await lobbyCtrlRef.current.setPlayerCar(snap.meta.roomCode, user.uid, carId);
-      } catch (err) {
-        setLobbyError(normalizeLobbyError(err));
+        const res = await net.updateCustomization(patch);
+        if (!res.ok) {
+          setMpError(res.error ?? 'Unable to update customization.');
+        }
       } finally {
         setMpBusy(false);
       }
@@ -1347,74 +1336,49 @@ export default function App() {
     [updateAndSaveCareer]
   );
 
-  const handleUpdateHostConfig = useCallback(
-    async (patch: {
-      eventId?: EventId;
-      difficulty?: BotDifficulty;
-      maxPlayers?: number;
-    }) => {
-      const snap = lobbySnapshotRef.current;
-      const user = authUserRef.current;
-      if (!snap || !user || snap.meta.hostUid !== user.uid) return;
-      setLobbyError(null);
-      try {
-        await lobbyCtrlRef.current.updateHostConfig(snap.meta.roomCode, patch);
-      } catch (err) {
-        setLobbyError(normalizeLobbyError(err));
-      }
-    },
-    []
-  );
-
-  const handleKickPlayer = useCallback(
-    async (targetUid: string, slotIndex: number) => {
-      const snap = lobbySnapshotRef.current;
-      const user = authUserRef.current;
-      if (!snap || !user || snap.meta.hostUid !== user.uid) return;
-      setMpBusy(true);
-      setLobbyError(null);
-      try {
-        await lobbyCtrlRef.current.kickPlayer(snap.meta.roomCode, targetUid, slotIndex);
-      } catch (err) {
-        setLobbyError(normalizeLobbyError(err));
-      } finally {
-        setMpBusy(false);
-      }
-    },
-    []
-  );
-
-  const handleStartMultiplayerRace = useCallback(async () => {
-    const snap = lobbySnapshotRef.current;
-    const user = authUserRef.current;
-    if (!snap || !user) return;
+  const handleKickPlayer = useCallback(async (targetPlayerId: string) => {
+    const net = networkRef.current;
+    if (!net) return;
     setMpBusy(true);
-    setLobbyError(null);
+    setMpError(null);
     try {
-      await lobbyCtrlRef.current.startRace(snap.meta.roomCode, snap, user.uid);
-    } catch (err) {
-      setLobbyError(normalizeLobbyError(err));
+      const res = await net.kickPlayer(targetPlayerId);
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to kick driver.');
+      }
     } finally {
       setMpBusy(false);
     }
   }, []);
 
-  const handleResetLobbyForNextRace = useCallback(async () => {
-    const snap = lobbySnapshotRef.current;
-    const user = authUserRef.current;
-    if (!snap || !user) return;
+  const handleStartSession = useCallback(async () => {
+    const net = networkRef.current;
+    if (!net) return;
     setMpBusy(true);
-    setLobbyError(null);
+    setMpError(null);
+    try {
+      const res = await net.startSession();
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to start session.');
+      }
+    } finally {
+      setMpBusy(false);
+    }
+  }, []);
+
+  const handleResetToLobby = useCallback(async () => {
+    const net = networkRef.current;
+    if (!net) return;
+    setMpBusy(true);
+    setMpError(null);
     try {
       activeMpRunIdRef.current = null;
       setMpFinalStandings(null);
-      await lobbyCtrlRef.current.resetLobbyForNextRace(
-        snap.meta.roomCode,
-        snap,
-        user.uid
-      );
-    } catch (err) {
-      setLobbyError(normalizeLobbyError(err));
+      setMpStandings([]);
+      const res = await net.resetToLobby();
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to return to lobby.');
+      }
     } finally {
       setMpBusy(false);
     }
@@ -1640,14 +1604,13 @@ export default function App() {
     setFocusedCarId(careerRef.current.selectedGlbCar);
     engineRef.current?.setPreviewGlbCar(null);
 
-    if (activeMpRunIdRef.current && lobbySnapshotRef.current && authUserRef.current) {
-      const snap = lobbySnapshotRef.current;
-      const user = authUserRef.current;
+    if (activeMpRunIdRef.current) {
       activeMpRunIdRef.current = null;
-      lobbySnapshotRef.current = null;
-      setLobbySnapshot(null);
+      mpRoomRef.current = null;
+      setMpRoom(null);
+      setMpStandings([]);
       setMpFinalStandings(null);
-      void lobbyCtrlRef.current.leaveLobby(snap.meta.roomCode, user.uid, snap);
+      void networkRef.current?.leaveRoom();
     }
 
     engineRef.current?.returnToWorkshop();
@@ -2028,7 +1991,11 @@ export default function App() {
           onSignIn={() => void handleSignIn()}
           onSignOut={() => void handleSignOut()}
           onDismissAuthError={() => setAuthError(null)}
-          onOpenMultiplayer={() => setMultiplayerOpen(true)}
+          onOpenMultiplayer={() => {
+            setMultiplayerOpen(true);
+            networkRef.current?.connect();
+            void networkRef.current?.refreshRooms();
+          }}
           onRetryCarModels={() => engineRef.current?.retryCarModels()}
           onSelectDifficulty={handleSelectDifficulty}
           onFocusCar={handleFocusCar}
@@ -2090,30 +2057,30 @@ export default function App() {
       {screen === 'title' && multiplayerOpen && (
         <MultiplayerModal
           career={career}
-          user={authUser}
-          authLoading={authLoading}
-          authError={authError}
-          firebaseAvailability={firebaseAvailability}
-          connectionState={mpConnectionState}
-          lobbySnapshot={lobbySnapshot}
-          lobbyError={lobbyError}
+          connectionStatus={mpConnectionStatus}
+          pingMs={mpPingMs}
+          localPlayerId={networkRef.current?.getLocalPlayerId() ?? null}
+          savedNickname={mpSavedNickname}
+          authDisplayName={authUser?.displayName ?? null}
+          room={mpRoom}
+          publicRooms={mpPublicRooms}
+          standings={mpStandings}
+          raceResultsSummary={mpFinalStandings}
           busyAction={mpBusy}
-          finalStandings={mpFinalStandings}
-          onSignIn={() => void handleSignIn()}
-          onRetryAvailability={handleRetryAvailability}
-          onCreateLobby={handleCreateLobby}
-          onJoinLobby={handleJoinLobby}
-          onLeaveLobby={handleLeaveLobby}
+          errorMessage={mpError}
+          onSaveNickname={handleSaveNickname}
+          onRefreshRooms={handleRefreshRooms}
+          onQuickPlay={handleQuickPlay}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onLeaveRoom={handleLeaveRoom}
           onToggleReady={handleToggleReady}
-          onSelectCar={handleSelectMultiplayerCar}
-          onUpdateHostConfig={handleUpdateHostConfig}
+          onUpdateSettings={handleUpdateRoomSettings}
+          onUpdateCustomization={handleUpdateCustomization}
           onKickPlayer={handleKickPlayer}
-          onStartRace={handleStartMultiplayerRace}
-          onResetLobbyForNextRace={handleResetLobbyForNextRace}
-          onClearError={() => {
-            setLobbyError(null);
-            setAuthError(null);
-          }}
+          onStartSession={handleStartSession}
+          onResetToLobby={handleResetToLobby}
+          onClearError={() => setMpError(null)}
           onClose={() => setMultiplayerOpen(false)}
         />
       )}
@@ -2132,22 +2099,43 @@ export default function App() {
         <>
           <RaceHud
             eventId={
-              multiplayerActive && lobbySnapshot
-                ? lobbySnapshot.meta.eventId
+              multiplayerActive && mpRoom
+                ? mpRoom.settings.mapId
                 : career.selectedEvent
             }
             carName={activeCarSpec.label}
             hud={hud}
             showPerf={showPerf}
             touchControlsVisible={touchHudActive}
-            multiplayerConnectionState={
-              multiplayerActive ? mpConnectionState : null
-            }
-            onReconnectMultiplayer={handleRetryAvailability}
+            multiplayerConnectionState={null}
             onPause={() => engineRef.current?.pause()}
             onCycleCamera={() => engineRef.current?.cycleCameraMode()}
             onStartNearbyStage={handleStartNearbyStage}
           />
+
+          {screen === 'playing' &&
+            multiplayerActive &&
+            mpRoom &&
+            networkRef.current?.getLocalPlayerId() && (
+            <MultiplayerHudOverlay
+              room={mpRoom}
+              localPlayerId={networkRef.current.getLocalPlayerId()!}
+              connectionStatus={mpConnectionStatus}
+              pingMs={mpPingMs}
+              headlightsOn={Boolean(hud.headlightsOn)}
+              standings={mpStandings}
+              onToggleHeadlights={() => {
+                engineRef.current?.toggleHeadlights();
+              }}
+              onHorn={() => {
+                engineRef.current?.triggerHorn();
+              }}
+              onReconnect={() => {
+                networkRef.current?.connect();
+              }}
+              onLeaveSession={handleReturnToWorkshop}
+            />
+          )}
 
           <TouchControlsOverlay
             visible={touchControlsVisible}
@@ -2225,8 +2213,8 @@ export default function App() {
       {screen === 'paused' && (
         <PauseModal
           eventName={
-            multiplayerActive && lobbySnapshot
-              ? EVENTS_META.find((e) => e.id === lobbySnapshot.meta.eventId)?.name ??
+            multiplayerActive && mpRoom
+              ? EVENTS_META.find((e) => e.id === mpRoom.settings.mapId)?.name ??
                 activeMeta.name
               : activeMeta.name
           }

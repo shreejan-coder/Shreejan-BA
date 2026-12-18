@@ -213,6 +213,12 @@ export class RallyAudio {
     setTimeout(() => this.playTone(1046.5, 0.14, 'sine', 0.17), 55);
   }
 
+  public playHorn(isRemote = false): void {
+    const scale = isRemote ? 0.55 : 1;
+    this.playTone(415.3, 0.18, 'triangle', 0.16 * scale);
+    this.playTone(523.25, 0.18, 'sawtooth', 0.11 * scale);
+  }
+
   public silence(): void {
     if (!this.ctx || !this.engineGain || !this.gravelGain) return;
     const t = this.ctx.currentTime;
