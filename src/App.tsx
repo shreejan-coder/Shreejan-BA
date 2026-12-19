@@ -75,7 +75,6 @@ import type {
   ConnectionStatus,
   CreateRoomPayload,
   JoinRoomPayload,
-  MultiplayerTransportMode,
   PublicRoomSummary,
   QuickPlayPayload,
   RaceStandingsItem,
@@ -188,7 +187,23 @@ export default function App() {
 
   // Firebase Auth & Cloud Sync State
   const [firebaseAvailability, setFirebaseAvailability] = useState<FirebaseAvailability>(
-    () => getFirebaseAvailability()
+    () => {
+      try {
+        return getFirebaseAvailability();
+      } catch (err) {
+        return {
+          configured: false,
+          firestoreAvailable: false,
+          rtdbAvailable: false,
+          offline: true,
+          reason:
+            err instanceof Error
+              ? err.message
+              : 'Firebase is temporarily unavailable. Single-player works normally.',
+          projectId: null,
+        };
+      }
+    }
   );
   const [authUser, setAuthUser] = useState<AuthProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
@@ -197,10 +212,8 @@ export default function App() {
   const [pendingMigration, setPendingMigration] =
     useState<PendingGuestMigration | null>(null);
 
-  // Real-Time Multiplayer State (Socket.IO / Firebase RTDB)
+  // Real-Time Multiplayer State (Firebase Realtime Database)
   const [multiplayerOpen, setMultiplayerOpen] = useState(false);
-  const [mpTransportMode, setMpTransportMode] =
-    useState<MultiplayerTransportMode>('socketio');
   const [mpConnectionStatus, setMpConnectionStatus] =
     useState<ConnectionStatus>('disconnected');
   const [mpPingMs, setMpPingMs] = useState(0);
@@ -873,104 +886,123 @@ export default function App() {
     };
   }, []);
 
-  // Real-time Socket.IO NetworkManager lifecycle
+  // Real-time Firebase Realtime Database NetworkManager lifecycle (isolated so core game always loads)
   useEffect(() => {
-    const net = new NetworkManager({
-      onStatusChange: (status, errorMessage) => {
-        setMpConnectionStatus(status);
-        if (errorMessage) {
-          setMpError(errorMessage);
-        } else if (status === 'connected') {
-          setMpError(null);
-        }
-      },
-      onTransportChange: (mode) => {
-        setMpTransportMode(mode);
-        setMpError(null);
-        setMpPingMs(0);
-      },
-      onPingUpdate: (pingMs) => {
-        setMpPingMs(pingMs);
-      },
-      onPublicRoomsChange: (rooms) => {
-        setMpPublicRooms(rooms);
-      },
-      onRoomChange: (nextRoom) => {
-        mpRoomRef.current = nextRoom;
-        setMpRoom(nextRoom);
-        if (!nextRoom) {
-          activeMpRunIdRef.current = null;
-          setMpStandings([]);
-          return;
-        }
-        if (
-          (nextRoom.phase === 'active' || nextRoom.phase === 'countdown') &&
-          activeMpRunIdRef.current === nextRoom.runId &&
-          (screenRef.current === 'playing' || screenRef.current === 'paused')
-        ) {
-          engineRef.current?.syncOnlineRoster(nextRoom.players, net.getSpawns());
-        } else if (nextRoom.phase === 'lobby' && activeMpRunIdRef.current !== null) {
-          activeMpRunIdRef.current = null;
+    let net: NetworkManager | null = null;
+    try {
+      net = new NetworkManager({
+        onStatusChange: (status, errorMessage) => {
+          setMpConnectionStatus(status);
+          if (errorMessage) {
+            setMpError(errorMessage);
+          } else if (status === 'connected') {
+            setMpError(null);
+          }
+        },
+        onPingUpdate: (pingMs) => {
+          setMpPingMs(pingMs);
+        },
+        onPublicRoomsChange: (rooms) => {
+          setMpPublicRooms(rooms);
+        },
+        onRoomChange: (nextRoom) => {
+          mpRoomRef.current = nextRoom;
+          setMpRoom(nextRoom);
+          if (!nextRoom) {
+            activeMpRunIdRef.current = null;
+            setMpStandings([]);
+            return;
+          }
+          if (
+            (nextRoom.phase === 'active' || nextRoom.phase === 'countdown') &&
+            activeMpRunIdRef.current === nextRoom.runId &&
+            (screenRef.current === 'playing' || screenRef.current === 'paused')
+          ) {
+            engineRef.current?.syncOnlineRoster(
+              nextRoom.players,
+              net?.getSpawns() ?? {}
+            );
+          } else if (nextRoom.phase === 'lobby' && activeMpRunIdRef.current !== null) {
+            activeMpRunIdRef.current = null;
+            setMpFinalStandings(null);
+            setMpStandings([]);
+          }
+        },
+        onSessionLaunch: (launchPayload) => {
+          launchOnlineSession(launchPayload);
+        },
+        onKicked: (reason) => {
+          setMpError(reason);
           setMpFinalStandings(null);
           setMpStandings([]);
-        }
-      },
-      onSessionLaunch: (launchPayload) => {
-        launchOnlineSession(launchPayload);
-      },
-      onKicked: (reason) => {
-        setMpError(reason);
-        setMpFinalStandings(null);
-        setMpStandings([]);
-        if (activeMpRunIdRef.current) {
-          activeMpRunIdRef.current = null;
-          engineRef.current?.returnToWorkshop();
-          setMultiplayerOpen(true);
-        }
-      },
-      onError: (msg) => {
-        setMpError(msg);
-      },
-      onRemoteHorn: (playerId, active) => {
-        engineRef.current?.handleRemoteHorn(playerId, active);
-      },
-      onRemoteHeadlights: (playerId, on) => {
-        engineRef.current?.handleRemoteHeadlights(playerId, on);
-      },
-      onStandingsUpdate: (standings) => {
-        setMpStandings(standings);
-      },
-      onRaceFinished: (standings) => {
-        setMpStandings(standings);
-        const localId = net.getLocalPlayerId();
-        const mine = localId
-          ? standings.find((r) => r.playerId === localId)
-          : undefined;
-        setMpFinalStandings((prev) =>
-          prev
-            ? {
-                ...prev,
-                standings,
-                playerPosition: mine?.position ?? prev.playerPosition,
-                wonRace: (mine?.position ?? prev.playerPosition) === 1,
-              }
-            : prev
-        );
-      },
-    });
-    networkRef.current = net;
-    net.connect();
+          if (activeMpRunIdRef.current) {
+            activeMpRunIdRef.current = null;
+            engineRef.current?.returnToWorkshop();
+            setMultiplayerOpen(true);
+          }
+        },
+        onError: (msg) => {
+          setMpError(msg);
+        },
+        onRemoteHorn: (playerId, active) => {
+          engineRef.current?.handleRemoteHorn(playerId, active);
+        },
+        onRemoteHeadlights: (playerId, on) => {
+          engineRef.current?.handleRemoteHeadlights(playerId, on);
+        },
+        onStandingsUpdate: (standings) => {
+          setMpStandings(standings);
+        },
+        onRaceFinished: (standings) => {
+          setMpStandings(standings);
+          const localId = net?.getLocalPlayerId() ?? null;
+          const mine = localId
+            ? standings.find((r) => r.playerId === localId)
+            : undefined;
+          setMpFinalStandings((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  standings,
+                  playerPosition: mine?.position ?? prev.playerPosition,
+                  wonRace: (mine?.position ?? prev.playerPosition) === 1,
+                }
+              : prev
+          );
+        },
+      });
+      networkRef.current = net;
+      net.connect();
+    } catch (err) {
+      console.warn('[Multiplayer] Failed to initialize multiplayer transport:', err);
+      setMpConnectionStatus('error');
+      setMpError(
+        err instanceof Error
+          ? err.message
+          : 'Multiplayer unavailable. Single-player continues normally.'
+      );
+    }
     return () => {
-      net.dispose();
+      try {
+        net?.dispose();
+      } catch {
+        // Ignore teardown errors
+      }
       networkRef.current = null;
     };
   }, [launchOnlineSession]);
 
   // Subscribe to Firebase Auth state & sync Firestore profile / career (optional cloud saves)
   useEffect(() => {
-    const unsub = subscribeToAuth((fbUser) => {
-      const token = ++authSessionTokenRef.current;
-      setFirebaseAvailability(getFirebaseAvailability());
+    let unsub: (() => void) | null = null;
+    try {
+      unsub = subscribeToAuth((fbUser) => {
+        const token = ++authSessionTokenRef.current;
+        try {
+          setFirebaseAvailability(getFirebaseAvailability());
+        } catch {
+          // Ignore availability check failure
+        }
 
       if (!fbUser || fbUser.isAnonymous) {
         if (cloudSaveTimerRef.current !== null) {
@@ -1046,9 +1078,19 @@ export default function App() {
           );
         }
       })();
-    });
+      });
+    } catch (err) {
+      console.warn('[AuthSync] Failed to subscribe to Firebase Auth:', err);
+      setAuthUser(null);
+    }
 
-    return () => unsub();
+    return () => {
+      try {
+        unsub?.();
+      } catch {
+        // Ignore teardown errors
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -2069,8 +2111,6 @@ export default function App() {
       {screen === 'title' && multiplayerOpen && (
         <MultiplayerModal
           career={career}
-          transportMode={mpTransportMode}
-          rtdbAvailable={firebaseAvailability.rtdbAvailable}
           connectionStatus={mpConnectionStatus}
           pingMs={mpPingMs}
           localPlayerId={networkRef.current?.getLocalPlayerId() ?? null}
@@ -2082,11 +2122,6 @@ export default function App() {
           raceResultsSummary={mpFinalStandings}
           busyAction={mpBusy}
           errorMessage={mpError}
-          onSwitchTransport={(mode) =>
-            networkRef.current
-              ? networkRef.current.switchTransport(mode)
-              : Promise.resolve()
-          }
           onRetryConnection={() => {
             setMpError(null);
             networkRef.current?.reconnectActiveTransport();

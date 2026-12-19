@@ -310,6 +310,7 @@ export class RtdbTransport {
 
   private unsubConnected: (() => void) | null = null;
   private unsubOffset: (() => void) | null = null;
+  private unsubPublicRooms: (() => void) | null = null;
   private roomUnsubs: (() => void)[] = [];
 
   private telemetrySeq = 0;
@@ -390,16 +391,19 @@ export class RtdbTransport {
       return false;
     }
 
+    const currentAuthUid = getFirebaseAuth()?.currentUser?.uid ?? null;
     if (this.unsubConnected) {
-      if (this.rtdbConnected && this.authUid) {
+      if (this.rtdbConnected && this.authUid && (!currentAuthUid || currentAuthUid === this.authUid)) {
         this.setStatus('connected', null);
         return true;
       }
-      if (this.status === 'error' || this.status === 'disconnected') {
+      if (this.status === 'error' || this.status === 'disconnected' || !this.authUid || currentAuthUid !== this.authUid) {
         this.unsubConnected();
         this.unsubConnected = null;
         this.unsubOffset?.();
         this.unsubOffset = null;
+        this.unsubPublicRooms?.();
+        this.unsubPublicRooms = null;
       } else {
         return this.rtdbConnected;
       }
@@ -448,6 +452,7 @@ export class RtdbTransport {
         if (this.activeRoomCode && this.authUid) {
           void this.registerPresence(this.activeRoomCode, this.authUid);
         }
+        this.subscribePublicRooms();
         void this.refreshRooms();
       } else if (sawConnectedOnce) {
         this.setStatus(
@@ -467,6 +472,8 @@ export class RtdbTransport {
   public disconnect(): void {
     this.clearWatchdog();
     this.cleanupRoomSubscriptions();
+    this.unsubPublicRooms?.();
+    this.unsubPublicRooms = null;
     this.unsubConnected?.();
     this.unsubConnected = null;
     this.unsubOffset?.();
@@ -484,10 +491,25 @@ export class RtdbTransport {
   public setProfile(displayName: string, firebaseUid: string | null = null): void {
     const clean = sanitizeDisplayName(displayName, this.desiredDisplayName);
     this.desiredDisplayName = clean;
-    if (firebaseUid) {
-      this.authUid = firebaseUid;
-    } else {
+    const prevUid = this.authUid;
+    const nextUid = firebaseUid ?? getFirebaseAuth()?.currentUser?.uid ?? null;
+    this.authUid = nextUid;
+    if (!firebaseUid) {
       saveNicknameLocally(clean);
+    }
+
+    if (prevUid && nextUid !== prevUid && this.activeRoomCode) {
+      this.cleanupRoomSubscriptions();
+      this.activeRoomCode = null;
+      this.rawMeta = null;
+      this.rawPlayers = {};
+      this.currentRoom = null;
+      this.spawns = {};
+      this.launchedRunId = null;
+      this.remoteStates.clear();
+      this.interpolation.clear();
+      this.callbacks.onRoomChange?.(null);
+      return;
     }
 
     const rtdb = getFirebaseRtdb();
@@ -560,7 +582,10 @@ export class RtdbTransport {
     };
   }
 
-  private async syncPublicDirectoryEntry(snapshot: RoomStateSnapshot): Promise<void> {
+  private async syncPublicDirectoryEntry(
+    snapshot: RoomStateSnapshot,
+    throwOnError = false
+  ): Promise<void> {
     const rtdb = getFirebaseRtdb();
     if (!rtdb) return;
     const pubRef = ref(rtdb, `publicRooms/${snapshot.roomCode}`);
@@ -586,7 +611,11 @@ export class RtdbTransport {
       weather: snapshot.settings.weather,
       updatedAt: this.getEstimatedServerNow(),
     };
-    await set(pubRef, entry).catch(() => {});
+    if (throwOnError) {
+      await set(pubRef, entry);
+    } else {
+      await set(pubRef, entry).catch(() => {});
+    }
   }
 
   private recomputeAndEmitRoomState(): void {
@@ -866,38 +895,71 @@ export class RtdbTransport {
     }
   }
 
+  private parsePublicRoomsSnapshot(
+    raw: Record<string, RtdbPublicRoomRecord> | null
+  ): PublicRoomSummary[] {
+    const now = this.getEstimatedServerNow();
+    const entries = Object.values(raw ?? {})
+      .filter(
+        (item): item is RtdbPublicRoomRecord =>
+          Boolean(item) &&
+          item.phase !== 'closed' &&
+          now - (item.updatedAt ?? 0) <= RTDB_ROOM_STALE_MS
+      )
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+
+    return entries.map((item) => ({
+      roomCode: item.roomCode,
+      roomName: item.roomName,
+      hostName: item.hostName,
+      gameMode: item.gameMode,
+      mapId: item.mapId,
+      playerCount: Math.max(1, item.playerCount),
+      maxPlayers: item.maxPlayers,
+      phase: item.phase,
+      hasPassword: Boolean(item.hasPassword),
+      timeOfDay: item.timeOfDay,
+      weather: item.weather,
+    }));
+  }
+
+  private subscribePublicRooms(): void {
+    const rtdb = getFirebaseRtdb();
+    if (!rtdb || this.unsubPublicRooms || !this.authUid) return;
+    const q = query(
+      ref(rtdb, 'publicRooms'),
+      orderByChild('updatedAt'),
+      limitToLast(25)
+    );
+    this.unsubPublicRooms = onValue(
+      q,
+      (snap) => {
+        const list = this.parsePublicRoomsSnapshot(
+          snap.val() as Record<string, RtdbPublicRoomRecord> | null
+        );
+        this.callbacks.onPublicRoomsChange?.(list);
+      },
+      (err) => {
+        this.callbacks.onError?.(normalizeRtdbError(err));
+      }
+    );
+  }
+
   public async refreshRooms(): Promise<PublicRoomSummary[]> {
     try {
       const rtdb = getFirebaseRtdb();
       if (!rtdb) return [];
       await this.ensureReady();
+      this.subscribePublicRooms();
       const q = query(
         ref(rtdb, 'publicRooms'),
         orderByChild('updatedAt'),
-        limitToLast(20)
+        limitToLast(25)
       );
       const snap = await get(q);
-      const now = this.getEstimatedServerNow();
-      const raw = (snap.val() as Record<string, RtdbPublicRoomRecord> | null) ?? {};
-      const list: PublicRoomSummary[] = [];
-      for (const item of Object.values(raw)) {
-        if (!item || item.phase === 'closed') continue;
-        if (now - (item.updatedAt ?? 0) > RTDB_ROOM_STALE_MS) continue;
-        list.push({
-          roomCode: item.roomCode,
-          roomName: item.roomName,
-          hostName: item.hostName,
-          gameMode: item.gameMode,
-          mapId: item.mapId,
-          playerCount: Math.max(1, item.playerCount),
-          maxPlayers: item.maxPlayers,
-          phase: item.phase,
-          hasPassword: Boolean(item.hasPassword),
-          timeOfDay: item.timeOfDay,
-          weather: item.weather,
-        });
-      }
-      list.sort((a, b) => a.playerCount - b.playerCount);
+      const list = this.parsePublicRoomsSnapshot(
+        snap.val() as Record<string, RtdbPublicRoomRecord> | null
+      );
       this.callbacks.onPublicRoomsChange?.(list);
       return list;
     } catch (err) {
@@ -951,12 +1013,7 @@ export class RtdbTransport {
       for (let attempt = 0; attempt < 6; attempt++) {
         const roomCode = generateMpRoomCode();
         const metaSnap = await get(ref(rtdb, `lobbies/${roomCode}/meta`));
-        const existing = metaSnap.val() as RtdbRoomMetaRecord | null;
-        if (
-          existing &&
-          existing.status !== 'closed' &&
-          this.getEstimatedServerNow() - existing.updatedAt < RTDB_ROOM_STALE_MS
-        ) {
+        if (metaSnap.exists()) {
           continue;
         }
 
@@ -999,17 +1056,36 @@ export class RtdbTransport {
           headlightsOn: false,
         };
 
-        await set(ref(rtdb, `lobbies/${roomCode}`), {
-          meta,
-          slots: { '0': uid },
-          players: { [uid]: hostPlayer },
-        });
+        const roomPayload: Record<string, unknown> = {
+          [`lobbies/${roomCode}/meta`]: meta,
+          [`lobbies/${roomCode}/slots/0`]: uid,
+          [`lobbies/${roomCode}/players/${uid}`]: hostPlayer,
+        };
+        if (isPublic) {
+          const publicEntry: RtdbPublicRoomRecord = {
+            roomCode,
+            roomName,
+            hostUid: uid,
+            hostName: displayName,
+            gameMode,
+            mapId: eventId,
+            playerCount: 1,
+            maxPlayers,
+            phase: 'lobby',
+            hasPassword,
+            timeOfDay,
+            weather,
+            updatedAt: now,
+          };
+          roomPayload[`publicRooms/${roomCode}`] = publicEntry;
+        }
+
+        await update(ref(rtdb), roomPayload);
 
         this.rawMeta = meta;
         this.rawPlayers = { [uid]: hostPlayer };
         const snapshot = this.buildRoomSnapshot()!;
         this.currentRoom = snapshot;
-        await this.syncPublicDirectoryEntry(snapshot);
         await this.registerPresence(roomCode, uid);
         this.subscribeToRoom(roomCode, uid);
         this.callbacks.onRoomChange?.(snapshot);
@@ -1017,7 +1093,7 @@ export class RtdbTransport {
         return { ok: true, data: { room: snapshot } };
       }
 
-      return { ok: false, error: 'Could not allocate a unique room code.' };
+      return { ok: false, error: 'Could not allocate a unique room code. Please try again.' };
     } catch (err) {
       return { ok: false, error: normalizeRtdbError(err) };
     }
@@ -1041,7 +1117,10 @@ export class RtdbTransport {
 
       const lobbySnap = await get(ref(rtdb, `lobbies/${roomCode}`));
       if (!lobbySnap.exists()) {
-        return { ok: false, error: `Room #${roomCode} was not found.` };
+        return {
+          ok: false,
+          error: `Room #${roomCode} was not found or has expired. Double-check the 6-character code or browse Public Rooms.`,
+        };
       }
 
       const raw = lobbySnap.val() as {
@@ -1260,12 +1339,20 @@ export class RtdbTransport {
       const remaining = Object.values(players).filter(
         (p) => p.uid !== uid && p.connected
       );
+
       if (remaining.length === 0) {
         await remove(ref(rtdb, `publicRooms/${roomCode}`)).catch(() => {});
-        if (meta?.hostUid === uid) {
-          await remove(ref(rtdb, `lobbies/${roomCode}`)).catch(() => {});
-          return;
-        }
+      } else if (meta?.isPublic) {
+        const nextHost =
+          meta.hostUid === uid
+            ? remaining.sort((a, b) => a.slotIndex - b.slotIndex)[0]
+            : players[meta.hostUid] ?? remaining[0];
+        await update(ref(rtdb, `publicRooms/${roomCode}`), {
+          hostUid: nextHost.uid,
+          hostName: nextHost.displayName,
+          playerCount: remaining.length,
+          updatedAt: this.getEstimatedServerNow(),
+        }).catch(() => {});
       }
 
       if (meta?.hostUid === uid && remaining.length > 0) {
@@ -1285,17 +1372,8 @@ export class RtdbTransport {
         );
       }
 
-      if (meta?.isPublic && remaining.length > 0) {
-        const nextHost =
-          meta.hostUid === uid
-            ? remaining.sort((a, b) => a.slotIndex - b.slotIndex)[0]
-            : players[meta.hostUid] ?? remaining[0];
-        await update(ref(rtdb, `publicRooms/${roomCode}`), {
-          hostUid: nextHost.uid,
-          hostName: nextHost.displayName,
-          playerCount: remaining.length,
-          updatedAt: this.getEstimatedServerNow(),
-        }).catch(() => {});
+      if (remaining.length === 0 && meta?.hostUid === uid) {
+        await remove(ref(rtdb, `lobbies/${roomCode}/meta`)).catch(() => {});
       }
     } catch {
       // ignore network cleanup failure
@@ -1355,6 +1433,12 @@ export class RtdbTransport {
       }
 
       await update(ref(rtdb, `lobbies/${this.activeRoomCode}/meta`), patch);
+      this.rawMeta = { ...this.rawMeta, ...(patch as Partial<RtdbRoomMetaRecord>) };
+      const nextSnap = this.buildRoomSnapshot();
+      if (nextSnap) {
+        this.currentRoom = nextSnap;
+        await this.syncPublicDirectoryEntry(nextSnap);
+      }
       return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
     } catch (err) {
       return { ok: false, error: normalizeRtdbError(err) };
@@ -1514,17 +1598,17 @@ export class RtdbTransport {
         [`lobbies/${roomCode}/meta/countdownStartAt`]: null,
         [`lobbies/${roomCode}/meta/raceStartAt`]: null,
         [`lobbies/${roomCode}/meta/updatedAt`]: now,
-        [`lobbies/${roomCode}/telemetry`]: null,
       };
       for (const p of Object.values(this.rawPlayers)) {
         updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = 'grid';
         updates[`lobbies/${roomCode}/players/${p.uid}/finishTimeSec`] = null;
         updates[`lobbies/${roomCode}/players/${p.uid}/ready`] = p.uid === uid;
+        updates[`lobbies/${roomCode}/telemetry/${p.uid}`] = null;
       }
       await update(ref(rtdb), updates);
       if (this.rawMeta.isPublic) {
         await update(ref(rtdb, `publicRooms/${roomCode}`), {
-          phase: mapPhaseToRtdbStatus('lobby') === 'waiting' ? 'lobby' : 'lobby',
+          phase: 'lobby',
           updatedAt: now,
         }).catch(() => {});
       }
