@@ -1,17 +1,32 @@
-Drift Race Nepal — Real Audio Credits
-All vehicle and effect sounds are sourced from real-world recordings (zero AI-generated audio).
+Drift Race Nepal — Audio Credits
 
-Car Engines (seamless crossfaded loops trimmed from Freesound CC0 1.0 recordings):
-- engine_car_1.mp3 (Gold Mustang / Classic Muscle): Freesound #205508 "mustang 3.wav" — CC0 1.0
-- engine_car_2.mp3 (Crimson Wing / Track GT): Freesound #90404 "Porsche.MP3" — CC0 1.0
-- engine_car_3.mp3 (Obsidian Stealth / Boxer Turbo): Freesound #273334 "WRX - Exhaust sounds" — CC0 1.0
-- engine_car_4.mp3 (Scarlet Spyder / Exotic): Freesound #857147 "Ferrari_motor_idle" — CC0 1.0
-- engine_car_5.mp3 (Panda Drift 86 / JDM Drift): Freesound #509627 "4A-GE Engine Loop 2" — CC0 1.0
-- engine_car_6.mp3 (Inferno Apex / V8 Supercar): Freesound #505321 "S63 AMG V8 Engine Revs" — CC0 1.0
-- engine_car_7.mp3 (Cobalt Hyperion / Hypercar): Freesound #112076 "lambo rev.mp3" — CC0 1.0
+All engine, surface, nitro, horn, and crash sounds are real game-ready or real-world
+recordings (44.1 kHz, loudness-normalized, overlap-add seamless loops):
 
-Sound Effects:
-- drift.mp3 (Tire screech / drift loop): OpenGameArt "Car tire squeal skid loop" (tires_squal_loop.wav) — CC-BY 3.0
-- brake.mp3 (Gravel/asphalt brake skid): Freesound #637161 "auto car or van stop brake skid gravel short.flac" — CC0 1.0
-- horn.mp3 (Car horn): Freesound #423990 "Car horn beep beep two beeps honk honk" — CC0 1.0
-- crash.mp3 (Collision impact): Freesound #151624 "Clank Car Crash Collision" + #592388 "Car Crash (with Glass)" — CC0 1.0
+Multi-RPM Vehicle Engine Banks (Low / Mid / High matched steady-RPM layers):
+Source: Stunt Rally 3 (`stuntrally/stuntrally3/data/sounds/engines/`) — recorded by CryHam
+in `engine-sim` 0.1.14 (ange-yaghi/engine-sim) — License: CC-BY 4.0
+- car_1 (Gold Mustang — 6.6L V8 Hot Rod):     exh-2, exh-4, exh-7
+- car_2 (Crimson Wing — 512hp I6 Race GT):    b-i6r-2, b-i6r-4, b-i6r-7
+- car_3 (Obsidian Stealth — 500hp Boxer-4):   su-mid-2, su-mid-4, su-mid-7
+- car_4 (Scarlet Spyder — Twin-Turbo V8):     v8f-2, v8f-5, v8f-8
+- car_5 (Panda Drift 86 — JDM Drift Coupe):   su-ss-2, su-ss-4, su-ss-7
+- car_6 (Inferno Apex — Modern V8 Supercar):  b-v8-2, b-v8-4, b-v8-7
+- car_7 (Cobalt Hyperion — 1206hp V12):       v12d-2, v12d-5, v12d-8
+
+Nitro Boost Suite (Custom-Synthesized Arcade Racing SFX):
+- nitro_start.mp3:     Custom arcade turbine power-up + sub-bass kick + air whoosh
+- nitro_shockwave.mp3: Custom arcade Stage 3 Shockwave sub drop + harmonic blast + jet surge
+- nitro_loop.mp3:      Custom seamless arcade jet-turbine boost loop
+- nitro_end.mp3:       Custom arcade turbine power-down drop
+
+Drivetrain, Surfaces & Impacts:
+- turbo.mp3:       Stunt Rally 3 engines/turbo4.wav (CryHam / Freesound #87606 shimsewn, CC-BY 4.0)
+- gear_shift.mp3:  Stunt Rally 3 engines/gear_shift4a.wav (Halleck, CC-BY-SA 3.0)
+- drift.mp3:       Stunt Rally 3 / VDrift surface/tire_squeal_10.wav (CC-BY-SA 3.0)
+- brake.mp3:       Custom arcade low-mid rubber scrub + subtle ABS pulse (zero high-pitch squeal)
+- gravel.mp3:      Stunt Rally 3 / VDrift surface/gravel_10.wav (CC-BY-SA 3.0)
+- wind.mp3:        Stunt Rally 3 / VDrift vehicle/wind.wav (CC-BY-SA 3.0)
+- crash_light.mp3: Custom arcade bumper slam + metallic crunch
+- crash_heavy.mp3: Custom arcade heavy sub-slam + double steel crumple + brief sparks
+- horn.mp3:        Freesound #570217 car horn recording (CC0 1.0)

@@ -2796,7 +2796,9 @@ export class RallyEngine {
         surface: this.car.surface,
         grounded: this.car.grounded,
         nitroActive: this.car.nitroActive,
+        nitroStage: this.car.nitroStage,
         braking: this.activeBrakeInput,
+        gear: this.car.gear,
         carId: this.career.selectedGlbCar,
       });
 
