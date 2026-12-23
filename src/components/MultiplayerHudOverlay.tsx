@@ -26,11 +26,17 @@ export interface MultiplayerHudOverlayProps {
   pingMs: number;
   headlightsOn: boolean;
   standings: RaceStandingsItem[];
+  touchControlsVisible?: boolean;
   onToggleHeadlights: () => void;
   onHorn: () => void;
   onReconnect: () => void;
   onLeaveSession: () => void;
 }
+
+const TEXT_SHADOW = {
+  textShadow: '0 1px 4px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.7)',
+  filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9))',
+} as const;
 
 export function MultiplayerHudOverlay({
   room,
@@ -39,6 +45,7 @@ export function MultiplayerHudOverlay({
   pingMs,
   headlightsOn,
   standings,
+  touchControlsVisible = false,
   onToggleHeadlights,
   onHorn,
   onReconnect,
@@ -85,114 +92,125 @@ export function MultiplayerHudOverlay({
   }, [room.players, standingsMap]);
 
   const connectedCount = room.players.filter((p) => p.connected).length;
+  const showKeyHints = !touchControlsVisible;
 
   return (
     <>
+      {/* Unboxed minimal top-right multiplayer strip — clears top-left radar completely */}
       <div
         data-testid="mp-hud-overlay"
-        className="fixed top-14 right-2 md:right-auto md:left-4 md:top-12 z-10 pointer-events-none flex flex-col items-end md:items-start gap-2 safe-pt safe-px"
+        className={`fixed z-10 pointer-events-none flex flex-col items-end gap-1.5 safe-pt safe-px ${
+          touchControlsVisible
+            ? 'top-11 right-3'
+            : 'top-14 right-4 md:right-6'
+        }`}
       >
-        {/* Compact Multiplayer Action & Status Bar */}
         <div
-          className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-md border border-zinc-700/85 px-2 py-1 text-xs text-zinc-100 shadow-lg"
-          style={{ backgroundColor: 'rgba(14, 16, 22, 0.88)' }}
+          className="pointer-events-auto flex items-center gap-3 sm:gap-3.5 text-[11px] font-semibold text-zinc-100"
+          style={TEXT_SHADOW}
         >
-          {/* Connection & Ping Pill */}
-          <div
+          {/* Minimal Ping Status (no box/pill) */}
+          <span
             data-testid="mp-hud-connection-pill"
-            className={`inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-bold font-mono-tabular ${
-              connectionStatus === 'connected'
-                ? 'text-emerald-300 bg-emerald-500/15'
-                : connectionStatus === 'reconnecting' || connectionStatus === 'connecting'
-                  ? 'text-amber-300 bg-amber-500/15'
-                  : 'text-red-300 bg-red-500/15'
-            }`}
             title={`Room ${room.roomCode} (${room.settings.roomName})`}
+            className={`inline-flex items-center gap-1 font-mono-tabular font-bold ${
+              connectionStatus === 'connected'
+                ? 'text-emerald-300'
+                : connectionStatus === 'reconnecting' || connectionStatus === 'connecting'
+                  ? 'text-amber-300'
+                  : 'text-red-300'
+            }`}
           >
             {connectionStatus === 'connected' ? (
               <>
-                <Wifi className="w-3 h-3" />
+                <Wifi className="w-3.5 h-3.5" />
                 <span>{pingMs > 0 ? `${pingMs}ms` : 'LIVE'}</span>
               </>
             ) : connectionStatus === 'reconnecting' || connectionStatus === 'connecting' ? (
               <>
-                <RefreshCw className="w-3 h-3 animate-spin" />
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                 <span>SYNC</span>
               </>
             ) : (
               <>
-                <WifiOff className="w-3 h-3" />
-                <span>OFFLINE</span>
+                <WifiOff className="w-3.5 h-3.5" />
+                <span>OFF</span>
               </>
             )}
-          </div>
+          </span>
 
-          <span className="hidden sm:inline text-[10px] font-mono-tabular font-bold text-amber-300/95 tracking-wider px-1">
+          <span className="hidden md:inline font-mono-tabular text-[10px] tracking-wider text-amber-300/95">
             #{room.roomCode}
           </span>
 
-          {/* [Tab] Player List Toggle */}
+          {/* Players Roster Toggle (borderless) */}
           <button
             type="button"
             tabIndex={-1}
             data-testid="mp-hud-players-toggle"
             aria-expanded={playersOpen}
-            aria-label={`Players in room (${connectedCount}) [Tab]`}
+            aria-label={`Players in room (${connectedCount})`}
             onClick={(e) => {
               e.currentTarget.blur();
               setPlayersOpen((v) => !v);
             }}
-            className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 transition-opacity cursor-pointer ${
               playersOpen
-                ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                : 'border-zinc-700 bg-zinc-900/90 hover:border-zinc-500 text-zinc-200'
+                ? 'text-amber-300 opacity-100'
+                : 'text-zinc-100 opacity-90 hover:opacity-100 hover:text-amber-200'
             }`}
           >
             <Users className="w-3.5 h-3.5 text-amber-300" />
-            <span>
+            <span className="font-mono-tabular">
               {connectedCount}/{room.settings.maxPlayers}
             </span>
-            <span className="hidden sm:inline text-[10px] text-zinc-400">[Tab]</span>
+            {showKeyHints && (
+              <span className="hidden lg:inline text-[10px] text-zinc-300/80">[Tab]</span>
+            )}
           </button>
 
-          {/* [H] Headlights Toggle */}
+          {/* Headlights Toggle (borderless icon) */}
           <button
             type="button"
             tabIndex={-1}
             data-testid="mp-hud-btn-headlights"
             aria-pressed={headlightsOn}
-            aria-label={`Toggle headlights [H] (${headlightsOn ? 'On' : 'Off'})`}
+            aria-label={`Toggle headlights (${headlightsOn ? 'On' : 'Off'})`}
             onClick={(e) => {
               e.currentTarget.blur();
               onToggleHeadlights();
             }}
-            className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 transition-opacity cursor-pointer ${
               headlightsOn
-                ? 'border-amber-300 bg-amber-400/25 text-amber-200'
-                : 'border-zinc-700 bg-zinc-900/90 hover:border-zinc-500 text-zinc-300'
+                ? 'text-amber-300 opacity-100'
+                : 'text-zinc-100 opacity-85 hover:opacity-100 hover:text-amber-200'
             }`}
           >
-            <Lightbulb className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">[H]</span>
+            <Lightbulb className={`w-4 h-4 ${headlightsOn ? 'fill-amber-300/35' : ''}`} />
+            {showKeyHints && (
+              <span className="hidden lg:inline text-[10px] text-zinc-300/80">[H]</span>
+            )}
           </button>
 
-          {/* [G] Dual-Tone Horn */}
+          {/* Horn Trigger (borderless icon) */}
           <button
             type="button"
             tabIndex={-1}
             data-testid="mp-hud-btn-horn"
-            aria-label="Honk horn [G]"
+            aria-label="Honk horn"
             onClick={(e) => {
               e.currentTarget.blur();
               onHorn();
             }}
-            className="inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900/90 hover:border-amber-400/70 hover:text-amber-200 px-2 py-1 text-[11px] font-semibold text-zinc-200 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-zinc-100 opacity-90 hover:opacity-100 hover:text-amber-300 active:scale-90 transition-all cursor-pointer"
           >
-            <Megaphone className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden sm:inline">[G]</span>
+            <Megaphone className="w-4 h-4 text-amber-300" />
+            {showKeyHints && (
+              <span className="hidden lg:inline text-[10px] text-zinc-300/80">[G]</span>
+            )}
           </button>
 
-          {/* Leave Room Button */}
+          {/* Leave Room Trigger (borderless icon) */}
           <button
             type="button"
             tabIndex={-1}
@@ -202,41 +220,41 @@ export function MultiplayerHudOverlay({
               e.currentTarget.blur();
               setLeaveConfirmOpen(true);
             }}
-            className="inline-flex items-center gap-1 rounded border border-red-500/50 bg-red-950/70 hover:bg-red-900/80 px-2 py-1 text-[11px] font-semibold text-red-100 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 text-rose-300 opacity-90 hover:opacity-100 hover:text-rose-200 transition-opacity cursor-pointer"
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Leave</span>
+            <LogOut className="w-4 h-4" />
+            <span className="hidden lg:inline text-[10px] uppercase tracking-wider">Leave</span>
           </button>
         </div>
 
-        {/* Reconnecting Banner */}
+        {/* Reconnecting Alert (only visible when disconnected) */}
         {connectionStatus !== 'connected' && (
           <div
             data-testid="mp-hud-reconnecting-banner"
             role="status"
-            className="pointer-events-auto flex items-center gap-2 rounded-md border border-amber-500/70 bg-amber-950/90 px-3 py-1.5 text-xs font-semibold text-amber-100 shadow-lg"
+            className="pointer-events-auto flex items-center gap-2 rounded bg-amber-950/90 border border-amber-500/60 px-2.5 py-1 text-[11px] font-semibold text-amber-100 shadow-lg"
           >
             <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span>
               {connectionStatus === 'reconnecting' || connectionStatus === 'connecting'
-                ? 'Connection interrupted — attempting to rejoin...'
-                : 'Disconnected from multiplayer server.'}
+                ? 'Reconnecting...'
+                : 'Offline'}
             </span>
             <button
               type="button"
               onClick={onReconnect}
-              className="rounded border border-amber-300/60 bg-amber-400/20 hover:bg-amber-400/35 px-2 py-0.5 text-[11px] font-bold text-amber-100 cursor-pointer"
+              className="rounded border border-amber-300/60 bg-amber-400/20 hover:bg-amber-400/35 px-1.5 py-0.5 text-[10px] font-bold text-amber-100 cursor-pointer"
             >
               Retry
             </button>
           </div>
         )}
 
-        {/* Collapsible Live Player Roster [Tab] */}
+        {/* Collapsible Live Player Roster */}
         {playersOpen && (
           <div
             data-testid="mp-hud-player-list"
-            className="pointer-events-auto w-72 sm:w-80 rounded-lg border border-zinc-700 p-2.5 text-xs text-zinc-100 shadow-2xl"
+            className="pointer-events-auto w-64 sm:w-72 rounded-md border border-zinc-700/80 p-2.5 text-xs text-zinc-100 shadow-2xl"
             style={{ backgroundColor: 'rgba(14, 16, 22, 0.94)' }}
           >
             <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-zinc-800">
@@ -245,8 +263,7 @@ export function MultiplayerHudOverlay({
                   {room.settings.roomName}
                 </div>
                 <div className="text-[10px] text-zinc-400">
-                  {room.settings.gameMode === 'stage_race' ? 'Stage Race' : 'Free Roam'} ·{' '}
-                  {room.settings.collisionsEnabled ? 'Collisions On' : 'Ghost Cars'}
+                  #{room.roomCode} · {room.settings.gameMode === 'stage_race' ? 'Stage Race' : 'Free Roam'}
                 </div>
               </div>
               <button
@@ -259,7 +276,7 @@ export function MultiplayerHudOverlay({
               </button>
             </div>
 
-            <div className="space-y-1 max-h-56 overflow-y-auto pr-0.5">
+            <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
               {sortedPlayers.map((p) => {
                 const isSelf = p.playerId === localPlayerId;
                 const carSpec = GLB_CAR_SPEC_BY_ID[p.customization.carId];
@@ -271,10 +288,8 @@ export function MultiplayerHudOverlay({
                 return (
                   <div
                     key={p.playerId}
-                    className={`flex items-center justify-between gap-2 rounded border px-2 py-1.5 ${
-                      isSelf
-                        ? 'border-amber-400/60 bg-amber-400/10'
-                        : 'border-zinc-800 bg-zinc-900/75'
+                    className={`flex items-center justify-between gap-2 rounded px-2 py-1 ${
+                      isSelf ? 'bg-amber-400/12' : 'bg-zinc-900/60'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -308,15 +323,13 @@ export function MultiplayerHudOverlay({
 
                     <div className="text-right font-mono-tabular shrink-0">
                       {!p.connected ? (
-                        <span className="text-[10px] font-bold text-red-400">
-                          OFFLINE
-                        </span>
+                        <span className="text-[10px] font-bold text-red-400">OFF</span>
                       ) : st ? (
-                        <div className="text-[11px] font-bold text-zinc-200">
+                        <div className="text-[10px] font-bold text-zinc-200">
                           {st.finished ? 'DONE' : `${st.speedKmh} km/h`}
                         </div>
                       ) : null}
-                      <div className="text-[10px] text-zinc-500">
+                      <div className="text-[9px] text-zinc-500">
                         {p.pingMs > 0 ? `${p.pingMs} ms` : '—'}
                       </div>
                     </div>
@@ -350,7 +363,7 @@ export function MultiplayerHudOverlay({
               <span className="font-mono-tabular font-bold text-white">
                 {room.roomCode}
               </span>{' '}
-              and return to the Workshop garage.
+              and return to the garage.
             </p>
             <div className="mt-4 flex items-center justify-end gap-2">
               <button
@@ -359,7 +372,7 @@ export function MultiplayerHudOverlay({
                 onClick={() => setLeaveConfirmOpen(false)}
                 className="min-h-[38px] rounded-md border border-zinc-600 bg-zinc-900 hover:bg-zinc-800 px-3 py-1.5 text-xs font-semibold text-zinc-100 cursor-pointer"
               >
-                Stay in Session
+                Stay
               </button>
               <button
                 type="button"
@@ -370,7 +383,7 @@ export function MultiplayerHudOverlay({
                 }}
                 className="min-h-[38px] rounded-md border border-red-400 bg-red-600 hover:bg-red-500 px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
               >
-                Leave Room
+                Leave
               </button>
             </div>
           </div>

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAR_COLOR_OPTIONS } from '../game/career';
+import { tintGlbCarPaint } from '../game/carPaint';
 import type { GlbCarLibrary } from '../game/glbCarLoader';
 import { createGlbRallyCar, createRallyCar, type RallyCarRig } from '../game/models';
 import {
@@ -9,7 +9,10 @@ import {
 } from '../game/textures';
 import { NITRO_TIERS } from '../game/nitro';
 import type { CarColorId, GlbCarId } from '../game/types';
-import type { InterpolatedVehicleSample } from './NetworkInterpolation';
+import {
+  lerpShortestAngleRad,
+  type InterpolatedVehicleSample,
+} from './NetworkInterpolation';
 import type { PlayerSpawnPoint, RoomPlayerSnapshot } from './types';
 
 interface RemoteEntity {
@@ -58,40 +61,50 @@ export class RemoteVehicleController {
     hornActive: boolean;
   }): THREE.Sprite {
     const canvas = document.createElement('canvas');
-    canvas.width = 320;
-    canvas.height = 72;
+    canvas.width = 256;
+    canvas.height = 64;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.clearRect(0, 0, 320, 72);
-      ctx.fillStyle = params.connected
-        ? 'rgba(12, 14, 20, 0.86)'
-        : 'rgba(69, 20, 20, 0.85)';
-      ctx.strokeStyle = params.hornActive
+      ctx.clearRect(0, 0, 256, 64);
+
+      const accent = params.hornActive
         ? '#38bdf8'
-        : params.isHost
-          ? '#f59e0b'
-          : params.connected
-            ? 'rgba(250, 204, 21, 0.78)'
-            : 'rgba(248, 113, 113, 0.8)';
-      ctx.lineWidth = params.hornActive ? 4 : 2.5;
-      ctx.beginPath();
-      ctx.roundRect(10, 10, 300, 50, 12);
-      ctx.fill();
-      ctx.stroke();
+        : !params.connected
+          ? '#fca5a5'
+          : params.isHost
+            ? '#fbbf24'
+            : '#fde047';
 
-      const prefix = params.hornActive ? '♪ ' : params.isHost ? '★ ' : '';
-      const suffix = params.connected
-        ? params.distanceMeters >= 15
-          ? ` · ${Math.round(params.distanceMeters)}m`
-          : ''
-        : ' (RECON)';
-      const text = `${prefix}${params.displayName.slice(0, 14)}${suffix}`;
+      const distSuffix =
+        params.connected && params.distanceMeters >= 25
+          ? ` ${Math.round(params.distanceMeters)}m`
+          : !params.connected
+            ? ' ···'
+            : '';
+      const text = `${params.hornActive ? '♪ ' : ''}${params.displayName.slice(0, 12)}${distSuffix}`;
 
-      ctx.fillStyle = params.connected ? '#f8fafc' : '#fecaca';
-      ctx.font = '700 22px Futura, "Avenir Next", sans-serif';
+      // Clean floating name — NO box, NO pill, NO border
+      ctx.font = '700 20px Futura, "Avenir Next", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(text, 160, 36);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
+      ctx.strokeText(text, 128, 22);
+      ctx.fillStyle = params.connected ? '#f8fafc' : '#fecaca';
+      ctx.fillText(text, 128, 22);
+
+      // Tiny crisp downward arrow/triangle marker pointing at the car roof
+      ctx.beginPath();
+      ctx.moveTo(128 - 9, 36);
+      ctx.lineTo(128 + 9, 36);
+      ctx.lineTo(128, 49);
+      ctx.closePath();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.fill();
     }
 
     const tex = new THREE.CanvasTexture(canvas);
@@ -103,123 +116,9 @@ export class RemoteVehicleController {
       depthWrite: false,
     });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(3.2, 0.72, 1);
-    sprite.position.set(0, 2.38, 0);
+    sprite.scale.set(2.35, 0.58, 1);
+    sprite.position.set(0, 2.08, 0);
     return sprite;
-  }
-
-  private tintGlbPaint(
-    root: THREE.Object3D,
-    colorId: CarColorId
-  ): THREE.Material[] {
-    const colorOption = CAR_COLOR_OPTIONS.find((c) => c.id === colorId);
-    if (!colorOption || colorId === 'crimson') return [];
-    const tintColor = new THREE.Color(colorOption.primaryHex);
-    const clonedBySource = new Map<THREE.Material, THREE.Material>();
-    const created: THREE.Material[] = [];
-
-    const isExcludedMaterial = (matName: string, meshName: string): boolean => {
-      const m = matName.toLowerCase();
-      const o = meshName.toLowerCase();
-      const combined = `${m} ${o}`;
-      return (
-        combined.includes('glass') ||
-        combined.includes('window') ||
-        combined.includes('windshield') ||
-        combined.includes('bright') ||
-        combined.includes('tail') ||
-        combined.includes('brake') ||
-        combined.includes('tire') ||
-        combined.includes('tyre') ||
-        combined.includes('wheel') ||
-        combined.includes('rubber') ||
-        combined.includes('rim') ||
-        combined.includes('chrome') ||
-        combined.includes('interior') ||
-        combined.includes('seat') ||
-        combined.includes('plate') ||
-        combined.includes('lamp') ||
-        combined.includes('light')
-      );
-    };
-
-    const getOrCloneTinted = (
-      mat: THREE.Material,
-      meshName: string
-    ): THREE.Material => {
-      const existing = clonedBySource.get(mat);
-      if (existing) return existing;
-
-      if (
-        !(mat instanceof THREE.MeshStandardMaterial) &&
-        !(mat instanceof THREE.MeshPhysicalMaterial)
-      ) {
-        return mat;
-      }
-
-      const matName = (mat.name || '').toLowerCase();
-      if (isExcludedMaterial(matName, meshName)) {
-        return mat;
-      }
-
-      const explicitPaintName =
-        matName.includes('paint') ||
-        matName.includes('body') ||
-        matName.includes('primary') ||
-        matName.includes('coat');
-
-      if (!mat.map) {
-        if (!explicitPaintName) return mat;
-        const cloned = mat.clone();
-        cloned.color.copy(tintColor);
-        clonedBySource.set(mat, cloned);
-        created.push(cloned);
-        return cloned;
-      }
-
-      // GLB models in public/models/cars share a baked UV map ('Texture' or 'Body').
-      // Repaint only chromatic paint texels in linear space while keeping dark tires,
-      // grilles, trim, and neutral metallic rims untouched.
-      const isPaintAtlas =
-        explicitPaintName || matName.includes('texture') || matName === '';
-      if (!isPaintAtlas) return mat;
-
-      const cloned = mat.clone();
-      cloned.customProgramCacheKey = () => `mp-glb-paint-${colorId}`;
-      cloned.onBeforeCompile = (shader) => {
-        shader.uniforms.uMpPaintColor = { value: tintColor.clone() };
-        shader.fragmentShader = `uniform vec3 uMpPaintColor;\n${shader.fragmentShader}`;
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-          {
-            float mpMax = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-            float mpMin = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
-            float mpSat = (mpMax - mpMin) / max(mpMax, 0.001);
-            if (mpMax > 0.12 && mpSat > 0.18) {
-              float mpMask = smoothstep(0.18, 0.36, mpSat);
-              vec3 mpRepaint = uMpPaintColor * mix(0.58, 1.18, mpMax);
-              diffuseColor.rgb = mix(diffuseColor.rgb, mpRepaint, mpMask * 0.94);
-            }
-          }`
-        );
-      };
-      cloned.needsUpdate = true;
-      clonedBySource.set(mat, cloned);
-      created.push(cloned);
-      return cloned;
-    };
-
-    root.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      if (Array.isArray(obj.material)) {
-        obj.material = obj.material.map((m) => getOrCloneTinted(m, obj.name));
-      } else if (obj.material) {
-        obj.material = getOrCloneTinted(obj.material, obj.name);
-      }
-    });
-
-    return created;
   }
 
   private buildCarRig(
@@ -242,7 +141,7 @@ export class RemoteVehicleController {
         glbEntry.plateAnchors,
         platePair
       );
-      const tintedMaterials = this.tintGlbPaint(rig.bodyGroup, colorId);
+      const tintedMaterials = tintGlbCarPaint(rig.bodyGroup, colorId);
       return { rig, platePair, tintedMaterials };
     }
     const rig = createRallyCar(
@@ -476,12 +375,25 @@ export class RemoteVehicleController {
 
       const sampled = params.samplePlayer(ent.player.playerId);
       if (sampled) {
-        ent.x = sampled.x;
-        ent.y = sampled.y;
-        ent.z = sampled.z;
-        ent.yaw = sampled.yaw;
-        ent.pitch = sampled.pitch;
-        ent.roll = sampled.roll;
+        const jumpDist = Math.hypot(sampled.x - ent.x, sampled.z - ent.z);
+        if (jumpDist > 20 || params.dtSec <= 0) {
+          ent.x = sampled.x;
+          ent.y = sampled.y;
+          ent.z = sampled.z;
+          ent.yaw = sampled.yaw;
+          ent.pitch = sampled.pitch;
+          ent.roll = sampled.roll;
+        } else {
+          // Frame-rate-independent exponential smoothing eliminates network micro-stutter
+          const posAlpha = 1 - Math.exp(-16 * params.dtSec);
+          const rotAlpha = 1 - Math.exp(-14 * params.dtSec);
+          ent.x += (sampled.x - ent.x) * posAlpha;
+          ent.y += (sampled.y - ent.y) * posAlpha;
+          ent.z += (sampled.z - ent.z) * posAlpha;
+          ent.yaw = lerpShortestAngleRad(ent.yaw, sampled.yaw, rotAlpha);
+          ent.pitch += (sampled.pitch - ent.pitch) * rotAlpha;
+          ent.roll += (sampled.roll - ent.roll) * rotAlpha;
+        }
         ent.speed = sampled.speed;
         ent.headlightsOn = sampled.headlightsOn;
       }
@@ -567,8 +479,8 @@ export class RemoteVehicleController {
             });
             ent.rig.group.add(ent.nameSprite);
           }
-          const scaleFactor = Math.max(1, Math.min(2.4, 1 + dist / 95));
-          ent.nameSprite.scale.set(3.2 * scaleFactor, 0.72 * scaleFactor, 1);
+          const scaleFactor = Math.max(0.88, Math.min(2.1, 0.94 + dist / 105));
+          ent.nameSprite.scale.set(2.35 * scaleFactor, 0.58 * scaleFactor, 1);
         }
       }
     }

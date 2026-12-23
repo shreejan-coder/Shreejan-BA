@@ -22,10 +22,12 @@ export interface InterpolatedVehicleSample {
   currentS: number;
 }
 
-const INTERPOLATION_BACKOFF_MS = 85;
-const MAX_EXTRAPOLATE_SEC = 0.15;
+const DEFAULT_INTERPOLATION_BACKOFF_MS = 135;
+const MIN_INTERPOLATION_BACKOFF_MS = 115;
+const MAX_INTERPOLATION_BACKOFF_MS = 260;
+const MAX_EXTRAPOLATE_SEC = 0.22;
 const TELEPORT_SNAP_DIST = 28;
-const MAX_BUFFER_SIZE = 16;
+const MAX_BUFFER_SIZE = 20;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -62,10 +64,12 @@ function packetToSample(p: VehicleStatePacket): InterpolatedVehicleSample {
 }
 
 /**
- * Time-buffered entity interpolation buffer for smooth remote vehicles across jitter/packet loss.
+ * Time-buffered entity interpolation buffer for smooth remote vehicles across
+ * uneven network arrival cadence, jitter, and brief packet stalls.
  */
 export class NetworkInterpolationBuffer {
   private buffers = new Map<string, VehicleStatePacket[]>();
+  private adaptiveBackoffMs = new Map<string, number>();
   private clockOffsetMs = 0;
 
   public updateClockOffset(serverNowMs: number, clientNowMs = Date.now()): void {
@@ -73,12 +77,16 @@ export class NetworkInterpolationBuffer {
     if (this.clockOffsetMs === 0) {
       this.clockOffsetMs = sample;
     } else {
-      this.clockOffsetMs = this.clockOffsetMs * 0.8 + sample * 0.2;
+      this.clockOffsetMs = this.clockOffsetMs * 0.85 + sample * 0.15;
     }
   }
 
   public getClockOffsetMs(): number {
     return this.clockOffsetMs;
+  }
+
+  public getBackoffMs(playerId: string): number {
+    return this.adaptiveBackoffMs.get(playerId) ?? DEFAULT_INTERPOLATION_BACKOFF_MS;
   }
 
   public pushSnapshot(packet: VehicleStatePacket): void {
@@ -91,6 +99,19 @@ export class NetworkInterpolationBuffer {
     const last = list[list.length - 1];
     if (last && packet.serverTimeMs < last.serverTimeMs && packet.seq <= last.seq) {
       return;
+    }
+
+    // Track observed inter-packet spacing so interpolation delay always covers jitter
+    if (last && !packet.wasRecovery) {
+      const gapMs = packet.serverTimeMs - last.serverTimeMs;
+      if (gapMs > 15 && gapMs < 400) {
+        const prev = this.adaptiveBackoffMs.get(packet.playerId) ?? DEFAULT_INTERPOLATION_BACKOFF_MS;
+        const target = Math.max(
+          MIN_INTERPOLATION_BACKOFF_MS,
+          Math.min(MAX_INTERPOLATION_BACKOFF_MS, gapMs * 1.45)
+        );
+        this.adaptiveBackoffMs.set(packet.playerId, prev * 0.85 + target * 0.15);
+      }
     }
 
     // Road recovery or large teleport resets interpolation history so we snap cleanly
@@ -110,10 +131,12 @@ export class NetworkInterpolationBuffer {
 
   public removePlayer(playerId: string): void {
     this.buffers.delete(playerId);
+    this.adaptiveBackoffMs.delete(playerId);
   }
 
   public clear(): void {
     this.buffers.clear();
+    this.adaptiveBackoffMs.clear();
   }
 
   public getLatestPacket(playerId: string): VehicleStatePacket | null {
@@ -136,14 +159,16 @@ export class NetworkInterpolationBuffer {
         0,
         Math.min(MAX_EXTRAPOLATE_SEC, (estServerNow - only.serverTimeMs) / 1000)
       );
+      const dampedLead = leadSec * Math.exp(-2.2 * leadSec);
       return {
         ...packetToSample(only),
-        x: only.x + only.vx * leadSec,
-        z: only.z + only.vz * leadSec,
+        x: only.x + only.vx * dampedLead,
+        z: only.z + only.vz * dampedLead,
       };
     }
 
-    const renderTimeMs = clientNowMs + this.clockOffsetMs - INTERPOLATION_BACKOFF_MS;
+    const backoffMs = this.getBackoffMs(playerId);
+    const renderTimeMs = clientNowMs + this.clockOffsetMs - backoffMs;
 
     // Older than oldest buffered frame
     if (renderTimeMs <= list[0].serverTimeMs) {
@@ -180,17 +205,18 @@ export class NetworkInterpolationBuffer {
       }
     }
 
-    // Newer than newest frame -> bounded velocity dead reckoning up to 150ms
+    // Newer than newest frame -> softly damped velocity extrapolation up to 220ms
     const latest = list[list.length - 1];
     const extraSec = Math.max(
       0,
       Math.min(MAX_EXTRAPOLATE_SEC, (renderTimeMs - latest.serverTimeMs) / 1000)
     );
+    const damped = extraSec * Math.exp(-2.8 * extraSec);
     return {
       ...packetToSample(latest),
-      x: latest.x + latest.vx * extraSec,
-      y: latest.y + latest.vy * extraSec * 0.4,
-      z: latest.z + latest.vz * extraSec,
+      x: latest.x + latest.vx * damped,
+      y: latest.y + latest.vy * damped * 0.4,
+      z: latest.z + latest.vz * damped,
     };
   }
 }

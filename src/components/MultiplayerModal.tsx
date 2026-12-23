@@ -2,9 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
-  Cloud,
-  CloudFog,
-  CloudRain,
   Coins,
   Copy,
   Crown,
@@ -13,7 +10,6 @@ import {
   RefreshCw,
   RotateCcw,
   Shield,
-  Sun,
   Trophy,
   UserMinus,
   Users,
@@ -152,11 +148,15 @@ export function MultiplayerModal({
   const [promptPassword, setPromptPassword] = useState('');
 
   // Local vehicle customization draft before/inside room
-  const [draftColorId, setDraftColorId] = useState<CarColorId>('crimson');
+  const [draftColorId, setDraftColorId] = useState<CarColorId>(career.selectedColor);
   const [draftPlateCode, setDraftPlateCode] = useState(
     () => GLB_CAR_SPEC_BY_ID[career.selectedGlbCar]?.plateCode ?? 'B MP 0101'
   );
   const [copiedCode, setCopiedCode] = useState(false);
+
+  useEffect(() => {
+    setDraftColorId(career.selectedColor);
+  }, [career.selectedColor]);
 
   useEffect(() => {
     if (authDisplayName && authDisplayName.trim().length >= 2) {
@@ -314,9 +314,7 @@ export function MultiplayerModal({
 
   const handleColorSelect = async (colorId: CarColorId) => {
     setDraftColorId(colorId);
-    if (room) {
-      await onUpdateCustomization({ colorId });
-    }
+    await onUpdateCustomization({ colorId });
   };
 
   const handlePlateApply = async () => {
@@ -385,15 +383,15 @@ export function MultiplayerModal({
       data-testid="multiplayer-modal"
     >
       <div
-        className="w-full max-w-3xl rounded-lg border border-zinc-700 p-3 sm:p-5 text-zinc-100 max-h-[94dvh] overflow-y-auto shadow-2xl"
-        style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
+        className="w-full max-w-2xl rounded-lg border border-zinc-700/80 p-3 sm:p-4 text-zinc-100 max-h-[92dvh] overflow-y-auto shadow-2xl"
+        style={{ backgroundColor: 'rgba(14, 16, 22, 0.96)' }}
       >
-        {/* Top Modal Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-zinc-800">
+        {/* Minimal Modal Header */}
+        <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-800/90">
           <div className="flex items-center gap-2 min-w-0">
-            <Users className="w-5 h-5 text-amber-400 shrink-0" />
-            <h2 className="font-display text-lg sm:text-2xl font-extrabold italic tracking-wide text-amber-400 truncate">
-              ONLINE MULTIPLAYER
+            <Users className="w-4 h-4 text-amber-400 shrink-0" />
+            <h2 className="font-display text-base sm:text-xl font-extrabold italic tracking-wide text-amber-400 truncate">
+              MULTIPLAYER
             </h2>
             {renderConnectionBadge()}
           </div>
@@ -947,18 +945,18 @@ export function MultiplayerModal({
           </div>
         ) : (
           /* VIEW 3: MULTIPLAYER HUB (PROFILE + QUICK PLAY + BROWSE / CREATE / CODE) */
-          <div data-testid="mp-hub-view" className="mt-3 space-y-3.5">
+          <div data-testid="mp-hub-view" className="mt-2.5 space-y-2.5">
             {/* Driver Nickname Bar */}
             <form
               onSubmit={handleNicknameSubmit}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/75 px-3 py-2"
+              className="flex items-center justify-between gap-2 rounded-md border border-zinc-800/90 bg-zinc-900/60 px-2.5 py-1.5"
             >
               <div className="flex items-center gap-2 min-w-0 flex-1">
                 <label
                   htmlFor="mp-nickname-input"
-                  className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 shrink-0"
+                  className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 shrink-0"
                 >
-                  Driver Name
+                  Name
                 </label>
                 <input
                   id="mp-nickname-input"
@@ -967,47 +965,47 @@ export function MultiplayerModal({
                   maxLength={18}
                   value={nicknameInput}
                   onChange={(e) => setNicknameInput(e.target.value)}
-                  placeholder="Enter driver name"
-                  className="w-40 sm:w-52 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1 text-xs font-semibold text-white"
+                  placeholder="Driver name"
+                  className="w-full max-w-[190px] rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs font-semibold text-white"
                 />
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 {nicknameSavedNotice && (
-                  <span className="text-[11px] font-semibold text-emerald-300">
+                  <span className="text-[10px] font-semibold text-emerald-300">
                     Saved
                   </span>
                 )}
                 <button
                   type="submit"
                   data-testid="mp-btn-save-nickname"
-                  className="rounded border border-zinc-600 bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 text-xs font-semibold text-zinc-100 cursor-pointer"
+                  className="rounded border border-zinc-600 bg-zinc-800 hover:bg-zinc-700 px-2.5 py-1 text-[11px] font-semibold text-zinc-100 cursor-pointer"
                 >
-                  Update Name
+                  Save
                 </button>
               </div>
             </form>
 
-            {/* Quick Play Banner */}
+            {/* Quick Play Banner (Single Compact Row) */}
             <div
               data-testid="mp-quick-play-card"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-400/50 bg-amber-400/10 px-3.5 py-2.5"
+              className="flex items-center justify-between gap-2 rounded-md border border-amber-400/50 bg-amber-400/10 px-3 py-2"
             >
-              <div>
-                <div className="flex items-center gap-1.5 font-display text-base font-extrabold italic text-amber-300">
-                  <Zap className="w-4 h-4" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-display text-sm sm:text-base font-extrabold italic text-amber-300 leading-none">
+                  <Zap className="w-3.5 h-3.5 shrink-0" />
                   <span>QUICK PLAY</span>
                 </div>
-                <p className="text-xs text-zinc-300">
-                  Join an open public session or auto-host a room immediately.
+                <p className="hidden sm:block text-[11px] text-zinc-300 mt-0.5 truncate">
+                  Join an open room or auto-host immediately.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <select
                   aria-label="Quick Play Mode"
                   value={quickMode}
                   onChange={(e) => setQuickMode(e.target.value as GameModeId)}
-                  className="rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
+                  className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-white"
                 >
                   <option value="free_roam">Free Roam</option>
                   <option value="stage_race">Stage Race</option>
@@ -1026,29 +1024,29 @@ export function MultiplayerModal({
                       customization: currentCustomization(),
                     });
                   }}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-400 hover:bg-amber-300 px-3.5 py-1.5 font-display text-xs sm:text-sm font-extrabold italic tracking-wide text-zinc-950 cursor-pointer disabled:opacity-50"
+                  className="min-h-[34px] inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-400 hover:bg-amber-300 px-3 py-1 font-display text-xs sm:text-sm font-extrabold italic tracking-wide text-zinc-950 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 >
-                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <Play className="w-3 h-3 fill-current" />
                   <span>Quick Match</span>
                 </button>
               </div>
             </div>
 
             {/* Navigation Tabs */}
-            <div className="flex items-center gap-1.5 border-b border-zinc-800 pb-2" role="tablist">
+            <div className="flex items-center gap-1.5 border-b border-zinc-800 pb-1.5" role="tablist">
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'browse'}
                 data-testid="mp-tab-browse"
                 onClick={() => setActiveTab('browse')}
-                className={`rounded-md px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                className={`rounded px-2.5 py-1 text-xs font-bold cursor-pointer ${
                   activeTab === 'browse'
                     ? 'bg-amber-400 text-zinc-950'
                     : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
-                Public Rooms ({publicRooms.length})
+                Public ({publicRooms.length})
               </button>
               <button
                 type="button"
@@ -1056,7 +1054,7 @@ export function MultiplayerModal({
                 aria-selected={activeTab === 'create'}
                 data-testid="mp-tab-create"
                 onClick={() => setActiveTab('create')}
-                className={`rounded-md px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                className={`rounded px-2.5 py-1 text-xs font-bold cursor-pointer ${
                   activeTab === 'create'
                     ? 'bg-amber-400 text-zinc-950'
                     : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
@@ -1070,29 +1068,29 @@ export function MultiplayerModal({
                 aria-selected={activeTab === 'code'}
                 data-testid="mp-tab-code"
                 onClick={() => setActiveTab('code')}
-                className={`rounded-md px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                className={`rounded px-2.5 py-1 text-xs font-bold cursor-pointer ${
                   activeTab === 'code'
                     ? 'bg-amber-400 text-zinc-950'
                     : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                 }`}
               >
-                Join by Code
+                Join Code
               </button>
             </div>
 
             {/* Tab 1: Public Room Browser */}
             {activeTab === 'browse' && (
-              <div data-testid="mp-public-rooms-list" className="space-y-2">
+              <div data-testid="mp-public-rooms-list" className="space-y-1.5">
                 {publicRooms.length === 0 ? (
                   <div
                     data-testid="mp-public-rooms-empty"
-                    className="rounded-lg border border-dashed border-zinc-700 bg-zinc-900/50 px-4 py-8 text-center"
+                    className="rounded-md border border-dashed border-zinc-700/80 bg-zinc-900/40 px-3 py-5 text-center"
                   >
-                    <div className="text-sm font-semibold text-zinc-200">
+                    <div className="text-xs sm:text-sm font-semibold text-zinc-200">
                       No public rooms live right now
                     </div>
-                    <p className="mt-1 text-xs text-zinc-400">
-                      Create a new room or press Quick Match to start a multiplayer session.
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      Create a room or tap Quick Match to start playing.
                     </p>
                   </div>
                 ) : (
@@ -1418,17 +1416,6 @@ export function MultiplayerModal({
                 </div>
               </form>
             )}
-
-            {/* Quick Weather/Time Icons hint omitted when in Lobby; keep hub clean */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400 pt-1">
-              <span className="inline-flex items-center gap-2">
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
-                <Cloud className="w-3.5 h-3.5 text-sky-300" />
-                <CloudFog className="w-3.5 h-3.5 text-zinc-300" />
-                <CloudRain className="w-3.5 h-3.5 text-blue-300" />
-                <span>Synced weather, headlights [H], horn [G], and Nepal plates</span>
-              </span>
-            </div>
           </div>
         )}
       </div>

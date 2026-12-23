@@ -1,0 +1,17 @@
+Drift Race Nepal — Real Audio Credits
+All vehicle and effect sounds are sourced from real-world recordings (zero AI-generated audio).
+
+Car Engines (seamless crossfaded loops trimmed from Freesound CC0 1.0 recordings):
+- engine_car_1.mp3 (Gold Mustang / Classic Muscle): Freesound #205508 "mustang 3.wav" — CC0 1.0
+- engine_car_2.mp3 (Crimson Wing / Track GT): Freesound #90404 "Porsche.MP3" — CC0 1.0
+- engine_car_3.mp3 (Obsidian Stealth / Boxer Turbo): Freesound #273334 "WRX - Exhaust sounds" — CC0 1.0
+- engine_car_4.mp3 (Scarlet Spyder / Exotic): Freesound #857147 "Ferrari_motor_idle" — CC0 1.0
+- engine_car_5.mp3 (Panda Drift 86 / JDM Drift): Freesound #509627 "4A-GE Engine Loop 2" — CC0 1.0
+- engine_car_6.mp3 (Inferno Apex / V8 Supercar): Freesound #505321 "S63 AMG V8 Engine Revs" — CC0 1.0
+- engine_car_7.mp3 (Cobalt Hyperion / Hypercar): Freesound #112076 "lambo rev.mp3" — CC0 1.0
+
+Sound Effects:
+- drift.mp3 (Tire screech / drift loop): OpenGameArt "Car tire squeal skid loop" (tires_squal_loop.wav) — CC-BY 3.0
+- brake.mp3 (Gravel/asphalt brake skid): Freesound #637161 "auto car or van stop brake skid gravel short.flac" — CC0 1.0
+- horn.mp3 (Car horn): Freesound #423990 "Car horn beep beep two beeps honk honk" — CC0 1.0
+- crash.mp3 (Collision impact): Freesound #151624 "Clank Car Crash Collision" + #592388 "Car Crash (with Glass)" — CC0 1.0

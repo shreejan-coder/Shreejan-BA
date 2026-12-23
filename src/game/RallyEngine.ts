@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RallyAudio } from './audio';
 import { CAR_COLOR_OPTIONS } from './career';
+import { tintGlbCarPaint } from './carPaint';
 import { disposeObject3DResources } from './customCarStore';
 import { DEFAULT_CUSTOM_CAR_ADJUSTMENTS } from './customCarTransform';
 import {
@@ -335,6 +336,7 @@ export class RallyEngine {
   private showroom: BuiltShowroom | null = null;
   private plateTextureCache = new Map<string, NepalPlateTexturePair>();
   private carRig: RallyCarRig | null = null;
+  private playerTintedMaterials: THREE.Material[] = [];
   private bots: BotRacer[] = [];
   private glbLibrary: GlbCarLibrary;
   private botAssignedModels: (GlbCarId | null)[] = [];
@@ -491,6 +493,7 @@ export class RallyEngine {
     this.audio = new RallyAudio();
     this.audio.setMuted(initialCareer.muted);
     this.audio.setVolume(initialCareer.effectsVolume);
+    this.audio.setCarModel(initialCareer.selectedGlbCar);
 
     this.isSoftwareGl = detectSoftwareGl();
     this.isMobilePerf = shouldUseMobilePerformanceProfile(detectDeviceCapabilities());
@@ -863,20 +866,27 @@ export class RallyEngine {
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.clearRect(0, 0, 256, 64);
-      ctx.fillStyle = connected ? 'rgba(14, 16, 22, 0.85)' : 'rgba(68, 22, 22, 0.82)';
-      ctx.strokeStyle = connected ? 'rgba(250, 204, 21, 0.85)' : 'rgba(248, 113, 113, 0.8)';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.roundRect(12, 12, 232, 40, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = connected ? '#f8fafc' : '#fecaca';
-      ctx.font = 'bold 21px Futura, sans-serif';
+      const display = connected ? label.slice(0, 12) : `${label.slice(0, 9)} ···`;
+      ctx.font = '700 20px Futura, "Avenir Next", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const display = connected ? label.slice(0, 15) : `${label.slice(0, 10)} (OFF)`;
-      ctx.fillText(display, 128, 33);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
+      ctx.strokeText(display, 128, 22);
+      ctx.fillStyle = connected ? '#f8fafc' : '#fecaca';
+      ctx.fillText(display, 128, 22);
+
+      ctx.beginPath();
+      ctx.moveTo(128 - 9, 36);
+      ctx.lineTo(128 + 9, 36);
+      ctx.lineTo(128, 49);
+      ctx.closePath();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.stroke();
+      ctx.fillStyle = connected ? '#fde047' : '#fca5a5';
+      ctx.fill();
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -887,8 +897,8 @@ export class RallyEngine {
       depthWrite: false,
     });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(2.8, 0.7, 1);
-    sprite.position.set(0, 2.35, 0);
+    sprite.scale.set(2.35, 0.58, 1);
+    sprite.position.set(0, 2.08, 0);
     return sprite;
   }
 
@@ -1013,7 +1023,17 @@ export class RallyEngine {
       this.carRig = null;
       this.playerNitroFlames = null;
     }
+    for (const m of this.playerTintedMaterials) {
+      m.dispose();
+    }
+    this.playerTintedMaterials = [];
     this.carRig = this.createPlayerCarRig();
+    if (!this.activeCustomCarTemplate && !this.previewCustomCarTemplate) {
+      this.playerTintedMaterials = tintGlbCarPaint(
+        this.carRig.bodyGroup,
+        this.career.selectedColor
+      );
+    }
     this.attachNitroFlamesToRig(this.carRig);
     this.scene.add(this.carRig.group);
     this.syncCarTransform();
@@ -1422,6 +1442,7 @@ export class RallyEngine {
     this.currentEventId = career.selectedEvent;
     this.audio.setMuted(career.muted);
     this.audio.setVolume(career.effectsVolume);
+    this.audio.setCarModel(career.selectedGlbCar);
 
     if (upgradeChanged || colorChanged || modelChanged || glbCarChanged) {
       if (glbCarChanged) {
@@ -2775,6 +2796,8 @@ export class RallyEngine {
         surface: this.car.surface,
         grounded: this.car.grounded,
         nitroActive: this.car.nitroActive,
+        braking: this.activeBrakeInput,
+        carId: this.career.selectedGlbCar,
       });
 
       const renderAlpha = raceActive

@@ -87,6 +87,7 @@ import type {
 import type {
   BotDifficulty,
   CameraViewId,
+  CarColorId,
   CareerState,
   EventId,
   FinishSummary,
@@ -1457,6 +1458,12 @@ export default function App() {
         engineRef.current?.setPreviewGlbCar(null);
         updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, patch.carId!));
       }
+      if (patch.colorId && patch.colorId !== careerRef.current.selectedColor) {
+        updateAndSaveCareer((prev) => ({
+          ...prev,
+          selectedColor: patch.colorId!,
+        }));
+      }
       const net = networkRef.current;
       if (!net || !mpRoomRef.current) return;
       setMpBusy(true);
@@ -1673,6 +1680,18 @@ export default function App() {
       setFocusedCarId(selectedGlbCar);
       engineRef.current?.setPreviewGlbCar(null);
       updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, selectedGlbCar));
+    },
+    [updateAndSaveCareer]
+  );
+
+  const handleSelectCarColor = useCallback(
+    (selectedColor: CarColorId) => {
+      updateAndSaveCareer((prev) =>
+        prev.selectedColor === selectedColor ? prev : { ...prev, selectedColor }
+      );
+      if (networkRef.current && mpRoomRef.current) {
+        void networkRef.current.updateCustomization({ colorId: selectedColor });
+      }
     },
     [updateAndSaveCareer]
   );
@@ -2138,6 +2157,7 @@ export default function App() {
           onSelectDifficulty={handleSelectDifficulty}
           onFocusCar={handleFocusCar}
           onSelectGlbCar={handleSelectGlbCar}
+          onSelectColor={handleSelectCarColor}
           onBuyGlbCar={handleBuyGlbCar}
           onOpenGarage={(focusId) => {
             setGarageFocusCarId(focusId ?? focusedCarId);
@@ -2159,6 +2179,7 @@ export default function App() {
           glbCarStatuses={glbCarStatuses}
           onPreviewCar={handlePreviewCar}
           onSelectOwnedCar={handleSelectGlbCar}
+          onSelectColor={handleSelectCarColor}
           onBuyCar={handleBuyGlbCar}
           onClose={() => {
             setGarageOpen(false);
@@ -2266,6 +2287,7 @@ export default function App() {
               pingMs={mpPingMs}
               headlightsOn={Boolean(hud.headlightsOn)}
               standings={mpStandings}
+              touchControlsVisible={touchHudActive}
               onToggleHeadlights={() => {
                 engineRef.current?.toggleHeadlights();
               }}

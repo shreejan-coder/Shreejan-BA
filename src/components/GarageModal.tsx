@@ -8,9 +8,9 @@ import {
   ShoppingCart,
   X,
 } from 'lucide-react';
-import { getCarShortfall } from '../game/career';
+import { CAR_COLOR_OPTIONS, getCarShortfall } from '../game/career';
 import { GLB_CAR_SPEC_BY_ID, GLB_CAR_SPECS } from '../game/glbCarCatalog';
-import type { CareerState, GlbCarId, GlbCarLoadInfo } from '../game/types';
+import type { CarColorId, CareerState, GlbCarId, GlbCarLoadInfo } from '../game/types';
 
 interface GarageModalProps {
   career: CareerState;
@@ -18,6 +18,7 @@ interface GarageModalProps {
   glbCarStatuses: GlbCarLoadInfo[];
   onPreviewCar: (carId: GlbCarId | null) => void;
   onSelectOwnedCar: (carId: GlbCarId) => void;
+  onSelectColor: (colorId: CarColorId) => void;
   onBuyCar: (carId: GlbCarId) => { ok: boolean; shortfall: number };
   onClose: () => void;
 }
@@ -38,6 +39,7 @@ export function GarageModal({
   glbCarStatuses,
   onPreviewCar,
   onSelectOwnedCar,
+  onSelectColor,
   onBuyCar,
   onClose,
 }: GarageModalProps) {
@@ -301,6 +303,36 @@ export function GarageModal({
                 </div>
               );
             })}
+          </div>
+
+          {/* Car Paint Color Picker */}
+          <div className="mt-2 sm:mt-3 pb-2 border-b border-stone-800 flex items-center justify-between gap-2">
+            <span className="text-[10px] sm:text-xs font-semibold uppercase tracking-wider text-stone-400">
+              Paint
+            </span>
+            <div className="flex items-center gap-1.5" role="group" aria-label="Car paint color">
+              {CAR_COLOR_OPTIONS.map((opt) => {
+                const active = career.selectedColor === opt.id;
+                const label = opt.id === 'crimson' ? 'Original Paint' : opt.name;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`garage-color-${opt.id}`}
+                    aria-label={label}
+                    aria-pressed={active}
+                    title={label}
+                    onClick={() => onSelectColor(opt.id)}
+                    className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 transition-transform cursor-pointer ${
+                      active
+                        ? 'border-amber-300 scale-110 ring-1 ring-amber-300/60'
+                        : 'border-white/30 hover:border-white/80'
+                    }`}
+                    style={{ backgroundColor: opt.swatchCss }}
+                  />
+                );
+              })}
+            </div>
           </div>
 
           {feedbackMsg && (

@@ -26,6 +26,7 @@ import {
 import { isPopupRelatedErrorMessage } from '../firebase/authFlow';
 import { getCurrentAppHostname } from '../firebase/client';
 import {
+  CAR_COLOR_OPTIONS,
   EVENTS_META,
   formatRallyTime,
   getBaseRewardForDifficulty,
@@ -35,6 +36,7 @@ import { GLB_CAR_SPEC_BY_ID, GLB_CAR_SPECS } from '../game/glbCarCatalog';
 import { STAGE_THUMBNAIL_BY_EVENT } from '../game/mapThumbnails';
 import type {
   BotDifficulty,
+  CarColorId,
   CareerState,
   EventId,
   GlbCarId,
@@ -64,6 +66,7 @@ interface WorkshopScreenProps {
   onSelectDifficulty: (difficulty: BotDifficulty) => void;
   onFocusCar: (carId: GlbCarId) => void;
   onSelectGlbCar: (carId: GlbCarId) => void;
+  onSelectColor: (colorId: CarColorId) => void;
   onBuyGlbCar: (carId: GlbCarId) => { ok: boolean; shortfall: number };
   onOpenGarage: (focusCarId?: GlbCarId) => void;
   onOpenMap: () => void;
@@ -107,8 +110,9 @@ export function WorkshopScreen({
   onSelectDifficulty,
   onFocusCar,
   onSelectGlbCar,
+  onSelectColor,
   onBuyGlbCar,
-  onOpenGarage,
+  onOpenGarage: _onOpenGarage,
   onOpenMap,
   onOpenSettings,
   onStartStage,
@@ -183,169 +187,124 @@ export function WorkshopScreen({
           : 'lg:justify-between overflow-y-auto lg:overflow-hidden'
       }`}
     >
-      {/* Top Dark Gradient Band & Navigation Bar */}
+      {/* Top Dark Gradient Band & Single Collision-Free Minimal Header */}
       <header
-        className={`w-full safe-px flex items-center justify-between ${
+        className={`w-full safe-px flex items-center justify-between gap-2 ${
           compactLandscape
-            ? 'pt-1 pb-1 gap-1 flex-nowrap shrink-0'
-            : 'safe-pt pb-3 flex-wrap gap-2.5 sm:gap-3'
+            ? 'pt-1.5 pb-1 flex-nowrap shrink-0'
+            : 'safe-pt pb-3 flex-wrap sm:flex-nowrap'
         }`}
         style={{
           background:
-            'linear-gradient(180deg, rgba(10, 12, 16, 0.94) 0%, rgba(10, 12, 16, 0.62) 60%, rgba(10, 12, 16, 0) 100%)',
+            'linear-gradient(180deg, rgba(10, 12, 16, 0.90) 0%, rgba(10, 12, 16, 0.45) 65%, rgba(10, 12, 16, 0) 100%)',
         }}
       >
-        <div
-          className={`pointer-events-auto flex items-center min-w-0 ${
-            compactLandscape
-              ? 'gap-1 sm:gap-2 flex-nowrap'
-              : 'flex-wrap gap-2 sm:gap-3'
-          }`}
-        >
+        <div className="pointer-events-auto flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
           <h1
-            className={`font-display font-extrabold italic tracking-wide text-amber-400 leading-none pr-0.5 whitespace-nowrap ${
+            className={`font-display font-extrabold italic tracking-wide text-amber-400 leading-none whitespace-nowrap ${
               compactLandscape
-                ? 'text-[13px] sm:text-base md:text-lg'
-                : 'text-xl sm:text-3xl md:text-4xl pr-1'
+                ? 'text-sm sm:text-base md:text-lg'
+                : 'text-lg sm:text-2xl md:text-3xl'
             }`}
-            style={{ textShadow: '0 3px 14px rgba(0, 0, 0, 0.9)' }}
+            style={{ textShadow: '0 2px 12px rgba(0, 0, 0, 0.9)' }}
           >
             DRIFT RACE NEPAL
           </h1>
+        </div>
 
-          {/* Garage, Multiplayer & Utility Buttons */}
-          <div
-            className={`flex items-center rounded border border-zinc-700/80 ${
-              compactLandscape ? 'gap-0.5 p-0.5' : 'flex-wrap gap-1 p-1'
-            }`}
-            style={{ backgroundColor: 'rgba(16, 18, 24, 0.88)' }}
-          >
-            <button
-              type="button"
-              data-testid="btn-open-garage"
-              onClick={() => onOpenGarage(focusedSpec.id)}
-              aria-label="Garage Overview"
-              title={`Full Garage (${career.ownedCars.length}/${GLB_CAR_SPECS.length} owned)`}
-              className={`inline-flex items-center gap-1 rounded font-bold uppercase tracking-wider text-zinc-100 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer ${
-                compactLandscape
-                  ? 'min-h-[30px] px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px]'
-                  : 'min-h-[38px] gap-1.5 px-2.5 py-1 text-xs'
-              }`}
-            >
-              <ShoppingCart className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>Garage</span>
-            </button>
-            <button
-              type="button"
-              data-testid="btn-open-map"
-              onClick={onOpenMap}
-              aria-label="Map Selection"
-              title={`Select Race Map (${career.unlockedEvents.length}/${EVENTS_META.length} unlocked)`}
-              className={`inline-flex items-center gap-1 rounded font-bold uppercase tracking-wider text-zinc-100 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer ${
-                compactLandscape
-                  ? 'min-h-[30px] px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px]'
-                  : 'min-h-[38px] gap-1.5 px-2.5 py-1 text-xs'
-              }`}
-            >
-              <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>Map</span>
-            </button>
+        {/* Right Utility Cluster: Multiplayer + Audio + Settings + Account + Coins */}
+        <div className="flex flex-col items-end gap-1 ml-auto min-w-0">
+          <div className="pointer-events-auto flex items-center justify-end gap-1 sm:gap-1.5 flex-nowrap">
             <button
               type="button"
               data-testid="btn-open-multiplayer"
               onClick={onOpenMultiplayer}
               aria-label="Online Multiplayer"
-              title="Host or Join an Online Multiplayer Lobby"
-              className={`inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-400/15 font-bold uppercase tracking-wider text-amber-200 hover:bg-amber-400 hover:text-zinc-950 transition-colors cursor-pointer ${
+              title="Online Multiplayer"
+              className={`inline-flex items-center gap-1 rounded border border-amber-400/55 bg-amber-400/15 font-bold uppercase tracking-wider text-amber-200 hover:bg-amber-400 hover:text-zinc-950 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 compactLandscape
-                  ? 'min-h-[30px] px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px]'
-                  : 'min-h-[38px] gap-1.5 px-2.5 py-1 text-xs'
+                  ? 'h-[30px] px-2 text-[10px]'
+                  : 'h-[36px] gap-1.5 px-2.5 sm:px-3 text-xs'
               }`}
             >
               <Users className="w-3.5 h-3.5 shrink-0" />
-              <span>{compactLandscape ? 'Multi' : 'Multiplayer'}</span>
+              <span>{compactLandscape ? 'Online' : 'Multiplayer'}</span>
             </button>
+
             <button
               type="button"
               onClick={onToggleMute}
               aria-label={career.muted ? 'Unmute audio' : 'Mute audio'}
               title={career.muted ? 'Unmute audio' : 'Mute audio'}
-              className={`inline-flex items-center justify-center rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer ${
-                compactLandscape ? 'min-w-[30px] min-h-[30px]' : 'min-w-[38px] min-h-[38px]'
+              className={`inline-flex items-center justify-center rounded border border-zinc-700/70 bg-zinc-950/75 text-zinc-200 hover:border-amber-400/60 hover:text-amber-300 transition-colors cursor-pointer shrink-0 ${
+                compactLandscape ? 'w-[30px] h-[30px]' : 'w-[36px] h-[36px]'
               }`}
             >
               {career.muted ? (
-                <VolumeX className="w-4 h-4 text-rose-400" />
+                <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-rose-400" />
               ) : (
-                <Volume2 className="w-4 h-4 text-zinc-200" />
+                <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               )}
             </button>
+
             <button
               type="button"
               data-testid="btn-open-settings"
               onClick={onOpenSettings}
               aria-label="Settings"
-              title="Settings, Time of Day & Career Reset"
-              className={`inline-flex items-center justify-center rounded text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer ${
-                compactLandscape ? 'min-w-[30px] min-h-[30px]' : 'min-w-[38px] min-h-[38px]'
+              title="Settings"
+              className={`inline-flex items-center justify-center rounded border border-zinc-700/70 bg-zinc-950/75 text-zinc-200 hover:border-amber-400/60 hover:text-amber-300 transition-colors cursor-pointer shrink-0 ${
+                compactLandscape ? 'w-[30px] h-[30px]' : 'w-[36px] h-[36px]'
               }`}
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </button>
+
             {showFullscreenButton && onRequestFullscreen && (
               <button
                 type="button"
                 data-testid="btn-play-fullscreen"
                 onClick={onRequestFullscreen}
                 aria-label={fullscreenActive ? 'Exit Fullscreen' : 'Play Fullscreen'}
-                title={fullscreenActive ? 'Exit Fullscreen' : 'Enter Fullscreen Landscape'}
-                className={`inline-flex items-center gap-1 rounded font-bold uppercase tracking-wider text-zinc-200 hover:bg-amber-400/20 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap ${
-                  compactLandscape
-                    ? 'min-h-[30px] px-1.5 py-0.5 text-[10px]'
-                    : 'min-h-[38px] px-2 py-1 text-[11px]'
+                title={fullscreenActive ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                className={`inline-flex items-center justify-center rounded border border-zinc-700/70 bg-zinc-950/75 text-amber-300 hover:border-amber-400/60 transition-colors cursor-pointer shrink-0 ${
+                  compactLandscape ? 'w-[30px] h-[30px]' : 'w-[36px] h-[36px]'
                 }`}
               >
                 {fullscreenActive ? (
-                  <Minimize2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <Minimize2 className="w-3.5 h-3.5" />
                 ) : (
-                  <Maximize2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <Maximize2 className="w-3.5 h-3.5" />
                 )}
-                <span className={compactLandscape ? 'hidden md:inline' : ''}>
-                  {fullscreenActive ? 'Exit Full' : 'Fullscreen'}
-                </span>
               </button>
             )}
-          </div>
-        </div>
 
-        {/* Account Sign-In / Profile + Prominent Gold Coins Balance */}
-        <div className="flex flex-col items-end gap-1 ml-auto shrink-0">
-          <div className="pointer-events-auto flex items-center justify-end gap-1.5 sm:gap-2">
             {authUser ? (
               <div
                 data-testid="account-profile-badge"
-                className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700/90 px-2 py-1 text-xs shadow-lg"
-                style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
+                className={`inline-flex items-center gap-1.5 rounded border border-zinc-700/80 bg-zinc-950/85 shrink-0 ${
+                  compactLandscape ? 'h-[30px] px-1.5' : 'h-[36px] px-2'
+                }`}
               >
                 {authUser.photoUrl ? (
                   <img
                     src={authUser.photoUrl}
                     alt={authUser.displayName}
                     referrerPolicy="no-referrer"
-                    className="w-5 h-5 sm:w-6 sm:h-6 rounded-full object-cover border border-amber-400/60 shrink-0"
+                    className={`${compactLandscape ? 'w-5 h-5' : 'w-5 h-5 sm:w-6 sm:h-6'} rounded-full object-cover border border-amber-400/60 shrink-0`}
                   />
                 ) : (
-                  <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-amber-400/20 border border-amber-400/60 text-amber-300 font-bold text-[10px] sm:text-[11px] inline-flex items-center justify-center shrink-0">
+                  <span className={`${compactLandscape ? 'w-5 h-5 text-[10px]' : 'w-6 h-6 text-[11px]'} rounded-full bg-amber-400/20 border border-amber-400/60 text-amber-300 font-bold inline-flex items-center justify-center shrink-0`}>
                     {authUser.displayName.charAt(0).toUpperCase()}
                   </span>
                 )}
-                <div className="hidden md:flex flex-col leading-tight max-w-[130px]">
-                  <span className="font-bold text-zinc-100 truncate">
+                <div className="hidden lg:flex flex-col leading-none max-w-[116px]">
+                  <span className="text-[11px] font-bold text-zinc-100 truncate">
                     {authUser.displayName}
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] text-emerald-300">
+                  <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] text-emerald-300">
                     <Cloud className="w-2.5 h-2.5" />
-                    {cloudSaving ? 'Saving...' : 'Cloud Sync'}
+                    {cloudSaving ? 'Saving' : 'Synced'}
                   </span>
                 </div>
                 <button
@@ -353,11 +312,10 @@ export function WorkshopScreen({
                   data-testid="btn-sign-out"
                   onClick={onSignOut}
                   aria-label="Sign out"
-                  title="Sign out"
-                  className="min-h-[28px] sm:min-h-[32px] inline-flex items-center gap-1 rounded border border-zinc-700 bg-zinc-900 hover:bg-zinc-800 px-1.5 sm:px-2 py-0.5 text-[10px] sm:text-[11px] font-semibold text-zinc-200 hover:text-amber-300 cursor-pointer"
+                  title={`Sign out (${authUser.displayName})`}
+                  className="inline-flex items-center justify-center rounded p-1 text-zinc-300 hover:text-amber-300 hover:bg-zinc-800/80 transition-colors cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Sign Out</span>
                 </button>
               </div>
             ) : (
@@ -371,43 +329,31 @@ export function WorkshopScreen({
                     ? 'Sign in with Google to save progress & play online'
                     : 'Firebase configuration needed for Google Sign-In'
                 }
-                className={`inline-flex items-center gap-1 rounded-md border border-zinc-600/90 hover:border-amber-400 font-bold uppercase tracking-wider text-zinc-100 hover:text-amber-300 shadow-lg transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 rounded border border-zinc-600/80 bg-zinc-950/85 hover:border-amber-400 font-bold uppercase tracking-wider text-zinc-100 hover:text-amber-300 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0 ${
                   compactLandscape
-                    ? 'min-h-[30px] px-2 py-0.5 text-[10px]'
-                    : 'min-h-[42px] gap-1.5 px-3 py-1.5 text-xs'
+                    ? 'h-[30px] px-2 text-[10px]'
+                    : 'h-[36px] gap-1.5 px-2.5 sm:px-3 text-xs'
                 }`}
-                style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
               >
                 <LogIn className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>{authLoading ? 'Signing In...' : 'Sign Up / Log In'}</span>
+                <span>{authLoading ? 'Signing In...' : compactLandscape ? 'Sign In' : 'Sign In'}</span>
               </button>
             )}
 
             <div
               data-testid="workshop-coin-balance"
-              className={`inline-flex items-center gap-1 rounded-md border border-amber-400/75 shadow-xl whitespace-nowrap ${
-                compactLandscape ? 'px-2 py-0.5 min-h-[30px]' : 'gap-2 px-3 sm:px-4 py-1.5 sm:py-2'
+              className={`inline-flex items-center gap-1 rounded border border-amber-400/70 bg-zinc-950/90 whitespace-nowrap shrink-0 font-mono-tabular ${
+                compactLandscape ? 'h-[30px] px-2' : 'h-[36px] gap-1.5 px-3'
               }`}
-              style={{
-                background:
-                  'linear-gradient(180deg, rgba(24, 26, 34, 0.94) 0%, rgba(12, 14, 18, 0.96) 100%)',
-              }}
             >
-              <Coins
-                className={`${compactLandscape ? 'w-3.5 h-3.5' : 'w-5 h-5 sm:w-6 sm:h-6'} text-amber-400 shrink-0`}
-              />
-              <div className="flex items-baseline gap-1 font-mono-tabular">
-                <span
-                  className={`font-extrabold text-amber-300 leading-none ${
-                    compactLandscape ? 'text-xs sm:text-sm' : 'text-lg sm:text-2xl'
-                  }`}
-                >
-                  {career.coins}
-                </span>
-                <span className="text-[9px] sm:text-[11px] font-bold uppercase tracking-wider text-amber-200/85">
-                  Coins
-                </span>
-              </div>
+              <Coins className={`${compactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} text-amber-400 shrink-0`} />
+              <span
+                className={`font-extrabold text-amber-300 leading-none ${
+                  compactLandscape ? 'text-xs' : 'text-sm sm:text-base'
+                }`}
+              >
+                {career.coins}
+              </span>
             </div>
           </div>
 
@@ -639,8 +585,49 @@ export function WorkshopScreen({
               })}
             </div>
 
+            {/* Car Paint Color Selector (Live 3D Repaint) */}
+            <div
+              data-testid="workshop-color-picker"
+              className={`flex items-center justify-between gap-2 border-t border-zinc-700/70 ${
+                compactLandscape ? 'mt-1.5 pt-1.5' : 'mt-2.5 pt-2'
+              }`}
+            >
+              <span
+                className={`font-bold uppercase tracking-wider text-zinc-400 ${
+                  compactLandscape ? 'text-[8px]' : 'text-[10px]'
+                }`}
+              >
+                Paint
+              </span>
+              <div className="flex items-center gap-1.5" role="group" aria-label="Car paint color">
+                {CAR_COLOR_OPTIONS.map((opt) => {
+                  const active = career.selectedColor === opt.id;
+                  const label = opt.id === 'crimson' ? 'Original Paint' : opt.name;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      data-testid={`workshop-color-${opt.id}`}
+                      aria-label={label}
+                      aria-pressed={active}
+                      title={label}
+                      onClick={() => onSelectColor(opt.id)}
+                      className={`rounded-full border-2 transition-transform cursor-pointer ${
+                        compactLandscape ? 'w-3.5 h-3.5' : 'w-5 h-5'
+                      } ${
+                        active
+                          ? 'border-amber-300 scale-115 ring-1 ring-amber-300/60'
+                          : 'border-white/30 hover:border-white/80 hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: opt.swatchCss }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Inline SELECT / BUY Controls */}
-            <div className={compactLandscape ? 'mt-1.5 pt-1.5 border-t border-zinc-700/70' : 'mt-3 pt-2.5 border-t border-zinc-700/70'}>
+            <div className={compactLandscape ? 'mt-1.5 pt-1.5 border-t border-zinc-700/70' : 'mt-2.5 pt-2 border-t border-zinc-700/70'}>
               {purchaseNotice && (
                 <div
                   data-testid="workshop-purchase-notice"

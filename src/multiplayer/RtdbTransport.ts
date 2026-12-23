@@ -69,7 +69,7 @@ import {
 } from './types';
 import type { LocalTelemetryInput } from './VehicleSyncManager';
 
-const RTDB_TELEMETRY_INTERVAL_MS = 100; // 10 Hz max (Spark free-tier friendly; never per-frame)
+const RTDB_TELEMETRY_INTERVAL_MS = 65; // ~15 Hz max when moving (smooth sync while Spark-friendly)
 const RTDB_KEEPALIVE_MS = 1200;
 const RTDB_ROOM_STALE_MS = 15 * 60 * 1000;
 const RTDB_CONNECT_TIMEOUT_MS = 8500;

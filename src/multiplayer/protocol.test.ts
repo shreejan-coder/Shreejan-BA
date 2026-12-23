@@ -128,7 +128,8 @@ test('NetworkInterpolationBuffer handles wraparound yaw and recovery snaps', () 
   buf.pushSnapshot(makePacket({ seq: 1, serverTimeMs: 1000, x: 0, z: 0, yaw: 0 }));
   buf.pushSnapshot(makePacket({ seq: 2, serverTimeMs: 1100, x: 10, z: 0, yaw: 0.4 }));
 
-  const mid = buf.sample('plr_a', 1135); // renderTimeMs = 1135 - 85 = 1050
+  const backoff = buf.getBackoffMs('plr_a');
+  const mid = buf.sample('plr_a', 1050 + backoff);
   assert.ok(mid);
   assert.ok(Math.abs(mid.x - 5) < 0.5);
   assert.ok(Math.abs(mid.yaw - 0.2) < 0.05);
