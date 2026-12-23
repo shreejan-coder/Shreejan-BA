@@ -23,6 +23,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { isPopupRelatedErrorMessage } from '../firebase/authFlow';
 import { getCurrentAppHostname } from '../firebase/client';
 import {
   EVENTS_META,
@@ -55,6 +56,7 @@ interface WorkshopScreenProps {
   cloudSaving: boolean;
   firebaseConfigured: boolean;
   onSignIn: () => void;
+  onSignInRedirect?: () => void;
   onSignOut: () => void;
   onDismissAuthError: () => void;
   onOpenMultiplayer: () => void;
@@ -97,6 +99,7 @@ export function WorkshopScreen({
   cloudSaving,
   firebaseConfigured,
   onSignIn,
+  onSignInRedirect,
   onSignOut,
   onDismissAuthError,
   onOpenMultiplayer,
@@ -126,6 +129,9 @@ export function WorkshopScreen({
       (authError.includes('Authorized domains') ||
         authError.includes('Authorized Domains') ||
         authError.includes('auth/unauthorized-domain'))
+  );
+  const showRedirectFallbackButton = Boolean(
+    onSignInRedirect && isPopupRelatedErrorMessage(authError)
   );
 
   useEffect(() => {
@@ -447,6 +453,18 @@ export function WorkshopScreen({
                       )}
                     </button>
                   </div>
+                )}
+                {showRedirectFallbackButton && (
+                  <button
+                    type="button"
+                    data-testid="btn-sign-in-redirect"
+                    disabled={authLoading}
+                    onClick={onSignInRedirect}
+                    className="mt-2 inline-flex items-center gap-1 rounded border border-amber-400/70 bg-amber-400/20 hover:bg-amber-400/30 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-100 cursor-pointer disabled:opacity-60"
+                  >
+                    <LogIn className="w-3 h-3 shrink-0" />
+                    <span>{authLoading ? 'Redirecting...' : 'Sign In via Redirect'}</span>
+                  </button>
                 )}
               </div>
               <button

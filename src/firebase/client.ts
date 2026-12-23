@@ -5,15 +5,28 @@ import {
   type Analytics,
 } from 'firebase/analytics';
 import {
+  browserPopupRedirectResolver,
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInAnonymously,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type Auth,
   type User,
 } from 'firebase/auth';
+import {
+  AUTH_REDIRECT_PENDING_KEY,
+  isEmbeddedInIframe,
+  isWithinRedirectLoopGuard,
+  normalizeAuthErrorMessage,
+  parsePendingRedirect,
+  resolveFirebaseAuthDomain,
+  serializePendingRedirect,
+  shouldFallbackToRedirect,
+} from './authFlow';
 import { getDatabase, onValue, ref, type Database } from 'firebase/database';
 import {
   doc,
@@ -87,9 +100,14 @@ function readRuntimeFirebaseConfig(): FirebaseRuntimeConfig | null {
     return null;
   }
 
-  const authDomain =
+  const defaultAuthDomain =
     (fileMod?.authDomain ?? env.VITE_FIREBASE_AUTH_DOMAIN ?? '').trim() ||
     `${projectId}.firebaseapp.com`;
+  const authDomain = resolveFirebaseAuthDomain({
+    defaultAuthDomain,
+    hostname: getCurrentAppHostname(),
+    useAuthProxyFlag: env.VITE_FIREBASE_USE_AUTH_PROXY,
+  });
   const databaseURL = (
     fileMod?.databaseURL ??
     env.VITE_FIREBASE_DATABASE_URL ??
@@ -321,43 +339,199 @@ export function getCurrentAppHostname(): string | null {
 }
 
 export function normalizeAuthError(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error ?? '');
-  if (raw.includes('auth/popup-closed-by-user')) {
-    return 'Google sign-in popup was closed before completing sign-in.';
+  return normalizeAuthErrorMessage(error, getCurrentAppHostname());
+}
+
+function readPendingRedirectRaw(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(AUTH_REDIRECT_PENDING_KEY);
+  } catch {
+    return null;
   }
-  if (raw.includes('auth/popup-blocked')) {
-    return 'Sign-in popup was blocked by your browser. Allow popups and try again.';
+}
+
+function writePendingRedirect(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const hostname = getCurrentAppHostname() ?? '';
+    window.sessionStorage.setItem(
+      AUTH_REDIRECT_PENDING_KEY,
+      serializePendingRedirect(hostname, Date.now())
+    );
+  } catch {
+    // Ignore storage errors in restricted browsing modes
   }
-  if (raw.includes('auth/unauthorized-domain')) {
-    const detectedDomain = getCurrentAppHostname();
-    if (detectedDomain) {
-      return `Add "${detectedDomain}" to Firebase Auth -> Settings -> Authorized domains in Firebase Console.`;
+}
+
+function clearPendingRedirect(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(AUTH_REDIRECT_PENDING_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function createGoogleAuthProvider(): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
+export interface RedirectResultOutcome {
+  user: User | null;
+  hadPendingRedirect: boolean;
+  error: unknown | null;
+}
+
+let cachedRedirectOutcomePromise: Promise<RedirectResultOutcome> | null = null;
+
+/**
+ * Resolves a pending Google redirect sign-in exactly once per page load
+ * so React StrictMode double-mounts never trigger duplicate redirect reads.
+ */
+export function consumeGoogleRedirectResult(): Promise<RedirectResultOutcome> {
+  if (cachedRedirectOutcomePromise) return cachedRedirectOutcomePromise;
+  cachedRedirectOutcomePromise = (async (): Promise<RedirectResultOutcome> => {
+    const auth = getFirebaseAuth();
+    const pendingRaw = readPendingRedirectRaw();
+    const hadPendingRedirect = Boolean(
+      parsePendingRedirect(pendingRaw, Date.now())
+    );
+    if (!auth) {
+      if (hadPendingRedirect) clearPendingRedirect();
+      return { user: null, hadPendingRedirect: false, error: null };
     }
-    return 'This app domain is not yet added to Firebase Auth Authorized Domains in Firebase Console.';
+    try {
+      const result = await getRedirectResult(auth, browserPopupRedirectResolver);
+      clearPendingRedirect();
+      return {
+        user: result?.user ?? null,
+        hadPendingRedirect,
+        error: null,
+      };
+    } catch (err) {
+      clearPendingRedirect();
+      return {
+        user: null,
+        hadPendingRedirect,
+        error: err,
+      };
+    }
+  })();
+  return cachedRedirectOutcomePromise;
+}
+
+export type GoogleSignInOutcome =
+  | { status: 'signed_in'; user: User }
+  | { status: 'redirecting' }
+  | { status: 'popup_blocked'; message: string; error: unknown }
+  | { status: 'error'; message: string; error: unknown };
+
+/**
+ * Triggers Google Sign-In directly from a click handler without awaiting anything
+ * beforehand so browsers preserve the user-activation gesture for popups.
+ * Automatically falls back to signInWithRedirect when popups are blocked/unsupported
+ * (outside cross-origin iframes and protected against redirect loops).
+ */
+export function startGoogleSignIn(options?: {
+  preferRedirect?: boolean;
+}): Promise<GoogleSignInOutcome> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    const message =
+      'Firebase Authentication is not configured yet. Please configure Firebase settings first.';
+    return Promise.resolve({
+      status: 'error',
+      message,
+      error: new Error(message),
+    });
   }
-  if (raw.includes('auth/operation-not-allowed')) {
-    return 'This sign-in provider is not enabled yet in Firebase Console -> Authentication -> Sign-in method.';
+
+  const provider = createGoogleAuthProvider();
+  const hostname = getCurrentAppHostname() ?? '';
+
+  if (options?.preferRedirect) {
+    writePendingRedirect();
+    return signInWithRedirect(auth, provider, browserPopupRedirectResolver).then(
+      () => ({ status: 'redirecting' as const }),
+      (err: unknown) => {
+        clearPendingRedirect();
+        return {
+          status: 'error' as const,
+          message: normalizeAuthError(err),
+          error: err,
+        };
+      }
+    );
   }
-  if (raw.includes('auth/network-request-failed')) {
-    return 'Network error during sign-in. Check your connection and retry.';
-  }
-  return raw || 'Google sign-in failed. Please try again.';
+
+  // Call signInWithPopup synchronously inside the click event turn.
+  return signInWithPopup(auth, provider, browserPopupRedirectResolver).then(
+    (cred) => {
+      clearPendingRedirect();
+      return { status: 'signed_in' as const, user: cred.user };
+    },
+    async (err: unknown): Promise<GoogleSignInOutcome> => {
+      if (shouldFallbackToRedirect(err)) {
+        const pending = parsePendingRedirect(readPendingRedirectRaw(), Date.now());
+        const recentlyRedirected = isWithinRedirectLoopGuard(
+          pending,
+          hostname,
+          Date.now()
+        );
+        const embedded = isEmbeddedInIframe();
+
+        if (!recentlyRedirected && !embedded) {
+          try {
+            writePendingRedirect();
+            await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+            return { status: 'redirecting' };
+          } catch (redirectErr) {
+            clearPendingRedirect();
+            return {
+              status: 'popup_blocked',
+              message: normalizeAuthError(redirectErr),
+              error: redirectErr,
+            };
+          }
+        }
+
+        const msg = embedded
+          ? 'This embedded preview blocked the Google sign-in popup. Try "Sign In via Redirect" below or open the app in its own browser tab.'
+          : recentlyRedirected
+            ? 'Popup was blocked and a redirect was already attempted recently. Click "Sign In via Redirect" below to try again.'
+            : normalizeAuthError(err);
+        return {
+          status: 'popup_blocked',
+          message: msg,
+          error: err,
+        };
+      }
+
+      return {
+        status: 'error',
+        message: normalizeAuthError(err),
+        error: err,
+      };
+    }
+  );
 }
 
 export async function signInWithGooglePopup(): Promise<User> {
-  const auth = getFirebaseAuth();
-  if (!auth) {
-    throw new Error(
-      'Firebase Authentication is not configured yet. Please configure Firebase settings first.'
-    );
+  const outcome = await startGoogleSignIn();
+  if (outcome.status === 'signed_in') {
+    return outcome.user;
   }
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  return cred.user;
+  if (outcome.status === 'redirecting') {
+    throw new Error('Redirecting to Google sign-in...');
+  }
+  throw outcome.error instanceof Error ? outcome.error : new Error(outcome.message);
 }
 
 export async function signOutFirebaseUser(): Promise<void> {
+  clearPendingRedirect();
   const auth = getFirebaseAuth();
   if (!auth) return;
   await signOut(auth);

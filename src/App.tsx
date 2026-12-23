@@ -13,10 +13,12 @@ import { SettingsModal } from './components/SettingsModal';
 import { TouchControlsOverlay } from './components/TouchControlsOverlay';
 import { WorkshopScreen } from './components/WorkshopScreen';
 import {
+  consumeGoogleRedirectResult,
+  getFirebaseAuth,
   getFirebaseAvailability,
   normalizeAuthError,
-  signInWithGooglePopup,
   signOutFirebaseUser,
+  startGoogleSignIn,
   subscribeToAuth,
   type FirebaseAvailability,
 } from './firebase/client';
@@ -208,6 +210,8 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AuthProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const authInFlightRef = useRef(false);
+  const redirectResetTimerRef = useRef<number | null>(null);
   const [cloudSaving, setCloudSaving] = useState(false);
   const [pendingMigration, setPendingMigration] =
     useState<PendingGuestMigration | null>(null);
@@ -992,9 +996,43 @@ export default function App() {
     };
   }, [launchOnlineSession]);
 
-  // Subscribe to Firebase Auth state & sync Firestore profile / career (optional cloud saves)
+  // Subscribe to Firebase Auth state & restore any pending redirect sign-in result
   useEffect(() => {
     let unsub: (() => void) | null = null;
+    let cancelled = false;
+    void consumeGoogleRedirectResult()
+      .then((outcome) => {
+        if (cancelled) return;
+        if (outcome.error) {
+          setAuthError(normalizeAuthError(outcome.error));
+          setAuthLoading(false);
+          authInFlightRef.current = false;
+          return;
+        }
+        if (outcome.user) {
+          setAuthError(null);
+          setAuthLoading(false);
+          authInFlightRef.current = false;
+          return;
+        }
+        if (outcome.hadPendingRedirect) {
+          const current = getFirebaseAuth()?.currentUser ?? null;
+          if (!current || current.isAnonymous) {
+            setAuthError(
+              'Google redirect returned without a session. Your browser may be blocking cross-site cookies or storage. Allow cookies for this site or try signing in again.'
+            );
+          }
+          setAuthLoading(false);
+          authInFlightRef.current = false;
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAuthLoading(false);
+          authInFlightRef.current = false;
+        }
+      });
+
     try {
       unsub = subscribeToAuth((fbUser) => {
         const token = ++authSessionTokenRef.current;
@@ -1085,6 +1123,11 @@ export default function App() {
     }
 
     return () => {
+      cancelled = true;
+      if (redirectResetTimerRef.current !== null) {
+        window.clearTimeout(redirectResetTimerRef.current);
+        redirectResetTimerRef.current = null;
+      }
       try {
         unsub?.();
       } catch {
@@ -1194,26 +1237,66 @@ export default function App() {
     };
   }, []);
 
-  const handleSignIn = useCallback(async () => {
-    const avail = getFirebaseAvailability();
-    setFirebaseAvailability(avail);
-    if (!avail.configured) {
-      setMultiplayerOpen(true);
-      setAuthError(
-        avail.reason ??
-          'Firebase is not configured yet. Configure Firebase Console settings first.'
-      );
-      return;
-    }
+  const handleSignIn = useCallback((preferRedirect = false) => {
+    if (authInFlightRef.current) return;
+
+    // Trigger signInWithPopup/signInWithRedirect synchronously BEFORE any state
+    // updates or async work so browsers keep the transient user gesture active.
+    authInFlightRef.current = true;
+    const signInPromise = startGoogleSignIn({ preferRedirect });
+
     setAuthLoading(true);
     setAuthError(null);
+
+    let availabilityChecked = false;
     try {
-      await signInWithGooglePopup();
-    } catch (err) {
-      setAuthError(normalizeAuthError(err));
-    } finally {
-      setAuthLoading(false);
+      const avail = getFirebaseAvailability();
+      setFirebaseAvailability(avail);
+      availabilityChecked = true;
+      if (!avail.configured) {
+        setMultiplayerOpen(true);
+        setAuthError(
+          avail.reason ??
+            'Firebase is not configured yet. Configure Firebase Console settings first.'
+        );
+        authInFlightRef.current = false;
+        setAuthLoading(false);
+        return;
+      }
+    } catch {
+      if (!availabilityChecked) {
+        authInFlightRef.current = false;
+        setAuthLoading(false);
+      }
     }
+
+    void signInPromise
+      .then((outcome) => {
+        if (outcome.status === 'redirecting') {
+          // Browser is navigating away; reset loading only if navigation is cancelled.
+          if (redirectResetTimerRef.current !== null) {
+            window.clearTimeout(redirectResetTimerRef.current);
+          }
+          redirectResetTimerRef.current = window.setTimeout(() => {
+            redirectResetTimerRef.current = null;
+            authInFlightRef.current = false;
+            setAuthLoading(false);
+          }, 10_000);
+          return;
+        }
+        if (outcome.status === 'popup_blocked' || outcome.status === 'error') {
+          setAuthError(outcome.message);
+        } else {
+          setAuthError(null);
+        }
+        authInFlightRef.current = false;
+        setAuthLoading(false);
+      })
+      .catch((err) => {
+        setAuthError(normalizeAuthError(err));
+        authInFlightRef.current = false;
+        setAuthLoading(false);
+      });
   }, []);
 
   const handleSignOut = useCallback(async () => {
@@ -2042,7 +2125,8 @@ export default function App() {
           showFullscreenButton={showFullscreenControl}
           fullscreenActive={fullscreenActive}
           onRequestFullscreen={() => void handleToggleFullscreen(true)}
-          onSignIn={() => void handleSignIn()}
+          onSignIn={() => handleSignIn(false)}
+          onSignInRedirect={() => handleSignIn(true)}
           onSignOut={() => void handleSignOut()}
           onDismissAuthError={() => setAuthError(null)}
           onOpenMultiplayer={() => {
