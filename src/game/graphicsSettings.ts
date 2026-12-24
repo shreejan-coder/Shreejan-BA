@@ -1,11 +1,11 @@
 export type GraphicsPresetId =
-  | 'ultra_low'
   | 'low'
   | 'medium'
   | 'high'
   | 'ultra'
-  | 'cinematic'
   | 'custom';
+
+export type CoreGraphicsPresetId = Exclude<GraphicsPresetId, 'custom'>;
 
 export type QualityTier = 'low' | 'medium' | 'high';
 export type ShadowQualityTier = 'off' | 'contact' | 'low' | 'medium' | 'high' | 'ultra';
@@ -41,9 +41,8 @@ export interface GraphicsSettings {
   tireMarkLimit: number; // 40 .. 480
   weatherQuality: QualityTier;
   nitroEffectsQuality: QualityTier;
-  // Post-Processing
+  // Post-Processing (Bloom intentionally removed for crisp matte anime visuals)
   antialias: boolean;
-  bloom: boolean;
   colorGrading: boolean;
   vignette: boolean;
   motionBlur: boolean;
@@ -58,75 +57,41 @@ export interface GraphicsPresetMeta {
 }
 
 export const GRAPHICS_PRESETS_META: GraphicsPresetMeta[] = [
-  { id: 'ultra_low', label: 'Ultra Low', shortDesc: 'Entry phones & weak PCs (30 FPS)' },
-  { id: 'low', label: 'Low', shortDesc: 'Budget phones & integrated GPUs' },
-  { id: 'medium', label: 'Medium', shortDesc: 'Balanced mid-range devices' },
-  { id: 'high', label: 'High', shortDesc: 'Crisp shadows, grass & reflections' },
-  { id: 'ultra', label: 'Ultra', shortDesc: 'Powerful PCs & flagship devices' },
-  { id: 'cinematic', label: 'Cinematic', shortDesc: 'Max visual polish & grading' },
-  { id: 'custom', label: 'Custom', shortDesc: 'Manual control of every option' },
+  { id: 'low', label: 'Low', shortDesc: 'Best FPS for older phones & integrated GPUs' },
+  { id: 'medium', label: 'Medium', shortDesc: 'Balanced visual quality & smooth speed' },
+  { id: 'high', label: 'High', shortDesc: 'Lush foliage, crisp shadows & reflections' },
+  { id: 'ultra', label: 'Ultra', shortDesc: 'Maximum detail, shadows & draw distance' },
 ];
 
 export const GRAPHICS_PRESET_CONFIGS: Record<
-  Exclude<GraphicsPresetId, 'custom'>,
+  CoreGraphicsPresetId,
   GraphicsSettings
 > = {
-  ultra_low: {
-    preset: 'ultra_low',
-    resolutionScale: 0.65,
-    maxDpr: 1.0,
-    fpsLimit: 30,
-    autoOptimize: true,
-    batterySaver: true,
-    textureQuality: 'low',
-    treeQuality: 'low',
-    grassDensity: 0.0,
-    renderDistanceScale: 0.6,
-    shadowQuality: 'contact',
-    shadowResolution: 512,
-    shadowDistance: 16,
-    fogQuality: 'low',
-    vehicleMaterialQuality: 'standard',
-    reflectionQuality: 'off',
-    waterReflectionQuality: 'off',
-    particleQuality: 'low',
-    smokeQuality: 'low',
-    tireMarkLimit: 60,
-    weatherQuality: 'low',
-    nitroEffectsQuality: 'low',
-    antialias: false,
-    bloom: false,
-    colorGrading: false,
-    vignette: false,
-    motionBlur: false,
-    showPerfOverlay: false,
-  },
   low: {
     preset: 'low',
-    resolutionScale: 0.8,
+    resolutionScale: 0.78,
     maxDpr: 1.25,
     fpsLimit: 30,
     autoOptimize: true,
     batterySaver: false,
     textureQuality: 'low',
     treeQuality: 'low',
-    grassDensity: 0.25,
-    renderDistanceScale: 0.78,
+    grassDensity: 0.3,
+    renderDistanceScale: 0.75,
     shadowQuality: 'low',
     shadowResolution: 512,
     shadowDistance: 20,
     fogQuality: 'low',
     vehicleMaterialQuality: 'standard',
-    reflectionQuality: 'low',
+    reflectionQuality: 'off',
     waterReflectionQuality: 'off',
     particleQuality: 'low',
     smokeQuality: 'low',
-    tireMarkLimit: 120,
+    tireMarkLimit: 100,
     weatherQuality: 'low',
     nitroEffectsQuality: 'low',
     antialias: false,
-    bloom: false,
-    colorGrading: true,
+    colorGrading: false,
     vignette: false,
     motionBlur: false,
     showPerfOverlay: false,
@@ -140,22 +105,21 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     batterySaver: false,
     textureQuality: 'medium',
     treeQuality: 'medium',
-    grassDensity: 0.55,
+    grassDensity: 0.65,
     renderDistanceScale: 0.95,
     shadowQuality: 'medium',
     shadowResolution: 1024,
-    shadowDistance: 26,
+    shadowDistance: 28,
     fogQuality: 'high',
     vehicleMaterialQuality: 'pbr',
     reflectionQuality: 'medium',
     waterReflectionQuality: 'low',
     particleQuality: 'medium',
     smokeQuality: 'medium',
-    tireMarkLimit: 200,
+    tireMarkLimit: 220,
     weatherQuality: 'medium',
     nitroEffectsQuality: 'medium',
     antialias: true,
-    bloom: false,
     colorGrading: true,
     vignette: true,
     motionBlur: false,
@@ -170,22 +134,21 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     batterySaver: false,
     textureQuality: 'high',
     treeQuality: 'high',
-    grassDensity: 0.8,
-    renderDistanceScale: 1.1,
+    grassDensity: 0.9,
+    renderDistanceScale: 1.15,
     shadowQuality: 'high',
     shadowResolution: 2048,
-    shadowDistance: 32,
+    shadowDistance: 36,
     fogQuality: 'high',
     vehicleMaterialQuality: 'clearcoat',
     reflectionQuality: 'high',
     waterReflectionQuality: 'high',
     particleQuality: 'high',
     smokeQuality: 'high',
-    tireMarkLimit: 280,
+    tireMarkLimit: 320,
     weatherQuality: 'high',
     nitroEffectsQuality: 'high',
     antialias: true,
-    bloom: true,
     colorGrading: true,
     vignette: true,
     motionBlur: false,
@@ -193,37 +156,7 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
   },
   ultra: {
     preset: 'ultra',
-    resolutionScale: 1.0,
-    maxDpr: 2.0,
-    fpsLimit: 'unlimited',
-    autoOptimize: false,
-    batterySaver: false,
-    textureQuality: 'high',
-    treeQuality: 'high',
-    grassDensity: 0.95,
-    renderDistanceScale: 1.25,
-    shadowQuality: 'ultra',
-    shadowResolution: 2048,
-    shadowDistance: 42,
-    fogQuality: 'high',
-    vehicleMaterialQuality: 'clearcoat',
-    reflectionQuality: 'high',
-    waterReflectionQuality: 'high',
-    particleQuality: 'high',
-    smokeQuality: 'high',
-    tireMarkLimit: 380,
-    weatherQuality: 'high',
-    nitroEffectsQuality: 'high',
-    antialias: true,
-    bloom: true,
-    colorGrading: true,
-    vignette: true,
-    motionBlur: false,
-    showPerfOverlay: false,
-  },
-  cinematic: {
-    preset: 'cinematic',
-    resolutionScale: 1.1,
+    resolutionScale: 1.05,
     maxDpr: 2.0,
     fpsLimit: 'unlimited',
     autoOptimize: false,
@@ -231,21 +164,20 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     textureQuality: 'high',
     treeQuality: 'high',
     grassDensity: 1.0,
-    renderDistanceScale: 1.4,
+    renderDistanceScale: 1.35,
     shadowQuality: 'ultra',
-    shadowResolution: 4096,
-    shadowDistance: 50,
+    shadowResolution: 2048,
+    shadowDistance: 46,
     fogQuality: 'high',
     vehicleMaterialQuality: 'clearcoat',
     reflectionQuality: 'high',
     waterReflectionQuality: 'high',
     particleQuality: 'high',
     smokeQuality: 'high',
-    tireMarkLimit: 480,
+    tireMarkLimit: 420,
     weatherQuality: 'high',
     nitroEffectsQuality: 'high',
     antialias: true,
-    bloom: true,
     colorGrading: true,
     vignette: true,
     motionBlur: true,
@@ -324,9 +256,7 @@ export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): Hardw
   if (isSoftwareGl) {
     recommendedPreset = 'medium';
   } else if (isMobileViewport) {
-    if ((deviceMemoryGb !== null && deviceMemoryGb <= 2) || maxTextureSize < 4096) {
-      recommendedPreset = 'ultra_low';
-    } else if (deviceMemoryGb !== null && deviceMemoryGb <= 4) {
+    if ((deviceMemoryGb !== null && deviceMemoryGb <= 4) || maxTextureSize < 4096) {
       recommendedPreset = 'low';
     } else if (hardwareConcurrency !== null && hardwareConcurrency >= 8 && maxTextureSize >= 8192) {
       recommendedPreset = 'medium';
@@ -391,17 +321,16 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
   const fpsLimit = validFps.includes(raw.fpsLimit as FpsLimitOption)
     ? (raw.fpsLimit as FpsLimitOption)
     : fallback.fpsLimit;
-  const validPreset: GraphicsPresetId[] = [
-    'ultra_low',
-    'low',
-    'medium',
-    'high',
-    'ultra',
-    'cinematic',
-    'custom',
-  ];
-  const preset = validPreset.includes(raw.preset as GraphicsPresetId)
-    ? (raw.preset as GraphicsPresetId)
+  const rawPreset = String(raw.preset ?? '');
+  const migratedPreset: string =
+    rawPreset === 'ultra_low'
+      ? 'low'
+      : rawPreset === 'cinematic'
+        ? 'ultra'
+        : rawPreset;
+  const validPreset: GraphicsPresetId[] = ['low', 'medium', 'high', 'ultra', 'custom'];
+  const preset = validPreset.includes(migratedPreset as GraphicsPresetId)
+    ? (migratedPreset as GraphicsPresetId)
     : fallback.preset;
 
   return {
@@ -448,7 +377,6 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
       ? raw.nitroEffectsQuality
       : fallback.nitroEffectsQuality) as QualityTier,
     antialias: typeof raw.antialias === 'boolean' ? raw.antialias : fallback.antialias,
-    bloom: typeof raw.bloom === 'boolean' ? raw.bloom : fallback.bloom,
     colorGrading: typeof raw.colorGrading === 'boolean' ? raw.colorGrading : fallback.colorGrading,
     vignette: typeof raw.vignette === 'boolean' ? raw.vignette : fallback.vignette,
     motionBlur: typeof raw.motionBlur === 'boolean' ? raw.motionBlur : fallback.motionBlur,
@@ -466,7 +394,21 @@ export function loadGraphicsSettings(report?: HardwareCapabilityReport): Graphic
     const raw = window.localStorage.getItem(GRAPHICS_STORAGE_KEY);
     if (!raw) return defaultPreset;
     const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
-    return clampGraphicsSettings(parsed, defaultPreset);
+    const rawPreset = String(parsed.preset ?? '');
+    const migrated =
+      rawPreset === 'ultra_low'
+        ? 'low'
+        : rawPreset === 'cinematic'
+          ? 'ultra'
+          : rawPreset;
+    const baseFallback =
+      migrated === 'low' ||
+      migrated === 'medium' ||
+      migrated === 'high' ||
+      migrated === 'ultra'
+        ? getPresetSettings(migrated)
+        : defaultPreset;
+    return clampGraphicsSettings(parsed, baseFallback);
   } catch {
     return defaultPreset;
   }

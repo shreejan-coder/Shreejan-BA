@@ -53,6 +53,8 @@ import type { ProceduralTextureSet } from './textures';
 import { getAllSegments, getSegmentData } from './tracks';
 import { computeGroundedTreePlacement } from './treeGrounding';
 import { RALLY_TUNING } from './tuning';
+import { getSakuraInfluenceAt } from './foliageParticles';
+import type { VegetationCatalogData, VegetationVariant } from './vegetationModels';
 import type { CareerState, SegmentId, TrackData, TrackSample } from './types';
 
 /**
@@ -287,6 +289,8 @@ interface SharedChunkAssets {
   streetBulbMat: THREE.MeshStandardMaterial;
   streetPoolGeo: THREE.PlaneGeometry;
   streetPoolMat: THREE.MeshBasicMaterial;
+  fallenPetalGeo: THREE.PlaneGeometry;
+  fallenPetalMat: THREE.MeshBasicMaterial;
 }
 
 interface UtilityPoleNode {
@@ -337,6 +341,7 @@ export class ChunkManager {
   private renderDistanceScale = 1.0;
   private foliageInstancedMeshes: Set<THREE.InstancedMesh> = new Set();
   private flowerInstancedMeshes: Set<THREE.InstancedMesh> = new Set();
+  private vegData: VegetationCatalogData | null = null;
 
   constructor(
     textures: ProceduralTextureSet,
@@ -470,40 +475,40 @@ export class ChunkManager {
         roughness: 0.94,
         flatShading: true,
       }),
-      grassGeo: createCrossedBotanicalCardGeometry(1.52, 1.12),
+      grassGeo: createCrossedBotanicalCardGeometry(1.22, 0.42),
       grassMat: (() => {
         const m = new THREE.MeshStandardMaterial({
           map: textures.grassTuftCard,
           alphaTest: 0.34,
           side: THREE.DoubleSide,
-          roughness: 0.86,
+          roughness: 0.94,
           metalness: 0.0,
         });
-        attachWindSwayShader(m, this.windUniform, 0.14, 'wind_grass_card', 0.0);
+        attachWindSwayShader(m, this.windUniform, 0.055, 'wind_grass_card', 0.0);
         return m;
       })(),
-      fernGeo: createCrossedBotanicalCardGeometry(1.5, 1.12),
+      fernGeo: createCrossedBotanicalCardGeometry(0.98, 0.56),
       fernMat: (() => {
         const m = new THREE.MeshStandardMaterial({
           map: textures.fernCard,
           alphaTest: 0.32,
           side: THREE.DoubleSide,
-          roughness: 0.86,
+          roughness: 0.92,
           metalness: 0.0,
         });
-        attachWindSwayShader(m, this.windUniform, 0.12, 'wind_fern_card', 0.0);
+        attachWindSwayShader(m, this.windUniform, 0.06, 'wind_fern_card', 0.0);
         return m;
       })(),
-      flowerGeo: createCrossedBotanicalCardGeometry(1.24, 0.96),
+      flowerGeo: createCrossedBotanicalCardGeometry(0.78, 0.44),
       flowerMat: (() => {
         const m = new THREE.MeshStandardMaterial({
           map: textures.wildflowerCard,
           alphaTest: 0.32,
           side: THREE.DoubleSide,
-          roughness: 0.8,
+          roughness: 0.9,
           metalness: 0.0,
         });
-        attachWindSwayShader(m, this.windUniform, 0.16, 'wind_flower_card', 0.0);
+        attachWindSwayShader(m, this.windUniform, 0.075, 'wind_flower_card', 0.0);
         return m;
       })(),
       poleGeo: new THREE.CylinderGeometry(0.09, 0.14, 8.8, 6),
@@ -551,6 +556,20 @@ export class ChunkManager {
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
       }),
+      fallenPetalGeo: (() => {
+        const g = new THREE.PlaneGeometry(0.14, 0.09);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      })(),
+      fallenPetalMat: new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.86,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
     };
 
     this.indexRoadSlicesByChunk();
@@ -564,6 +583,27 @@ export class ChunkManager {
 
   public setWindTime(sec: number): void {
     this.windUniform.value = sec;
+  }
+
+  public getWindUniform(): { value: number } {
+    return this.windUniform;
+  }
+
+  public setVegetationData(data: VegetationCatalogData): void {
+    this.vegData = data;
+    // Rebuild currently loaded chunks immediately so imported GLB vegetation swaps in cleanly
+    const existing = Array.from(this.chunks.values()).map((ch) => ({
+      cx: ch.cx,
+      cz: ch.cz,
+      key: ch.key,
+    }));
+    if (existing.length === 0) return;
+    this.clearAll();
+    for (const item of existing) {
+      const built = this.buildChunk(item.cx, item.cz, item.key);
+      this.chunks.set(item.key, built);
+      this.root.add(built.group);
+    }
   }
 
   public setGrassDensityScale(scale: number): void {
@@ -899,18 +939,18 @@ export class ChunkManager {
         c.setHex(n > 0.48 ? 0xcd9760 : 0xb37e4e);
       } else if (reg.rain > 0.5) {
         const terraceFrac = ((hy / 3.6) % 1 + 1) % 1;
-        if (slopeApprox > 1.02) c.setHex(nFine > 0.5 ? 0x626d5a : 0x515d4a);
-        else if (terraceFrac > 0.82 && nearRoadDist > 22) c.setHex(0x4b6e44);
-        else c.setHex(n > 0.52 ? 0x3b7c3c : 0x4f9442);
+        if (slopeApprox > 1.02) c.setHex(nFine > 0.5 ? 0x5d6854 : 0x4f5a48);
+        else if (terraceFrac > 0.82 && nearRoadDist > 22) c.setHex(0x466d3e);
+        else c.setHex(n > 0.52 ? 0x3b7339 : 0x4d883f);
       } else {
-        // Lush painterly anime hillsides: emerald-jade meadows, cool moss shadows, subtle mossy-slate steep cuts
+        // Soft painterly anime hillsides: natural sage, meadow, and olive greens (zero neon)
         const band = Math.floor(hy / 4.2);
         const frac = ((hy / 4.2) % 1 + 1) % 1;
         const plotGold = smoothNoise(Math.floor(wx / 60) * 0.7 + band * 0.37, Math.floor(wz / 60) * 0.7);
         if (slopeApprox > 1.04) {
-          c.setHex(nFine > 0.52 ? 0x69745d : 0x56624d); // cool mossy-slate cliff cut (never mustard-yellow smear)
+          c.setHex(nFine > 0.52 ? 0x5d6854 : 0x4f5a48); // muted mossy-slate cliff cut
         } else if (frac > 0.82 && nearRoadDist > 24 && slopeApprox < 0.65) {
-          c.setHex(0x527a40); // soft mossy terrace riser
+          c.setHex(0x467635); // soft mossy terrace riser
         } else if (
           nearRoadDist > 34 &&
           slopeApprox < 0.48 &&
@@ -918,17 +958,17 @@ export class ChunkManager {
           hy < 122 &&
           (Math.abs(band) % 2 === 1 ? plotGold > 0.44 : plotGold > 0.68)
         ) {
-          c.setHex(n > 0.5 ? 0xc2ab4c : 0xae983f); // gentle harvest meadow patch well back from road cuts
+          c.setHex(n > 0.5 ? 0xb5a454 : 0xa39348); // gentle dry meadow patch far from road
         } else {
           const grassBlend = n * 0.65 + nFine * 0.35;
           if (nearRoadDist < 12.0) {
-            c.setHex(grassBlend > 0.48 ? 0x5f9d3f : 0x4c8536); // lush emerald-green verge right beside shoulder
+            c.setHex(grassBlend > 0.48 ? 0x55893d : 0x467635); // soft natural green verge
           } else if (grassBlend > 0.62) {
-            c.setHex(0x63a63e); // sunlit anime ridge green
+            c.setHex(0x5c9140); // sunlit sage meadow green
           } else if (grassBlend > 0.34) {
-            c.setHex(0x4b8f39); // rich mid-hill emerald
+            c.setHex(0x4b8038); // balanced mid-hill green
           } else {
-            c.setHex(0x3a733b); // cool teal-moss shaded hollows
+            c.setHex(0x3b6a38); // cool olive-moss shaded hollows
           }
         }
       }
@@ -1413,32 +1453,43 @@ export class ChunkManager {
       }
     }
 
-    // 4. Lush Anime Himalayan Forests: Branching Broadleaf, Pink Sakura Blossom, Crimson Rhododendron, Tiered Pines, Ferns & Dense Roadside Grass
+    // 4. Imported Anime GLB Vegetation (Natural Green Broadleaf, Curated Sakura Blossom Zones, Bushes, Short Grass & Fallen Petals)
     {
-      const clusterCenters = this.lowQualityMode ? 42 : this.isMobilePerf ? 48 : 66;
-      type TreePt = { x: number; y: number; z: number; s: number; trunkScaleY: number; ry: number; color: number };
+      const clusterCenters = this.lowQualityMode ? 40 : this.isMobilePerf ? 48 : 66;
+      type TreePt = {
+        x: number;
+        y: number;
+        z: number;
+        s: number;
+        trunkScaleY: number;
+        ry: number;
+        color: number;
+        variantIdx: number;
+      };
       const pinePts: TreePt[] = [];
       const broadPts: TreePt[] = [];
       const blossomPts: TreePt[] = [];
-      const rhodoPts: TreePt[] = [];
+      const bushPts: TreePt[] = [];
       const scrubPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
       const grassPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
       const fernPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
       const flowerPts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
+      const fallenPetalPts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
 
-      const leafShades = [0xffffff, 0xf2ffe6, 0xe8fae8, 0xdff5dc];
-      const pineShades = [0xffffff, 0xe9f5e6, 0xdbeedd];
-      const flowerShades = [0xffffff, 0xfefce8, 0xfdf2f8, 0xf3e8ff];
+      const leafShades = [0xffffff, 0xf6fbf0, 0xedf6e8, 0xfbfdf4];
+      const pineShades = [0xffffff, 0xe7f2e3, 0xd8ead6];
+      const flowerShades = [0xfffef5, 0xf9faf0, 0xfdf2f6];
+      const petalShades = [0xffc7d8, 0xffdbe7, 0xfff0f5, 0xf5b0c7];
 
       const isVegetationBlocked = (wx: number, wz: number): boolean => {
         const riv = sampleRiverDistance(wx, wz);
         if (riv.dist < riv.halfWidth + 9) return true;
-        // Keep all widened driving corridors & shoulders clear while letting trees line nearby slopes
-        if (getNearestRoadDistance(wx, wz, 32) < 13.4) return true;
+        // Keep all widened driving corridors & shoulders clear while letting trees frame nearby slopes
+        if (getNearestRoadDistance(wx, wz, 32) < 10.6) return true;
         if (isNearBuildingExclusion(wx, wz, sampleNaturalTerrainHeightAt, 1.0)) return true;
         // Preserve Dandagaun plaza & Workshop courtyard + Ridge Hairpin center island
         if (Math.hypot(wx + 2212, wz - 1120) < 28) return true;
-        if (Math.hypot(wx + 1020, wz - 876) < 44) return true;
+        if (Math.hypot(wx + 1020, wz - 876) < 42) return true;
         return false;
       };
 
@@ -1459,7 +1510,7 @@ export class ChunkManager {
         const members = reg.mustang > 0.55 ? 3 : reg.rain > 0.4 ? 7 : 6;
         for (let m = 0; m < members; m++) {
           const ang = cIdx * 2.1 + m * 1.65;
-          const rad = m === 0 ? 0 : 4.0 + (m % 3) * 3.4;
+          const rad = m === 0 ? 0 : 4.2 + (m % 3) * 3.5;
           const wx = anchorX + Math.cos(ang) * rad;
           const wz = anchorZ + Math.sin(ang) * rad;
           if (wx < minX + 5 || wx >= maxX - 5 || wz < minZ + 5 || wz >= maxZ - 5) continue;
@@ -1479,14 +1530,14 @@ export class ChunkManager {
           const localSlope = Math.hypot(dxSlope, dzSlope);
           if (localSlope > 1.48) continue;
 
-          const scale = 0.92 + ((cIdx + m) % 4) * 0.25;
-          const ry = cIdx * 1.1 + m * 0.8;
+          const scale = 1.08 + ((cIdx * 3 + m) % 5) * 0.11;
+          const ry = cIdx * 1.1 + m * 0.87;
           const treeScale =
             reg.mustang > 0.55
-              ? scale * 0.92
+              ? Math.min(1.05, scale * 0.72)
               : reg.rain > 0.45 && (cIdx + m) % 3 !== 0
-                ? scale * 1.14
-                : scale * 1.04;
+                ? scale * 1.12
+                : scale * 1.06;
 
           const grounded = computeGroundedTreePlacement({
             centerY: groundY,
@@ -1498,51 +1549,139 @@ export class ChunkManager {
           });
           const wy = grounded.wy;
           const kindRoll = (cIdx * 7 + m * 3) % 10;
+          const sakuraInf = getSakuraInfluenceAt(wx, wz);
+          const variantIdx = Math.abs(cIdx * 5 + m * 3 + cx * 7 + cz * 11);
 
           if (reg.mustang > 0.55) {
-            scrubPts.push({ x: wx, y: Math.max(groundY - 0.04, wy - 0.08), z: wz, s: treeScale, ry });
+            if (localSlope < 0.52) {
+              const scrubBaseY = Math.min(
+                groundY,
+                sampleLocalChunkHeight(wx + 1.1, wz),
+                sampleLocalChunkHeight(wx - 1.1, wz),
+                sampleLocalChunkHeight(wx, wz + 1.1),
+                sampleLocalChunkHeight(wx, wz - 1.1)
+              );
+              scrubPts.push({ x: wx, y: scrubBaseY - 0.14, z: wz, s: treeScale, ry });
+            }
+          } else if (sakuraInf > 0.3 && (kindRoll < 7 || sakuraInf > 0.62)) {
+            blossomPts.push({
+              x: wx,
+              y: Math.min(groundY, wy + 0.04),
+              z: wz,
+              s: treeScale * 1.02,
+              trunkScaleY: grounded.trunkScaleY,
+              ry,
+              color: 0xffffff,
+              variantIdx,
+            });
           } else if (reg.rain > 0.45) {
             if (kindRoll < 5) {
-              pinePts.push({ x: wx, y: wy, z: wz, s: treeScale, trunkScaleY: grounded.trunkScaleY, ry, color: pineShades[(cIdx + m) % pineShades.length] });
-            } else if (kindRoll < 8) {
-              broadPts.push({ x: wx, y: wy, z: wz, s: treeScale, trunkScaleY: grounded.trunkScaleY, ry, color: leafShades[(cIdx + m) % leafShades.length] });
-            } else if (kindRoll === 8) {
-              blossomPts.push({ x: wx, y: wy, z: wz, s: treeScale * 1.05, trunkScaleY: grounded.trunkScaleY, ry, color: 0xffffff });
+              pinePts.push({
+                x: wx,
+                y: wy,
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: pineShades[(cIdx + m) % pineShades.length],
+                variantIdx,
+              });
             } else {
-              rhodoPts.push({ x: wx, y: wy, z: wz, s: treeScale, trunkScaleY: grounded.trunkScaleY, ry, color: 0xffffff });
+              broadPts.push({
+                x: wx,
+                y: Math.min(groundY, wy + 0.04),
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: leafShades[(cIdx + m) % leafShades.length],
+                variantIdx,
+              });
             }
           } else {
             if (kindRoll < 2) {
-              pinePts.push({ x: wx, y: wy, z: wz, s: treeScale, trunkScaleY: grounded.trunkScaleY, ry, color: pineShades[(cIdx + m) % pineShades.length] });
-            } else if (kindRoll < 6) {
-              broadPts.push({ x: wx, y: wy, z: wz, s: treeScale, trunkScaleY: grounded.trunkScaleY, ry, color: leafShades[(cIdx + m) % leafShades.length] });
-            } else if (kindRoll < 8) {
-              blossomPts.push({ x: wx, y: wy, z: wz, s: treeScale * 1.06, trunkScaleY: grounded.trunkScaleY, ry, color: 0xffffff });
+              pinePts.push({
+                x: wx,
+                y: wy,
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: pineShades[(cIdx + m) % pineShades.length],
+                variantIdx,
+              });
             } else {
-              rhodoPts.push({ x: wx, y: wy, z: wz, s: treeScale * 1.02, trunkScaleY: grounded.trunkScaleY, ry, color: 0xffffff });
+              broadPts.push({
+                x: wx,
+                y: Math.min(groundY, wy + 0.04),
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: leafShades[(cIdx + m) % leafShades.length],
+                variantIdx,
+              });
             }
+          }
 
-            // Lush base grass, ferns & wildflower clusters anchored around trees
-            if (this.grassDensityScale > 0 && m < 3) {
-              const gx = wx + Math.cos(ang + 1.1) * 2.6;
-              const gz = wz + Math.sin(ang + 1.1) * 2.6;
-              if (!isVegetationBlocked(gx, gz)) {
-                const gy = sampleLocalChunkHeight(gx, gz);
-                grassPts.push({ x: gx, y: gy, z: gz, s: 1.05 + (m % 2) * 0.22, ry: ang });
-                if (m === 0) {
-                  fernPts.push({ x: wx - Math.cos(ang) * 1.6, y: groundY, z: wz - Math.sin(ang) * 1.6, s: 1.0 + (cIdx % 3) * 0.16, ry: ang + 0.8 });
-                }
-                if ((cIdx + m) % 2 === 0) {
-                  flowerPts.push({ x: gx + 0.75, y: gy, z: gz - 0.55, s: 0.96, ry: ang * 1.3, color: flowerShades[(cIdx + m) % flowerShades.length] });
-                }
+          // Irregular small bush clusters anchored naturally around trees & hillsides (never in Mustang desert)
+          if (reg.mustang <= 0.5 && m < 3 && (cIdx + m) % 2 === 0) {
+            const bCount = 1 + ((cIdx + m) % 2);
+            for (let b = 0; b < bCount; b++) {
+              const bAng = ang + 0.9 + b * 2.1;
+              const bRad = 1.9 + ((cIdx + b) % 3) * 0.95;
+              const bx = wx + Math.cos(bAng) * bRad;
+              const bz = wz + Math.sin(bAng) * bRad;
+              if (bx < minX + 2 || bx >= maxX - 2 || bz < minZ + 2 || bz >= maxZ - 2) continue;
+              if (getNearestRoadDistance(bx, bz, 32) < 9.2) continue;
+              if (isRoadsideFoliageBlocked(bx, bz)) continue;
+              const by = sampleLocalChunkHeight(bx, bz);
+              bushPts.push({
+                x: bx,
+                y: by - 0.06,
+                z: bz,
+                s: 0.78 + ((cIdx + m + b) % 5) * 0.12,
+                trunkScaleY: 1,
+                ry: bAng,
+                color: leafShades[(cIdx + b) % leafShades.length],
+                variantIdx: variantIdx + b,
+              });
+            }
+          }
+
+          // Short base grass, ferns & sparse wildflowers around non-Mustang trees
+          if (reg.mustang <= 0.5 && this.grassDensityScale > 0 && m < 3) {
+            const gx = wx + Math.cos(ang + 1.1) * 2.4;
+            const gz = wz + Math.sin(ang + 1.1) * 2.4;
+            if (!isVegetationBlocked(gx, gz)) {
+              const gy = sampleLocalChunkHeight(gx, gz);
+              grassPts.push({ x: gx, y: gy, z: gz, s: 0.95 + (m % 2) * 0.18, ry: ang });
+              if (m === 0) {
+                fernPts.push({
+                  x: wx - Math.cos(ang) * 1.5,
+                  y: groundY,
+                  z: wz - Math.sin(ang) * 1.5,
+                  s: 0.85 + (cIdx % 3) * 0.14,
+                  ry: ang + 0.8,
+                });
+              }
+              if ((cIdx + m) % 3 === 0) {
+                flowerPts.push({
+                  x: gx + 0.7,
+                  y: gy,
+                  z: gz - 0.5,
+                  s: 0.82,
+                  ry: ang * 1.3,
+                  color: flowerShades[(cIdx + m) % flowerShades.length],
+                });
               }
             }
           }
         }
       }
 
-      // 4b. Dense Anime Roadside Grass, Ferns & Wildflowers hugging non-Mustang shoulders (matches Refs 1, 2, 3 & 7)
-      if (this.grassDensityScale > 0 && roadSlices.length > 0) {
+      // 4b. Soft Short Anime Roadside Grass, Irregular GLB Bushes & Fallen Sakura Petals
+      if (roadSlices.length > 0) {
         const step = this.lowQualityMode || this.isMobilePerf ? 2 : 1;
         for (let rIdx = 0; rIdx < roadSlices.length; rIdx += step) {
           const slice = roadSlices[rIdx];
@@ -1553,7 +1692,7 @@ export class ChunkManager {
           const hw = samp.width * 0.5;
           for (const side of [-1, 1]) {
             const hBase = Math.abs(Math.sin((slice.index * 12.9898 + side * 78.233) * 43.1)) % 1;
-            const lat = (hw + 1.15 + hBase * 3.6) * side;
+            const lat = (hw + 1.05 + hBase * 3.4) * side;
             const gx = samp.point.x + samp.right.x * lat;
             const gz = samp.point.z + samp.right.z * lat;
             if (gx < minX + 1 || gx >= maxX - 1 || gz < minZ + 1 || gz >= maxZ - 1) continue;
@@ -1561,76 +1700,252 @@ export class ChunkManager {
             const reg = getRegionalWeights(gx, gz);
             if (reg.mustang > 0.5) continue;
             const gy = sampleLocalChunkHeight(gx, gz);
-            // Skip if ground fell way below a steep retaining drop
             if (gy < samp.point.y - 3.8) continue;
-            grassPts.push({
-              x: gx,
-              y: gy,
-              z: gz,
-              s: 0.92 + hBase * 0.5,
-              ry: slice.index * 1.37 + side * 0.9,
-            });
-            // Secondary slope bank grass row on desktop GPU for extra anime lushness
-            if (!this.lowQualityMode && !this.isMobilePerf && slice.index % 2 === 0) {
-              const lat2 = (hw + 4.4 + (1 - hBase) * 3.4) * side;
-              const gx2 = samp.point.x + samp.right.x * lat2;
-              const gz2 = samp.point.z + samp.right.z * lat2;
-              if (gx2 >= minX + 1 && gx2 < maxX - 1 && gz2 >= minZ + 1 && gz2 < maxZ - 1 && !isRoadsideFoliageBlocked(gx2, gz2)) {
-                const gy2 = sampleLocalChunkHeight(gx2, gz2);
-                if (gy2 >= samp.point.y - 3.5) {
+
+            if (this.grassDensityScale > 0) {
+              // Lush short soft anime grass verge strip
+              const gCount = this.lowQualityMode ? 1 : 2;
+              for (let g = 0; g < gCount; g++) {
+                const gHash = Math.abs(Math.sin((slice.index * 19.3 + side * 41.7 + g * 13.1) * 31.4)) % 1;
+                const gLat = (hw + 0.9 + gHash * 3.1 + g * 2.2) * side;
+                const ggx = samp.point.x + samp.right.x * gLat;
+                const ggz = samp.point.z + samp.right.z * gLat;
+                if (ggx < minX + 1 || ggx >= maxX - 1 || ggz < minZ + 1 || ggz >= maxZ - 1) continue;
+                if (isRoadsideFoliageBlocked(ggx, ggz)) continue;
+                const ggy = sampleLocalChunkHeight(ggx, ggz);
+                if (ggy >= samp.point.y - 3.6) {
                   grassPts.push({
-                    x: gx2,
-                    y: gy2,
-                    z: gz2,
-                    s: 1.0 + hBase * 0.48,
-                    ry: slice.index * 2.13 - side * 0.7,
+                    x: ggx,
+                    y: ggy,
+                    z: ggz,
+                    s: 0.95 + gHash * 0.42,
+                    ry: slice.index * 1.37 + side * 0.9 + g * 1.4,
                   });
                 }
               }
+              if (slice.index % 3 === 0) {
+                const fLat = (hw + 1.65 + (1 - hBase) * 3.1) * side;
+                const fx = samp.point.x + samp.right.x * fLat;
+                const fz = samp.point.z + samp.right.z * fLat;
+                if (
+                  fx >= minX + 1 &&
+                  fx < maxX - 1 &&
+                  fz >= minZ + 1 &&
+                  fz < maxZ - 1 &&
+                  !isRoadsideFoliageBlocked(fx, fz)
+                ) {
+                  const fy = sampleLocalChunkHeight(fx, fz);
+                  if (fy >= samp.point.y - 3.5) {
+                    fernPts.push({
+                      x: fx,
+                      y: fy,
+                      z: fz,
+                      s: 0.88 + hBase * 0.34,
+                      ry: slice.index * 2.1 + side,
+                    });
+                  }
+                }
+              }
+              if (slice.index % 5 === 1) {
+                flowerPts.push({
+                  x: gx + samp.right.x * side * 0.45,
+                  y: gy,
+                  z: gz + samp.right.z * side * 0.45,
+                  s: 0.8 + hBase * 0.25,
+                  ry: slice.index * 0.83,
+                  color: flowerShades[(slice.index + (side > 0 ? 1 : 0)) % flowerShades.length],
+                });
+              }
             }
-            if (slice.index % 3 === 0) {
-              const fLat = (hw + 2.0 + (1 - hBase) * 3.4) * side;
-              const fx = samp.point.x + samp.right.x * fLat;
-              const fz = samp.point.z + samp.right.z * fLat;
-              if (fx >= minX + 1 && fx < maxX - 1 && fz >= minZ + 1 && fz < maxZ - 1 && !isRoadsideFoliageBlocked(fx, fz)) {
-                const fy = sampleLocalChunkHeight(fx, fz);
-                if (fy >= samp.point.y - 3.5) {
-                  fernPts.push({
-                    x: fx,
-                    y: fy,
-                    z: fz,
-                    s: 0.95 + hBase * 0.42,
-                    ry: slice.index * 2.1 + side,
-                  });
+
+            // Scenic roadside GLB trees framing bends & straightaways (clear of buildings & retaining walls)
+            if (slice.index % 6 === 0 && hBase > 0.28) {
+              const tLat = (hw + 6.4 + hBase * 4.8) * side;
+              const tx = samp.point.x + samp.right.x * tLat;
+              const tz = samp.point.z + samp.right.z * tLat;
+              if (
+                tx >= minX + 4 &&
+                tx < maxX - 4 &&
+                tz >= minZ + 4 &&
+                tz < maxZ - 4 &&
+                !isVegetationBlocked(tx, tz)
+              ) {
+                const ty = sampleLocalChunkHeight(tx, tz);
+                if (ty >= samp.point.y - 3.0) {
+                  const sakuraRoad = getSakuraInfluenceAt(tx, tz);
+                  const tScale = 1.05 + hBase * 0.32;
+                  const tEntry: TreePt = {
+                    x: tx,
+                    y: ty - 0.14,
+                    z: tz,
+                    s: tScale,
+                    trunkScaleY: 1,
+                    ry: slice.index * 1.43 + side * 0.7,
+                    color: sakuraRoad > 0.35 ? 0xffffff : leafShades[(slice.index + (side > 0 ? 1 : 0)) % leafShades.length],
+                    variantIdx: Math.abs(slice.index * 5 + side),
+                  };
+                  if (sakuraRoad > 0.35) blossomPts.push(tEntry);
+                  else broadPts.push(tEntry);
                 }
               }
             }
-            if (slice.index % 4 === 1) {
-              flowerPts.push({
-                x: gx + samp.right.x * side * 0.55,
-                y: gy,
-                z: gz + samp.right.z * side * 0.55,
-                s: 0.85 + hBase * 0.35,
-                ry: slice.index * 0.83,
-                color: flowerShades[(slice.index + (side > 0 ? 1 : 0)) % flowerShades.length],
-              });
+
+            // Irregular roadside GLB bush clusters (hugging verges, completely clear of road & buildings)
+            if (slice.index % 3 === 1 && hBase > 0.18) {
+              const bCluster = hBase > 0.62 ? 2 : 1;
+              for (let bc = 0; bc < bCluster; bc++) {
+                const bLat = (hw + 1.85 + hBase * 3.1 + bc * 1.45) * side;
+                const bx = samp.point.x + samp.right.x * bLat + samp.tangent.x * (bc * 1.2 - 0.4);
+                const bz = samp.point.z + samp.right.z * bLat + samp.tangent.z * (bc * 1.2 - 0.4);
+                if (
+                  bx >= minX + 2 &&
+                  bx < maxX - 2 &&
+                  bz >= minZ + 2 &&
+                  bz < maxZ - 2 &&
+                  !isRoadsideFoliageBlocked(bx, bz)
+                ) {
+                  const by = sampleLocalChunkHeight(bx, bz);
+                  if (by >= samp.point.y - 2.6) {
+                    bushPts.push({
+                      x: bx,
+                      y: by - 0.1,
+                      z: bz,
+                      s: 0.92 + ((slice.index + bc) % 4) * 0.18,
+                      trunkScaleY: 1,
+                      ry: slice.index * 1.9 + side + bc * 2.1,
+                      color: leafShades[(slice.index + bc + (side > 0 ? 1 : 0)) % leafShades.length],
+                      variantIdx: Math.abs(slice.index * 3 + side + bc),
+                    });
+                  }
+                }
+              }
+            }
+
+            // Subtle small flat matte fallen sakura petals along roadsides strictly inside curated sakura zones
+            const sakuraRoadInf = getSakuraInfluenceAt(samp.point.x, samp.point.z);
+            if (sakuraRoadInf > 0.25) {
+              const pCount = sakuraRoadInf > 0.58 ? 3 : 2;
+              for (let k = 0; k < pCount; k++) {
+                const pHash = Math.abs(Math.sin((slice.index * 31 + side * 17 + k * 7) * 53.7)) % 1;
+                const pLat = (hw - 0.65 + pHash * 2.4) * side;
+                const px = samp.point.x + samp.right.x * pLat;
+                const pz = samp.point.z + samp.right.z * pLat;
+                if (px < minX + 1 || px >= maxX - 1 || pz < minZ + 1 || pz >= maxZ - 1) continue;
+                const roadY = getRoadSurfaceY(samp, Math.max(-hw, Math.min(hw, pLat)));
+                const onVerge = Math.abs(pLat) > hw + 0.15;
+                const py = (onVerge ? sampleLocalChunkHeight(px, pz) : roadY) + 0.045;
+                fallenPetalPts.push({
+                  x: px,
+                  y: py,
+                  z: pz,
+                  s: 0.75 + pHash * 0.65,
+                  ry: pHash * Math.PI * 2,
+                  color: petalShades[(slice.index + k) % petalShades.length],
+                });
+              }
             }
           }
         }
       }
 
       const castOrganicShadow = !this.isSoftwareGl && !this.isMobilePerf;
-      const allBroadTrees = [...broadPts, ...blossomPts, ...rhodoPts];
-      if (allBroadTrees.length > 0) {
+      const col = new THREE.Color();
+
+      const addGlbVariantInstances = (
+        label: string,
+        role: string,
+        pts: TreePt[],
+        variants: VegetationVariant[],
+        receiveShadow: boolean,
+        allowLowShadow: boolean
+      ) => {
+        if (pts.length === 0 || variants.length === 0) return;
+        const buckets: TreePt[][] = variants.map(() => []);
+        for (const pt of pts) {
+          buckets[pt.variantIdx % variants.length].push(pt);
+        }
+        buckets.forEach((bPts, vIdx) => {
+          if (bPts.length === 0) return;
+          const variant = variants[vIdx];
+          variant.parts.forEach((part, pIdx) => {
+            const inst = new THREE.InstancedMesh(part.geometry, part.material, bPts.length);
+            inst.name = `${label}_${vIdx}_${pIdx}_${cx}_${cz}`;
+            inst.userData.exportRole = role;
+            bPts.forEach((pt, idx) => {
+              dummy.position.set(pt.x, pt.y, pt.z);
+              dummy.rotation.set(0, pt.ry, 0);
+              dummy.scale.setScalar(pt.s);
+              dummy.updateMatrix();
+              inst.setMatrixAt(idx, dummy.matrix);
+              inst.setColorAt(idx, col.setHex(pt.color));
+            });
+            inst.instanceMatrix.needsUpdate = true;
+            if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+            inst.computeBoundingSphere();
+            inst.castShadow = castOrganicShadow && (allowLowShadow || part.isFoliage);
+            inst.receiveShadow = receiveShadow;
+            if (inst.castShadow && part.depthMaterial) {
+              inst.customDepthMaterial = part.depthMaterial;
+            }
+            group.add(inst);
+          });
+        });
+      };
+
+      const hasGlbGreen = Boolean(this.vegData && this.vegData.greenTrees.length > 0);
+      const hasGlbSakura = Boolean(this.vegData && this.vegData.sakuraTrees.length > 0);
+      const hasGlbBushes = Boolean(this.vegData && this.vegData.bushes.length > 0);
+
+      // Imported GLB Green Trees (v3 / v4 / v5)
+      if (hasGlbGreen && this.vegData) {
+        addGlbVariantInstances(
+          'GlbGreenTree',
+          'tree_broadleaf',
+          broadPts,
+          this.vegData.greenTrees,
+          true,
+          true
+        );
+      }
+
+      // Imported GLB Curated Sakura Trees (3 split variants)
+      if (hasGlbSakura && this.vegData) {
+        addGlbVariantInstances(
+          'GlbSakuraTree',
+          'tree_blossom',
+          blossomPts,
+          this.vegData.sakuraTrees,
+          true,
+          true
+        );
+      }
+
+      // Imported GLB Bushes (4 split variants)
+      if (hasGlbBushes && this.vegData) {
+        addGlbVariantInstances(
+          'GlbBush',
+          'shrub',
+          bushPts,
+          this.vegData.bushes,
+          true,
+          false
+        );
+      }
+
+      // Safe temporary fallback ONLY while GLBs are still fetching or if a GLB failed to load
+      const fallbackBroadTrees: TreePt[] = [
+        ...(hasGlbGreen ? [] : broadPts),
+        ...(hasGlbSakura ? [] : blossomPts),
+      ];
+      if (fallbackBroadTrees.length > 0) {
         const bTrunkInst = new THREE.InstancedMesh(
           this.assets.trunkGeo,
           this.assets.trunkMat,
-          allBroadTrees.length
+          fallbackBroadTrees.length
         );
         bTrunkInst.name = `TreeTrunksBroad_${cx}_${cz}`;
         bTrunkInst.userData.exportRole = 'tree_trunk';
-        bTrunkInst.userData.broadCount = allBroadTrees.length;
-        allBroadTrees.forEach((pt, idx) => {
+        fallbackBroadTrees.forEach((pt, idx) => {
           dummy.position.set(pt.x, pt.y, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
           dummy.scale.set(pt.s, pt.trunkScaleY, pt.s);
@@ -1651,7 +1966,6 @@ export class ChunkManager {
         );
         pTrunkInst.name = `TreeTrunksPine_${cx}_${cz}`;
         pTrunkInst.userData.exportRole = 'tree_trunk';
-        pTrunkInst.userData.pineCount = pinePts.length;
         pinePts.forEach((pt, idx) => {
           dummy.position.set(pt.x, pt.y, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
@@ -1665,7 +1979,6 @@ export class ChunkManager {
         group.add(pTrunkInst);
       }
 
-      const col = new THREE.Color();
       const addCanopyInst = (
         name: string,
         role: string,
@@ -1703,30 +2016,26 @@ export class ChunkManager {
         this.assets.pineMat,
         this.assets.pineDepthMat
       );
-      addCanopyInst(
-        `TreeBroadleafCanopies_${cx}_${cz}`,
-        'tree_broadleaf',
-        broadPts,
-        this.assets.broadleafGeo,
-        this.assets.broadleafMat,
-        this.assets.broadleafDepthMat
-      );
-      addCanopyInst(
-        `TreeBlossomCanopies_${cx}_${cz}`,
-        'tree_blossom',
-        blossomPts,
-        this.assets.blossomGeo,
-        this.assets.blossomMat,
-        this.assets.blossomDepthMat
-      );
-      addCanopyInst(
-        `TreeRhododendronCanopies_${cx}_${cz}`,
-        'tree_rhodo',
-        rhodoPts,
-        this.assets.blossomGeo,
-        this.assets.rhodoMat,
-        this.assets.rhodoDepthMat
-      );
+      if (!hasGlbGreen) {
+        addCanopyInst(
+          `TreeBroadleafCanopies_${cx}_${cz}`,
+          'tree_broadleaf',
+          broadPts,
+          this.assets.broadleafGeo,
+          this.assets.broadleafMat,
+          this.assets.broadleafDepthMat
+        );
+      }
+      if (!hasGlbSakura) {
+        addCanopyInst(
+          `TreeBlossomCanopies_${cx}_${cz}`,
+          'tree_blossom',
+          blossomPts,
+          this.assets.blossomGeo,
+          this.assets.blossomMat,
+          this.assets.blossomDepthMat
+        );
+      }
 
       if (scrubPts.length > 0) {
         const scrubInst = new THREE.InstancedMesh(
@@ -1737,15 +2046,37 @@ export class ChunkManager {
         scrubInst.name = `ShrubsMustang_${cx}_${cz}`;
         scrubInst.userData.exportRole = 'shrub';
         scrubPts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y + 0.65 * pt.s, pt.z);
+          dummy.position.set(pt.x, pt.y + 0.22 * pt.s, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.set(pt.s * 1.2, pt.s * 0.78, pt.s * 1.2);
+          dummy.scale.set(pt.s * 1.15, pt.s * 0.62, pt.s * 1.15);
           dummy.updateMatrix();
           scrubInst.setMatrixAt(idx, dummy.matrix);
         });
         scrubInst.instanceMatrix.needsUpdate = true;
         scrubInst.computeBoundingSphere();
         group.add(scrubInst);
+      }
+
+      if (fallenPetalPts.length > 0) {
+        const petalInst = new THREE.InstancedMesh(
+          this.assets.fallenPetalGeo,
+          this.assets.fallenPetalMat,
+          fallenPetalPts.length
+        );
+        petalInst.name = `FallenSakuraPetals_${cx}_${cz}`;
+        petalInst.userData.exportExclude = true;
+        fallenPetalPts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.setScalar(pt.s);
+          dummy.updateMatrix();
+          petalInst.setMatrixAt(idx, dummy.matrix);
+          petalInst.setColorAt(idx, col.setHex(pt.color));
+        });
+        petalInst.instanceMatrix.needsUpdate = true;
+        if (petalInst.instanceColor) petalInst.instanceColor.needsUpdate = true;
+        petalInst.computeBoundingSphere();
+        group.add(petalInst);
       }
 
       if (grassPts.length > 0) {
@@ -1758,14 +2089,14 @@ export class ChunkManager {
         grassInst.userData.exportRole = 'grass';
         grassInst.userData.fullCount = grassPts.length;
         grassPts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y - 0.06, pt.z);
+          dummy.position.set(pt.x, pt.y - 0.04, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
-          const hScale = pt.s * (0.88 + ((idx * 17) % 10) * 0.048);
-          dummy.scale.set(pt.s * 1.2, hScale, pt.s * 1.2);
+          const hScale = pt.s * (0.72 + ((idx * 17) % 10) * 0.032);
+          dummy.scale.set(pt.s * 1.15, hScale, pt.s * 1.15);
           dummy.updateMatrix();
           grassInst.setMatrixAt(idx, dummy.matrix);
-          const tint = 0.9 + ((idx * 31) % 9) * 0.024;
-          grassInst.setColorAt(idx, col.setRGB(tint * 0.97, tint, tint * 0.92));
+          const tint = 0.88 + ((idx * 31) % 9) * 0.022;
+          grassInst.setColorAt(idx, col.setRGB(tint * 0.96, tint, tint * 0.9));
         });
         grassInst.count = Math.floor(grassPts.length * this.grassDensityScale);
         grassInst.visible = grassInst.count > 0;
@@ -1786,13 +2117,13 @@ export class ChunkManager {
         fernInst.userData.exportRole = 'fern';
         fernInst.userData.fullCount = fernPts.length;
         fernPts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y - 0.06, pt.z);
+          dummy.position.set(pt.x, pt.y - 0.04, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.set(pt.s * 1.15, pt.s, pt.s * 1.15);
+          dummy.scale.set(pt.s * 1.05, pt.s * 0.82, pt.s * 1.05);
           dummy.updateMatrix();
           fernInst.setMatrixAt(idx, dummy.matrix);
-          const tone = 0.9 + ((idx * 23) % 7) * 0.025;
-          fernInst.setColorAt(idx, col.setRGB(tone * 0.95, tone, tone * 0.92));
+          const tone = 0.88 + ((idx * 23) % 7) * 0.022;
+          fernInst.setColorAt(idx, col.setRGB(tone * 0.95, tone, tone * 0.9));
         });
         fernInst.count = Math.floor(fernPts.length * this.grassDensityScale);
         fernInst.visible = fernInst.count > 0;
@@ -1813,9 +2144,9 @@ export class ChunkManager {
         flowerInst.userData.exportRole = 'flower';
         flowerInst.userData.fullCount = flowerPts.length;
         flowerPts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y - 0.05, pt.z);
+          dummy.position.set(pt.x, pt.y - 0.04, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.set(pt.s * 1.1, pt.s * 1.02, pt.s * 1.1);
+          dummy.scale.set(pt.s * 0.96, pt.s * 0.84, pt.s * 0.96);
           dummy.updateMatrix();
           flowerInst.setMatrixAt(idx, dummy.matrix);
           flowerInst.setColorAt(idx, col.setHex(pt.color));
@@ -1918,19 +2249,40 @@ export class ChunkManager {
       group.add(obj);
     }
 
-    // Signature red-blossomed spreading landmark tree at (-1020, 876) inside Ridge Road hairpin
+    // Signature sakura landmark tree at (-1020, 876) inside Ridge Road hairpin (uses imported GLB when loaded)
     if (inChunk(-1020, 876)) {
-      const hpTree = createTree('hairpin_flowering', {
-        rhodoLeafCard: this.textures.rhodoLeafCard,
-        broadleafLeafCard: this.textures.broadleafLeafCard,
-        barkTexture: this.textures.barkTexture,
-      });
-      hpTree.name = 'Landmark_Hairpin_Flowering_Tree';
-      hpTree.userData.exportCategory = 'vegetation';
-      hpTree.position.set(-1020, sampleLocalHeight(-1020, 876) - 0.18, 876);
-      hpTree.scale.setScalar(1.24);
-      collectGeometries(hpTree);
-      group.add(hpTree);
+      const groundY = sampleLocalHeight(-1020, 876) - 0.06;
+      if (this.vegData && this.vegData.sakuraTrees.length > 0) {
+        const sakuraVariant = this.vegData.sakuraTrees[2 % this.vegData.sakuraTrees.length];
+        const hpGroup = new THREE.Group();
+        hpGroup.name = 'Landmark_Hairpin_Sakura_Tree';
+        hpGroup.userData.exportCategory = 'vegetation';
+        const castLandmarkShadow = !this.isSoftwareGl && !this.isMobilePerf;
+        for (const part of sakuraVariant.parts) {
+          const m = new THREE.Mesh(part.geometry, part.material);
+          m.castShadow = castLandmarkShadow;
+          m.receiveShadow = true;
+          if (castLandmarkShadow && part.depthMaterial) {
+            m.customDepthMaterial = part.depthMaterial;
+          }
+          hpGroup.add(m);
+        }
+        hpGroup.position.set(-1020, groundY, 876);
+        hpGroup.scale.setScalar(1.38);
+        group.add(hpGroup);
+      } else {
+        const hpTree = createTree('hairpin_flowering', {
+          rhodoLeafCard: this.textures.rhodoLeafCard,
+          broadleafLeafCard: this.textures.broadleafLeafCard,
+          barkTexture: this.textures.barkTexture,
+        });
+        hpTree.name = 'Landmark_Hairpin_Flowering_Tree';
+        hpTree.userData.exportCategory = 'vegetation';
+        hpTree.position.set(-1020, groundY - 0.12, 876);
+        hpTree.scale.setScalar(1.24);
+        collectGeometries(hpTree);
+        group.add(hpTree);
+      }
     }
   }
 

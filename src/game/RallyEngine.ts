@@ -30,7 +30,9 @@ import {
   type AppliedRendererMetrics,
   type MergedTouchInputs,
 } from './inputMode';
+import { FoliageParticleSystem } from './foliageParticles';
 import { CinematicPostProcessor, type PostProcessConfig } from './postProcessing';
+import { VegetationLibrary } from './vegetationModels';
 import {
   getMultiplayerGridSlot,
   interpolateTelemetrySample,
@@ -341,6 +343,8 @@ export class RallyEngine {
   private isMobilePerf: boolean;
   private graphicsSettings: GraphicsSettings;
   private postProcessor: CinematicPostProcessor;
+  private vegLibrary: VegetationLibrary;
+  private foliageParticles: FoliageParticleSystem;
   private frameId = 0;
   private disposed = false;
   private lastTimestamp = 0;
@@ -792,6 +796,20 @@ export class RallyEngine {
       this.graphicsSettings.renderDistanceScale
     );
     this.scene.add(this.world.root);
+    this.foliageParticles = new FoliageParticleSystem();
+    this.foliageParticles.setEffectsQuality(this.graphicsSettings.particleQuality);
+    this.foliageParticles.setVisible(this.screen !== 'title');
+    this.scene.add(this.foliageParticles.mesh);
+
+    this.vegLibrary = new VegetationLibrary(
+      this.world.chunkManager.getWindUniform(),
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
+    void this.vegLibrary.loadAll((data) => {
+      if (!this.disposed) {
+        this.world?.chunkManager.setVegetationData(data);
+      }
+    });
     this.showroom = buildShowroomWorld(
       this.textures,
       this.isSoftwareGl,
@@ -1361,6 +1379,7 @@ export class RallyEngine {
       this.world.chunkManager.setGrassDensityScale(next.grassDensity);
       this.world.chunkManager.setRenderDistanceScale(next.renderDistanceScale);
     }
+    this.foliageParticles?.setEffectsQuality(next.particleQuality);
 
     const trackLimit = Math.max(40, Math.min(this.trackMarkCount, next.tireMarkLimit));
     this.trackMarkMesh.count = trackLimit;
@@ -1420,7 +1439,6 @@ export class RallyEngine {
       return {
         ...base,
         fogDensityScale: base.fogDensityScale * (this.graphicsSettings.fogQuality === 'high' ? 1.55 : 1.35),
-        bloomStrength: base.bloomStrength * 0.85,
       };
     }
     if (weather === 'rain') {
@@ -1430,7 +1448,6 @@ export class RallyEngine {
         sunIntensity: base.sunIntensity * 0.62,
         exposure: base.exposure * 0.94,
         gradeWarmth: base.gradeWarmth - 0.1,
-        bloomStrength: base.bloomStrength * 1.15,
       };
     }
     if (weather === 'snow') {
@@ -1454,15 +1471,13 @@ export class RallyEngine {
         ? Math.min(1.0, Math.max(0, (speedFrac - 0.45) * 0.5 + nitroBoost))
         : 0;
     const cfg: PostProcessConfig = {
-      bloom: this.graphicsSettings.bloom && this.screen !== 'title',
-      colorGrading: this.graphicsSettings.colorGrading,
-      vignette: this.graphicsSettings.vignette && this.screen !== 'title',
+      colorGrading: this.graphicsSettings.fogQuality !== 'low',
+      vignette: this.graphicsSettings.colorGrading && this.screen !== 'title',
       motionBlur: this.graphicsSettings.motionBlur && motionBlurStrength > 0.01,
-      bloomStrength: Math.min(0.45, l.bloomStrength + (this.car.nitroActive ? 0.08 : 0)),
-      saturation: this.getEffectiveWeather() === 'rain' ? 0.96 : 1.09,
-      contrast: 1.06,
-      warmth: l.gradeWarmth,
-      vignetteIntensity: 0.24,
+      saturation: this.getEffectiveWeather() === 'rain' ? 0.96 : 1.04,
+      contrast: 1.03,
+      warmth: l.gradeWarmth * 0.65,
+      vignetteIntensity: 0.1,
       motionBlurStrength,
     };
     this.postProcessor.render(this.scene, this.camera, cfg);
@@ -3205,6 +3220,14 @@ export class RallyEngine {
         this.car.vz,
         this.car.speed
       );
+      this.foliageParticles.setVisible(true);
+      this.foliageParticles.update(
+        dt,
+        this.world?.chunkManager.getWindUniform().value ?? 0,
+        this.car.x,
+        this.car.y,
+        this.car.z
+      );
       this.updateRegionalAtmosphere(lighting);
 
       this.nearbyStartEvent =
@@ -4209,6 +4232,8 @@ export class RallyEngine {
     this.nitroPickupMat?.dispose();
     this.nitroPickupRingMat?.dispose();
     this.showroom?.dispose();
+    this.vegLibrary?.dispose();
+    this.foliageParticles?.dispose();
     this.world?.dispose();
     this.textures.dispose();
     this.postProcessor?.dispose();

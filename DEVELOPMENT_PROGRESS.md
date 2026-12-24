@@ -30,16 +30,28 @@ Last updated: 2026-12-24
 - Physical iOS/Android hardware touch/thermal testing, real dedicated GPU FPS profiling, and live multi-user Firebase RTDB multiplayer room sync were not executed in this headless container environment.
 - `waterReflectionQuality`, `nitroEffectsQuality`, and `textureQuality` exist in `GraphicsSettings` data model / presets and are not currently exposed as separate sliders in `SettingsModal.tsx`.
 
-## Key Files Modified This Turn
-- `src/game/ChunkManager.ts` — Enlarged broadleaf/blossom/rhodo/pine canopy cards with lower mid-fork clusters; shifted terrain vertex colors to lush emerald/moss-slate (eliminating yellow-olive road-cut smears while preserving Mustang ochre); gated roadside grass/ferns/wildflowers on `grassDensityScale > 0` instead of `!lowQualityMode`.
-- `src/game/textures.ts` — Warmed/lightened `barkTexture` (`#735844` base with `#9c7d61` highlights).
+## Last Turn — Custom Anime GLB Vegetation Import, Matte Roads & Simplified Graphics UI
+- **Status**: **COMPLETE & VERIFIED**
+- **Imported GLB Vegetation** (`src/game/vegetationModels.ts`, wired in `src/game/ChunkManager.ts` and `src/game/RallyEngine.ts`):
+  - Loads all 5 uploaded assets once from `/public/models/` (`200 OK` verified in browser): `jabami_anime_tree_v3.glb`, `jabami_anime_tree_v4.glb`, `jabami_anime_tree_v5.glb`, `jabami_anime_sakura_blossom.glb` (split into 3 individual sakura trees), and `jabami_anime_bush_v1.glb` (split into 4 individual bush variants).
+  - Converted foliage materials to crisp `alphaTest` cutout with matching `MeshDepthMaterial` leaf shadows, preserved original colors/textures/shapes, centered bases at `y=0`, and kept wind sway anchored at ground level.
+  - Natural green GLB trees dominate (~90%+ of hills); curated GLB sakura zones aligned to real track/temple coordinates (`Katunje Entrance`, `Dandagaun Temple`, `Hairpin Blossom Bend`, `Ridge Viewpoint`, `Rain Temple Bend`); GLB bushes scattered in irregular clusters around trees and roadsides; Mustang desert (`wind_valley`) preserved with grounded scrub (`localSlope < 0.52`, minimum surrounding height anchor).
+- **Falling Petals & Fallen Roadside Petals** (`src/game/foliageParticles.ts`, `src/game/ChunkManager.ts`):
+  - Pooled drifting small soft-pink sakura petals near curated sakura zones and subtle green leaves in lush forests (zero in Mustang desert), plus flat matte fallen roadside petals.
+- **Matte Roads & Short Anime Grass** (`src/game/textures.ts`, `src/game/worldBuilder.ts`, `src/game/ChunkManager.ts`):
+  - Eliminated all circular white/dark spots, puddles, clearcoat, and glossy reflections across dry asphalt, wet asphalt, and gravel roads.
+  - Upgraded terrain texture to soft painterly meadow strokes, softened hillside vertex colors to natural sage/meadow/olive greens, and shortened roadside grass tufts.
+- **Bloom Removed & Simplified Graphics Settings** (`src/game/postProcessing.ts`, `src/game/timeCycle.ts`, `src/game/graphicsSettings.ts`, `src/components/SettingsModal.tsx`):
+  - Completely removed `UnrealBloomPass` and all Bloom settings/UI (`hasBloomText: 0`).
+  - Simplified presets to 4 tiers (`Low`, `Medium`, `High`, `Ultra` + `Auto Detect` + `Reset Default`, label shows `Custom` when tweaked) with clean grouped controls (`Display & Performance`, `Environment`, `Lighting`, `Driving Effects`).
+  - Fixed `loadGraphicsSettings` so partial saved preset entries merge cleanly on top of their named preset config rather than falling back to a different hardware preset.
+- **Verification**:
+  - `compile_applet` (`vite build`): PASS
+  - `lint_applet` (`tsc --noEmit`): PASS
+  - Unit tests (`npx --yes tsx --test src/game/*.test.ts`): 97 / 97 PASS (re-verified `graphicsSettings.test.ts` 5/5 PASS after final `loadGraphicsSettings` fix)
+  - Playwright captures (`1440x900`, 0 console errors, all 5 GLBs returned `200 OK`):
+    - `.playwright-cli/v4-katunje.png` — GLB sakura framing Katunje entrance, matte asphalt, zero road spots/shine.
+    - `.playwright-cli/v4-hills-green.png` — GLB green anime trees lining both sides of sweeping hills, matte dirt road, distant temple & sakura bend.
+    - `.playwright-cli/v5-mustang.png` — Clean Mustang desert canyon with grounded scrub (zero floating bushes).
+    - `.playwright-cli/v5-settings-gfx.png` — Clean 4-preset Graphics settings tab (`HIGH` populates all `High` / `100%` / `115%` values accurately, zero Bloom option).
 
-## Last Stable Checkpoint
-- `tsc --noEmit`: PASS
-- `vite build`: PASS
-- Unit tests (`npx --yes tsx --test src/game/*.test.ts`): 96/96 PASS
-- Browser verification (`1440x900`, 0 console errors):
-  - `.playwright-cli/v2-hairpin-fixed.png` — Smooth fold-free hairpin curve, lush emerald hills, roadside grass/ferns/wildflowers, fuller branching anime trees with warm bark.
-  - `.playwright-cli/v2-anime-hills-day.png` — Clean village bend, emerald hills, smooth rally road, no yellow-olive slope smears.
-  - `.playwright-cli/v2-anime-asphalt-sunset.png` — Smooth matte warm-slate asphalt, crisp white/double-yellow markings, glowing crimson rhododendron tree, golden-hour sky.
-  - `.playwright-cli/v2-mustang-preserved.png` — Mustang desert canyon (`wind_valley`) preserved in dry ochre with zero green contamination.

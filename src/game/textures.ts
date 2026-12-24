@@ -363,35 +363,28 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
   dryHCtx.fillStyle = '#808080';
   dryHCtx.fillRect(0, 0, 256, 256);
-  dryRCtx.fillStyle = '#dcdcdc'; // ~0.86 silky matte anime asphalt
+  dryRCtx.fillStyle = '#ffffff'; // 1.0 pure matte anime asphalt
   dryRCtx.fillRect(0, 0, 256, 256);
 
-  // Soft wide painterly tonal sweeps (zero harsh cracks or noisy grit)
-  for (let i = 0; i < 18; i++) {
-    const bx = hash2(i, 1, 11) * roadRes;
-    const by = hash2(i, 2, 11) * roadRes;
-    const r = 68 + hash2(i, 3, 11) * 62;
-    for (const wx of [bx, bx - roadRes, bx + roadRes]) {
-      for (const wy of [by, by - roadRes, by + roadRes]) {
-        const g = dryCtx.createRadialGradient(wx, wy, 8, wx, wy, r);
-        g.addColorStop(0, i % 2 === 0 ? 'rgba(130,126,138,0.065)' : 'rgba(54,52,60,0.065)');
-        g.addColorStop(1, 'rgba(94,92,102,0)');
-        dryCtx.fillStyle = g;
-        dryCtx.fillRect(0, 0, roadRes, roadRes);
-      }
-    }
+  // Subtle horizontal tonal variation bands (zero circular blobs or spots)
+  for (let y = 0; y < roadRes; y += 8) {
+    const wave = Math.sin(y * 0.049) * 0.5 + 0.5;
+    dryCtx.fillStyle = wave > 0.5
+      ? `rgba(128,126,136,${(wave - 0.5) * 0.05})`
+      : `rgba(42,40,48,${(0.5 - wave) * 0.05})`;
+    dryCtx.fillRect(0, y, roadRes, 8);
   }
 
   // Ultra-fine subtle mineral texture so asphalt stays crisp & matte up close
-  for (let i = 0; i < 1100; i++) {
+  for (let i = 0; i < 1400; i++) {
     const x = hash2(i, 4, 23) * roadRes;
     const y = hash2(i, 5, 23) * roadRes;
     const bright = hash2(i, 6, 23) > 0.5;
-    dryCtx.fillStyle = bright ? 'rgba(204,202,210,0.065)' : 'rgba(42,40,48,0.065)';
-    dryCtx.fillRect(x, y, 2, 2);
+    dryCtx.fillStyle = bright ? 'rgba(196,194,204,0.045)' : 'rgba(40,38,46,0.045)';
+    dryCtx.fillRect(x, y, 2, 1.5);
     const hx = (x * 0.5) | 0;
     const hy = (y * 0.5) | 0;
-    dryHCtx.fillStyle = bright ? 'rgba(155,155,155,0.22)' : 'rgba(102,102,102,0.22)';
+    dryHCtx.fillStyle = bright ? 'rgba(140,140,140,0.14)' : 'rgba(116,116,116,0.14)';
     dryHCtx.fillRect(hx, hy, 1, 1);
   }
 
@@ -399,7 +392,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   for (const laneX of [158, 354]) {
     const laneGrad = dryCtx.createLinearGradient(laneX - 58, 0, laneX + 58, 0);
     laneGrad.addColorStop(0, 'rgba(42,40,48,0)');
-    laneGrad.addColorStop(0.5, 'rgba(38,36,44,0.13)');
+    laneGrad.addColorStop(0.5, 'rgba(38,36,44,0.11)');
     laneGrad.addColorStop(1, 'rgba(42,40,48,0)');
     dryCtx.fillStyle = laneGrad;
     dryCtx.fillRect(laneX - 58, 0, 116, roadRes);
@@ -418,112 +411,64 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   dryCtx.fillRect(roadRes - 32, 0, 32, roadRes);
 
   // Crisp bright white outer edge lines & warm golden double-stripe center dashes
-  dryCtx.fillStyle = 'rgba(248,246,240,0.88)';
+  dryCtx.fillStyle = 'rgba(248,246,240,0.9)';
   dryCtx.fillRect(22, 0, 11, roadRes);
   dryCtx.fillRect(roadRes - 33, 0, 11, roadRes);
-  dryCtx.fillStyle = 'rgba(248,208,92,0.85)';
+  dryCtx.fillStyle = 'rgba(248,208,92,0.88)';
   dryCtx.fillRect(roadRes * 0.5 - 7, 16, 4.5, 212);
   dryCtx.fillRect(roadRes * 0.5 + 2.5, 16, 4.5, 212);
   dryCtx.fillRect(roadRes * 0.5 - 7, 272, 4.5, 212);
   dryCtx.fillRect(roadRes * 0.5 + 2.5, 272, 4.5, 212);
 
   const dryPavement = finalizeTexture(dryC, ani, 1, 4);
-  const dryPavementNormal = buildNormalFromHeight(dryH, 0.55, 1, 4);
+  const dryPavementNormal = buildNormalFromHeight(dryH, 0.25, 1, 4);
   const dryPavementRoughness = finalizeTexture(dryR, ani, 1, 4, false);
 
-  // 2. Wet Pavement (512x512 sleek rain-slicked slate with organic reflective puddle pools & crisp edge lines)
+  // 2. Wet Pavement (512x512 clean damp matte slate — zero circular puddles or glossy spots)
   const [wetC, wetCtx] = makeCanvas(roadRes, roadRes);
   const [wetH, wetHCtx] = makeCanvas(256, 256);
   const [wetR, wetRCtx] = makeCanvas(256, 256);
 
   const wetBaseGrad = wetCtx.createLinearGradient(0, 0, roadRes, 0);
-  wetBaseGrad.addColorStop(0, '#1d242d');
-  wetBaseGrad.addColorStop(0.5, '#27313d');
-  wetBaseGrad.addColorStop(1, '#1d242d');
+  wetBaseGrad.addColorStop(0, '#323942');
+  wetBaseGrad.addColorStop(0.5, '#3b434f');
+  wetBaseGrad.addColorStop(1, '#323942');
   wetCtx.fillStyle = wetBaseGrad;
   wetCtx.fillRect(0, 0, roadRes, roadRes);
 
   wetHCtx.fillStyle = '#808080';
   wetHCtx.fillRect(0, 0, 256, 256);
-  wetRCtx.fillStyle = '#8a8a8a'; // damp tarmac (~0.54 roughness)
+  wetRCtx.fillStyle = '#dedede'; // clean damp matte (~0.87 roughness, no mirror discs)
   wetRCtx.fillRect(0, 0, 256, 256);
 
-  for (let i = 0; i < 1600; i++) {
+  for (let i = 0; i < 1200; i++) {
     const x = hash2(i, 1, 61) * roadRes;
     const y = hash2(i, 2, 61) * roadRes;
-    wetCtx.fillStyle = i % 2 === 0 ? 'rgba(130,165,200,0.06)' : 'rgba(12,16,22,0.12)';
-    wetCtx.fillRect(x, y, 1, 1);
-    wetHCtx.fillStyle = i % 2 === 0 ? 'rgba(165,165,165,0.28)' : 'rgba(90,90,90,0.28)';
+    wetCtx.fillStyle = i % 2 === 0 ? 'rgba(130,152,175,0.04)' : 'rgba(20,24,30,0.05)';
+    wetCtx.fillRect(x, y, 2, 1.5);
+    wetHCtx.fillStyle = i % 2 === 0 ? 'rgba(140,140,140,0.14)' : 'rgba(116,116,116,0.14)';
     wetHCtx.fillRect((x * 0.5) | 0, (y * 0.5) | 0, 1, 1);
   }
 
-  // Specular damp wheel sheen bands
-  const sheenGrad = wetCtx.createLinearGradient(0, 0, roadRes, 0);
-  sheenGrad.addColorStop(0, 'rgba(120,165,210,0.04)');
-  sheenGrad.addColorStop(0.32, 'rgba(150,190,228,0.24)');
-  sheenGrad.addColorStop(0.5, 'rgba(110,145,180,0.06)');
-  sheenGrad.addColorStop(0.68, 'rgba(150,190,228,0.24)');
-  sheenGrad.addColorStop(1, 'rgba(120,165,210,0.04)');
-  wetCtx.fillStyle = sheenGrad;
-  wetCtx.fillRect(0, 0, roadRes, roadRes);
-
-  // Subtle longitudinal damp wheel tracks & soft asphalt streaks (no hard horizontal ovals)
-  const puddleDefs = [
-    { x: 152, y: 128, rx: 46, ry: 118 },
-    { x: 358, y: 310, rx: 44, ry: 124 },
-    { x: 204, y: 382, rx: 38, ry: 92 },
-    { x: 304, y: 92, rx: 36, ry: 88 },
-  ];
-  for (const p of puddleDefs) {
-    wetCtx.save();
-    wetCtx.translate(p.x, p.y);
-    wetCtx.scale(1, p.ry / p.rx);
-    const pg = wetCtx.createRadialGradient(0, 0, p.rx * 0.1, 0, 0, p.rx);
-    pg.addColorStop(0, 'rgba(92, 128, 162, 0.22)');
-    pg.addColorStop(0.55, 'rgba(64, 96, 128, 0.11)');
-    pg.addColorStop(1, 'rgba(39, 49, 61, 0)');
-    wetCtx.fillStyle = pg;
-    wetCtx.beginPath();
-    wetCtx.arc(0, 0, p.rx, 0, Math.PI * 2);
-    wetCtx.fill();
-    wetCtx.restore();
-
-    wetRCtx.save();
-    wetRCtx.translate(p.x * 0.5, p.y * 0.5);
-    wetRCtx.scale(1, p.ry / p.rx);
-    const rg = wetRCtx.createRadialGradient(0, 0, p.rx * 0.08, 0, 0, p.rx * 0.52);
-    rg.addColorStop(0, 'rgb(58,58,58)'); // smooth damp sheen (~0.23 roughness, no mirror disc)
-    rg.addColorStop(0.65, 'rgb(92,92,92)');
-    rg.addColorStop(1, 'rgba(138,138,138,0)');
-    wetRCtx.fillStyle = rg;
-    wetRCtx.beginPath();
-    wetRCtx.arc(0, 0, p.rx * 0.52, 0, Math.PI * 2);
-    wetRCtx.fill();
-    wetRCtx.restore();
-
-    // Softly blend down aggregate bumps inside damp patches (no hard ring edge)
-    wetHCtx.save();
-    wetHCtx.translate(p.x * 0.5, p.y * 0.5);
-    wetHCtx.scale(1, p.ry / p.rx);
-    const hg = wetHCtx.createRadialGradient(0, 0, p.rx * 0.08, 0, 0, p.rx * 0.5);
-    hg.addColorStop(0, 'rgba(128,128,128,0.55)');
-    hg.addColorStop(1, 'rgba(128,128,128,0)');
-    wetHCtx.fillStyle = hg;
-    wetHCtx.beginPath();
-    wetHCtx.arc(0, 0, p.rx * 0.5, 0, Math.PI * 2);
-    wetHCtx.fill();
-    wetHCtx.restore();
+  // Smooth uniform longitudinal damp wheel paths (zero oval spots)
+  for (const laneX of [158, 354]) {
+    const lg = wetCtx.createLinearGradient(laneX - 58, 0, laneX + 58, 0);
+    lg.addColorStop(0, 'rgba(30,36,44,0)');
+    lg.addColorStop(0.5, 'rgba(24,30,38,0.16)');
+    lg.addColorStop(1, 'rgba(30,36,44,0)');
+    wetCtx.fillStyle = lg;
+    wetCtx.fillRect(laneX - 58, 0, 116, roadRes);
   }
 
-  wetCtx.fillStyle = 'rgba(225,238,248,0.58)';
+  wetCtx.fillStyle = 'rgba(232,238,244,0.78)';
   wetCtx.fillRect(26, 0, 10, roadRes);
   wetCtx.fillRect(roadRes - 36, 0, 10, roadRes);
-  wetCtx.fillStyle = 'rgba(250,204,21,0.44)';
+  wetCtx.fillStyle = 'rgba(246,204,74,0.72)';
   wetCtx.fillRect(roadRes * 0.5 - 4, 24, 8, 196);
   wetCtx.fillRect(roadRes * 0.5 - 4, 280, 8, 196);
 
   const wetPavement = finalizeTexture(wetC, ani, 1, 4);
-  const wetPavementNormal = buildNormalFromHeight(wetH, 0.25, 1, 4);
+  const wetPavementNormal = buildNormalFromHeight(wetH, 0.16, 1, 4);
   const wetPavementRoughness = finalizeTexture(wetR, ani, 1, 4, false);
 
   // 3. Gravel Road (512x512 warm painterly packed earth & fine pebbles, soft wheel tracks)
@@ -542,53 +487,40 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
 
   gravHCtx.fillStyle = '#808080';
   gravHCtx.fillRect(0, 0, 256, 256);
-  gravRCtx.fillStyle = '#ededed'; // soft matte packed earth
+  gravRCtx.fillStyle = '#ffffff'; // 1.0 pure matte packed earth
   gravRCtx.fillRect(0, 0, 256, 256);
 
   // Twin softer compacted wheel tracks
   for (const lane of [146, 366]) {
     const rg = gravCtx.createLinearGradient(lane - 56, 0, lane + 56, 0);
     rg.addColorStop(0, 'rgba(104,80,54,0)');
-    rg.addColorStop(0.5, 'rgba(96,74,48,0.32)');
+    rg.addColorStop(0.5, 'rgba(96,74,48,0.28)');
     rg.addColorStop(1, 'rgba(104,80,54,0)');
     gravCtx.fillStyle = rg;
     gravCtx.fillRect(lane - 56, 0, 112, roadRes);
   }
 
-  // Soft painterly earth washes
-  for (let i = 0; i < 32; i++) {
-    const bx = hash2(i, 1, 71) * roadRes;
-    const by = hash2(i, 2, 71) * roadRes;
-    const r = 42 + hash2(i, 3, 71) * 44;
-    for (const wx of [bx, bx - roadRes, bx + roadRes]) {
-      for (const wy of [by, by - roadRes, by + roadRes]) {
-        const g = gravCtx.createRadialGradient(wx, wy, 6, wx, wy, r);
-        g.addColorStop(0, i % 2 === 0 ? 'rgba(220,196,158,0.14)' : 'rgba(116,90,62,0.11)');
-        g.addColorStop(1, 'rgba(182,154,118,0)');
-        gravCtx.fillStyle = g;
-        gravCtx.fillRect(0, 0, roadRes, roadRes);
-      }
-    }
+  // Soft seamless horizontal earth grain bands (zero circular spots)
+  for (let y = 0; y < roadRes; y += 8) {
+    const w = Math.sin(y * 0.061) * 0.5 + 0.5;
+    gravCtx.fillStyle = w > 0.5
+      ? `rgba(220,198,162,${(w - 0.5) * 0.08})`
+      : `rgba(116,90,62,${(0.5 - w) * 0.08})`;
+    gravCtx.fillRect(0, y, roadRes, 8);
   }
 
-  // Fine smooth pebbles kept subtle along crown and edges
+  // Fine subtle irregular earth flecks (no circular dots)
   for (let i = 0; i < 620; i++) {
     const px = hash2(i, 4, 79) * roadRes;
     const py = hash2(i, 5, 79) * roadRes;
-    const nearEdge = px < 68 || px > roadRes - 68;
-    const sz = nearEdge ? 1.8 + hash2(i, 6, 79) * 2.6 : 1.2 + hash2(i, 6, 79) * 1.6;
     const tone = hash2(i, 7, 79);
-    gravCtx.fillStyle = tone > 0.55 ? 'rgba(232,214,182,0.34)' : 'rgba(118,92,64,0.28)';
-    gravCtx.beginPath();
-    gravCtx.ellipse(px, py, sz, sz * 0.72, tone * Math.PI, 0, Math.PI * 2);
-    gravCtx.fill();
-    gravHCtx.fillStyle = tone > 0.5 ? 'rgba(175,175,175,0.32)' : 'rgba(105,105,105,0.28)';
-    gravHCtx.beginPath();
-    gravHCtx.arc(px * 0.5, py * 0.5, Math.max(1, sz * 0.5), 0, Math.PI * 2);
-    gravHCtx.fill();
+    gravCtx.fillStyle = tone > 0.55 ? 'rgba(232,214,182,0.2)' : 'rgba(118,92,64,0.18)';
+    gravCtx.fillRect(px, py, 2.2, 1.4);
+    gravHCtx.fillStyle = tone > 0.55 ? 'rgba(148,148,148,0.18)' : 'rgba(110,110,110,0.18)';
+    gravHCtx.fillRect(px * 0.5, py * 0.5, 1, 1);
   }
   const gravelRoad = finalizeTexture(gravC, ani, 1, 4);
-  const gravelNormal = buildNormalFromHeight(gravH, 0.95, 1, 4);
+  const gravelNormal = buildNormalFromHeight(gravH, 0.32, 1, 4);
   const gravelRoughness = finalizeTexture(gravR, ani, 1, 4, false);
 
   // 4. Muddy Shoulder (512x512 organic soil/gravel blend transitioning to road edges)
@@ -959,29 +891,42 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   nepalFlag.wrapS = THREE.ClampToEdgeWrapping;
   nepalFlag.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 19. Silky-Clean Ground / Terrain Base Texture (soft organic meadow washes, zero moire speckle noise)
+  // 19. Soft Painterly Anime Grassy Meadow Terrain Texture (matching grass reference, zero flat plastic look)
   const [tgC, tgCtx] = makeCanvas(512, 512);
-  tgCtx.fillStyle = '#d9ddd4';
+  tgCtx.fillStyle = '#d4dfd0';
   tgCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 64; i++) {
-    const bx = (i * 173) % 512;
-    const by = (i * 269) % 512;
-    const rad = 28 + (i % 5) * 12;
+  for (let i = 0; i < 84; i++) {
+    const bx = hash2(i, 1, 201) * 512;
+    const by = hash2(i, 2, 201) * 512;
+    const rad = 28 + hash2(i, 3, 201) * 44;
     const isLight = i % 2 === 0;
     for (const wx of [bx, bx - 512, bx + 512]) {
       for (const wy of [by, by - 512, by + 512]) {
         const g = tgCtx.createRadialGradient(wx, wy, 4, wx, wy, rad);
         g.addColorStop(
           0,
-          isLight ? 'rgba(232,238,226,0.12)' : 'rgba(182,190,174,0.11)'
+          isLight ? 'rgba(232,240,222,0.2)' : 'rgba(164,178,158,0.18)'
         );
-        g.addColorStop(1, 'rgba(217,221,212,0)');
+        g.addColorStop(1, 'rgba(212,223,208,0)');
         tgCtx.fillStyle = g;
         tgCtx.beginPath();
         tgCtx.arc(wx, wy, rad, 0, Math.PI * 2);
         tgCtx.fill();
       }
     }
+  }
+  // Delicate painterly swept grass tufts blended seamlessly into terrain tile
+  for (let i = 0; i < 420; i++) {
+    const gx = hash2(i, 4, 211) * 512;
+    const gy = hash2(i, 5, 211) * 512;
+    const lean = (hash2(i, 6, 211) - 0.3) * 10;
+    const h = 7 + hash2(i, 7, 211) * 11;
+    tgCtx.strokeStyle = i % 3 === 0 ? 'rgba(238,246,220,0.28)' : 'rgba(148,168,140,0.24)';
+    tgCtx.lineWidth = 1.4;
+    tgCtx.beginPath();
+    tgCtx.moveTo(gx, gy);
+    tgCtx.quadraticCurveTo(gx + lean * 0.4, gy - h * 0.55, gx + lean, gy - h);
+    tgCtx.stroke();
   }
   const terrainGround = finalizeTexture(tgC, ani, 1, 1);
 
@@ -1550,24 +1495,23 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   smokePuff.wrapS = THREE.ClampToEdgeWrapping;
   smokePuff.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 32. Rich Multi-Blade Anime Grass Tuft Card (emerald root -> sunlit lime tip)
+  // 32. Short Soft Curved Anime Grass Card (muted natural greens, zero sharp spikes or neon green)
   const [grC, grCtx] = makeCanvas(128, 128);
   grCtx.clearRect(0, 0, 128, 128);
-  for (let b = 0; b < 15; b++) {
-    const bx = 10 + b * 7.6 + (hash2(b, 1, 101) - 0.5) * 4.5;
-    const h = 58 + hash2(b, 2, 101) * 62;
-    const lean = (hash2(b, 3, 101) - 0.5) * 34;
-    const w = 6.5 + hash2(b, 4, 101) * 5.2;
+  for (let b = 0; b < 18; b++) {
+    const bx = 10 + b * 6.2 + (hash2(b, 1, 101) - 0.5) * 4.5;
+    const h = 36 + hash2(b, 2, 101) * 56;
+    const lean = (hash2(b, 3, 101) - 0.45) * 32;
+    const w = 4.2 + hash2(b, 4, 101) * 3.4;
     const gg = grCtx.createLinearGradient(bx, 128, bx + lean, 128 - h);
-    gg.addColorStop(0, '#2a6b29');
-    gg.addColorStop(0.45, '#4da335');
-    gg.addColorStop(0.85, '#86ce40');
-    gg.addColorStop(1, '#b6e656');
+    gg.addColorStop(0, '#446d34');
+    gg.addColorStop(0.55, '#628c3e');
+    gg.addColorStop(1, '#84ab4e');
     grCtx.fillStyle = gg;
     grCtx.beginPath();
     grCtx.moveTo(bx - w * 0.5, 128);
-    grCtx.quadraticCurveTo(bx + lean * 0.3, 128 - h * 0.55, bx + lean, 128 - h);
-    grCtx.quadraticCurveTo(bx + lean * 0.45 + w * 0.35, 128 - h * 0.44, bx + w * 0.5, 128);
+    grCtx.quadraticCurveTo(bx + lean * 0.35, 128 - h * 0.6, bx + lean, 128 - h);
+    grCtx.quadraticCurveTo(bx + lean * 0.52 + w * 0.25, 128 - h * 0.48, bx + w * 0.5, 128);
     grCtx.closePath();
     grCtx.fill();
   }

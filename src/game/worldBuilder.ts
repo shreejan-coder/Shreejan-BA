@@ -115,44 +115,48 @@ export function buildHighlandsWorld(
     dry_pavement: new THREE.MeshStandardMaterial({
       map: textures.dryPavement,
       normalMap: textures.dryPavementNormal,
-      normalScale: new THREE.Vector2(0.18, 0.18),
+      normalScale: new THREE.Vector2(0.08, 0.08),
       roughnessMap: textures.dryPavementRoughness,
-      roughness: 0.94,
-      metalness: 0.01,
+      roughness: 1.0,
+      metalness: 0.0,
+      envMapIntensity: 0.0,
       color: 0xffffff,
     }),
     wet_pavement: new THREE.MeshStandardMaterial({
       map: textures.wetPavement,
       normalMap: textures.wetPavementNormal,
-      normalScale: new THREE.Vector2(0.14, 0.14),
+      normalScale: new THREE.Vector2(0.08, 0.08),
       roughnessMap: textures.wetPavementRoughness,
-      roughness: 0.78,
-      metalness: 0.1,
-      envMapIntensity: 1.15,
+      roughness: 0.84,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
       color: 0xffffff,
     }),
     gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.28, 0.28),
+      normalScale: new THREE.Vector2(0.14, 0.14),
       roughnessMap: textures.gravelRoughness,
-      roughness: 0.98,
+      roughness: 1.0,
       metalness: 0.0,
+      envMapIntensity: 0.0,
       color: 0xffffff,
     }),
     mustang_gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.28, 0.28),
+      normalScale: new THREE.Vector2(0.14, 0.14),
       roughnessMap: textures.gravelRoughness,
-      roughness: 0.98,
+      roughness: 1.0,
       metalness: 0.0,
+      envMapIntensity: 0.0,
       color: 0xebd9be,
     }),
     bridge: new THREE.MeshStandardMaterial({
       map: textures.bridgeDeck,
-      roughness: 0.74,
-      metalness: 0.25,
+      roughness: 0.82,
+      metalness: 0.12,
+      envMapIntensity: 0.25,
       color: 0xffffff,
     }),
   };
@@ -163,39 +167,39 @@ export function buildHighlandsWorld(
     const wet = roadMaterials.wet_pavement;
     if (weather === 'snow') {
       dry.map = textures.snowPavement;
-      dry.roughness = 0.86;
-      dry.metalness = 0.04;
-      dry.envMapIntensity = 0.8;
+      dry.roughness = 0.96;
+      dry.metalness = 0.0;
+      dry.envMapIntensity = 0.08;
       wet.map = textures.snowPavement;
-      wet.roughness = 0.62;
-      wet.metalness = 0.08;
-      wet.envMapIntensity = 1.0;
+      wet.roughness = 0.9;
+      wet.metalness = 0.0;
+      wet.envMapIntensity = 0.1;
     } else if (weather === 'rain') {
       dry.map = textures.wetPavement;
       dry.normalMap = textures.wetPavementNormal;
-      dry.normalScale.set(0.14, 0.14);
+      dry.normalScale.set(0.08, 0.08);
       dry.roughnessMap = textures.wetPavementRoughness;
-      dry.roughness = 0.76;
-      dry.metalness = 0.1;
-      dry.envMapIntensity = 1.15;
+      dry.roughness = 0.82;
+      dry.metalness = 0.0;
+      dry.envMapIntensity = 0.14;
       wet.map = textures.wetPavement;
-      wet.normalScale.set(0.14, 0.14);
-      wet.roughness = 0.68;
-      wet.metalness = 0.12;
-      wet.envMapIntensity = 1.25;
+      wet.normalScale.set(0.08, 0.08);
+      wet.roughness = 0.78;
+      wet.metalness = 0.0;
+      wet.envMapIntensity = 0.18;
     } else {
       dry.map = textures.dryPavement;
       dry.normalMap = textures.dryPavementNormal;
-      dry.normalScale.set(0.18, 0.18);
+      dry.normalScale.set(0.08, 0.08);
       dry.roughnessMap = textures.dryPavementRoughness;
-      dry.roughness = 0.94;
-      dry.metalness = 0.01;
-      dry.envMapIntensity = 0.62;
+      dry.roughness = 1.0;
+      dry.metalness = 0.0;
+      dry.envMapIntensity = 0.0;
       wet.map = textures.wetPavement;
-      wet.normalScale.set(0.14, 0.14);
-      wet.roughness = weather === 'mist' ? 0.72 : 0.78;
-      wet.metalness = 0.1;
-      wet.envMapIntensity = weather === 'mist' ? 1.2 : 1.1;
+      wet.normalScale.set(0.08, 0.08);
+      wet.roughness = 0.84;
+      wet.metalness = 0.0;
+      wet.envMapIntensity = weather === 'mist' ? 0.16 : 0.12;
     }
     dry.needsUpdate = true;
     wet.needsUpdate = true;

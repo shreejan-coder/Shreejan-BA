@@ -34,7 +34,6 @@ import {
   type QualityTier,
   type ReflectionTier,
   type ShadowQualityTier,
-  type VehicleMaterialTier,
 } from '../game/graphicsSettings';
 import {
   cloneDefaultMobileControlsConfig,
@@ -75,14 +74,10 @@ const FPS_OPTIONS: { value: FpsLimitOption; label: string }[] = [
 
 const SHADOW_QUALITIES: { id: ShadowQualityTier; label: string }[] = [
   { id: 'off', label: 'Off' },
-  { id: 'contact', label: 'Blob' },
   { id: 'low', label: 'Low' },
-  { id: 'medium', label: 'Med' },
+  { id: 'medium', label: 'Medium' },
   { id: 'high', label: 'High' },
-  { id: 'ultra', label: 'Ultra' },
 ];
-
-const SHADOW_RESOLUTIONS: (512 | 1024 | 2048 | 4096)[] = [512, 1024, 2048, 4096];
 
 type SettingsTabId = 'general' | 'graphics' | 'mobile';
 
@@ -547,12 +542,14 @@ export function SettingsModal({
 
           {activeTab === 'graphics' && (
             <div className="space-y-3">
-              {/* Preset Strip + Auto Detect */}
+              {/* Preset Strip (4 simple presets) + Auto Detect + Reset */}
               <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
                     Quality Preset ·{' '}
-                    <span className="text-amber-300">{activePresetLabel}</span>
+                    <span className="text-amber-300" data-testid="gfx-active-preset-label">
+                      {activePresetLabel}
+                    </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -573,7 +570,7 @@ export function SettingsModal({
                     </button>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 sm:grid-cols-7 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {GRAPHICS_PRESETS_META.map((p) => {
                     const active = graphicsSettings.preset === p.id;
                     return (
@@ -583,7 +580,7 @@ export function SettingsModal({
                         data-testid={`gfx-preset-${p.id}`}
                         onClick={() => handleSelectPreset(p.id)}
                         title={p.shortDesc}
-                        className={`min-h-[34px] rounded border px-1.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                        className={`min-h-[36px] rounded border px-2 py-1 text-xs font-semibold cursor-pointer ${
                           active
                             ? 'border-amber-400 bg-amber-400/20 text-amber-200'
                             : 'border-stone-700 bg-stone-950/70 text-stone-300 hover:border-stone-500'
@@ -603,7 +600,7 @@ export function SettingsModal({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {/* Display & Performance */}
-                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2">
+                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
                     Display & Performance
                   </div>
@@ -643,7 +640,7 @@ export function SettingsModal({
                       ))}
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
                     <label className="flex items-center gap-2 cursor-pointer text-stone-200">
                       <input
                         type="checkbox"
@@ -651,18 +648,9 @@ export function SettingsModal({
                         onChange={(e) => patchGraphics({ autoOptimize: e.target.checked })}
                         className="accent-amber-400"
                       />
-                      <span>Auto-Optimize</span>
+                      <span>Auto Optimize</span>
                     </label>
                     <label className="flex items-center gap-2 cursor-pointer text-stone-200">
-                      <input
-                        type="checkbox"
-                        checked={graphicsSettings.batterySaver}
-                        onChange={(e) => patchGraphics({ batterySaver: e.target.checked })}
-                        className="accent-amber-400"
-                      />
-                      <span>Battery Saver</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer text-stone-200 col-span-2">
                       <input
                         type="checkbox"
                         checked={graphicsSettings.showPerfOverlay}
@@ -674,33 +662,40 @@ export function SettingsModal({
                         }
                         className="accent-amber-400"
                       />
-                      <span>Show FPS / Performance Overlay</span>
+                      <span>Show FPS</span>
                     </label>
                   </div>
                 </div>
 
                 {/* Environment */}
-                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2">
+                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                    Environment & Foliage
+                    Environment
                   </div>
-                  <label className="flex items-center justify-between gap-2 text-xs text-stone-200">
-                    <span>Grass & Wildflowers</span>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={graphicsSettings.grassDensity}
-                        onChange={(e) => patchGraphics({ grassDensity: parseFloat(e.target.value) })}
-                        className="w-24 accent-amber-400 cursor-pointer"
-                      />
-                      <span className="font-mono-tabular w-9 text-right text-[11px]">
-                        {Math.round(graphicsSettings.grassDensity * 100)}%
-                      </span>
+                  <div className="flex items-center justify-between text-xs text-stone-200">
+                    <span>Vegetation Quality</span>
+                    <div className="flex gap-1">
+                      {(['low', 'medium', 'high'] as QualityTier[]).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() =>
+                            patchGraphics({
+                              treeQuality: t,
+                              grassDensity: t === 'high' ? 1.0 : t === 'medium' ? 0.65 : 0.3,
+                            })
+                          }
+                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
+                            graphicsSettings.treeQuality === t
+                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                              : 'border-stone-700 bg-stone-950/70 text-stone-300'
+                          }`}
+                        >
+                          {t}
+                        </button>
+                      ))}
                     </div>
-                  </label>
+                  </div>
                   <label className="flex items-center justify-between gap-2 text-xs text-stone-200">
                     <span>Render Distance</span>
                     <div className="flex items-center gap-2">
@@ -721,96 +716,91 @@ export function SettingsModal({
                     </div>
                   </label>
                   <div className="flex items-center justify-between text-xs text-stone-200">
-                    <span>Tree Quality</span>
+                    <span>Atmosphere Quality</span>
                     <div className="flex gap-1">
-                      {(['low', 'medium', 'high'] as QualityTier[]).map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => patchGraphics({ treeQuality: t })}
-                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
-                            graphicsSettings.treeQuality === t
-                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                              : 'border-stone-700 bg-stone-950/70 text-stone-300'
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-stone-200">
-                    <span>Fog Quality</span>
-                    <div className="flex gap-1">
-                      {(['low', 'high'] as const).map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => patchGraphics({ fogQuality: t })}
-                          className={`px-2.5 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
-                            graphicsSettings.fogQuality === t
-                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                              : 'border-stone-700 bg-stone-950/70 text-stone-300'
-                          }`}
-                        >
-                          {t}
-                        </button>
-                      ))}
+                      {(['low', 'medium', 'high'] as QualityTier[]).map((t) => {
+                        const activeAtmo =
+                          t === 'low'
+                            ? graphicsSettings.fogQuality === 'low'
+                            : t === 'high'
+                              ? graphicsSettings.fogQuality === 'high' && graphicsSettings.colorGrading
+                              : graphicsSettings.fogQuality === 'high' && !graphicsSettings.colorGrading;
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() =>
+                              patchGraphics({
+                                fogQuality: t === 'low' ? 'low' : 'high',
+                                colorGrading: t === 'high',
+                              })
+                            }
+                            className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
+                              activeAtmo
+                                ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                                : 'border-stone-700 bg-stone-950/70 text-stone-300'
+                            }`}
+                          >
+                            {t}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
 
-                {/* Shadows & Reflections */}
-                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2">
+                {/* Lighting & Reflections */}
+                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                    Lighting & Reflections
+                    Lighting
                   </div>
                   <div className="space-y-1">
                     <div className="text-xs text-stone-300">Shadow Quality</div>
-                    <div className="grid grid-cols-6 gap-1">
-                      {SHADOW_QUALITIES.map((sq) => (
-                        <button
-                          key={sq.id}
-                          type="button"
-                          onClick={() => patchGraphics({ shadowQuality: sq.id })}
-                          className={`py-1 rounded border text-[10px] font-semibold cursor-pointer ${
-                            graphicsSettings.shadowQuality === sq.id
-                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                              : 'border-stone-700 bg-stone-950/70 text-stone-300'
-                          }`}
-                        >
-                          {sq.label}
-                        </button>
-                      ))}
+                    <div className="grid grid-cols-4 gap-1">
+                      {SHADOW_QUALITIES.map((sq) => {
+                        const isActive =
+                          graphicsSettings.shadowQuality === sq.id ||
+                          (sq.id === 'high' && graphicsSettings.shadowQuality === 'ultra') ||
+                          (sq.id === 'low' && graphicsSettings.shadowQuality === 'contact');
+                        return (
+                          <button
+                            key={sq.id}
+                            type="button"
+                            onClick={() =>
+                              patchGraphics({
+                                shadowQuality: sq.id,
+                                shadowResolution:
+                                  sq.id === 'high' ? 2048 : sq.id === 'medium' ? 1024 : 512,
+                                shadowDistance:
+                                  sq.id === 'high' ? 38 : sq.id === 'medium' ? 28 : sq.id === 'low' ? 20 : 16,
+                              })
+                            }
+                            className={`py-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                              isActive
+                                ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                                : 'border-stone-700 bg-stone-950/70 text-stone-300'
+                            }`}
+                          >
+                            {sq.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                   <div className="flex items-center justify-between text-xs text-stone-200">
-                    <span>Shadow Map</span>
-                    <div className="flex gap-1">
-                      {SHADOW_RESOLUTIONS.map((sr) => (
-                        <button
-                          key={sr}
-                          type="button"
-                          onClick={() => patchGraphics({ shadowResolution: sr })}
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono-tabular font-semibold cursor-pointer ${
-                            graphicsSettings.shadowResolution === sr
-                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                              : 'border-stone-700 bg-stone-950/70 text-stone-300'
-                          }`}
-                        >
-                          {sr}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-stone-200">
-                    <span>Reflections</span>
+                    <span>Vehicle Reflections</span>
                     <div className="flex gap-1">
                       {(['off', 'low', 'medium', 'high'] as ReflectionTier[]).map((r) => (
                         <button
                           key={r}
                           type="button"
-                          onClick={() => patchGraphics({ reflectionQuality: r })}
+                          onClick={() =>
+                            patchGraphics({
+                              reflectionQuality: r,
+                              vehicleMaterialQuality:
+                                r === 'high' ? 'clearcoat' : r === 'medium' ? 'pbr' : 'standard',
+                            })
+                          }
                           className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
                             graphicsSettings.reflectionQuality === r
                               ? 'border-amber-400 bg-amber-400/20 text-amber-200'
@@ -822,42 +812,31 @@ export function SettingsModal({
                       ))}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between text-xs text-stone-200">
-                    <span>Vehicle Finish</span>
-                    <div className="flex gap-1">
-                      {(['standard', 'pbr', 'clearcoat'] as VehicleMaterialTier[]).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => patchGraphics({ vehicleMaterialQuality: m })}
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
-                            graphicsSettings.vehicleMaterialQuality === m
-                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                              : 'border-stone-700 bg-stone-950/70 text-stone-300'
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
-                {/* Effects & Post-Processing */}
-                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2">
+                {/* Driving Effects */}
+                <div className="rounded-md border border-stone-800 bg-stone-900/80 p-2.5 space-y-2.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
-                    Effects & Post-Processing
+                    Driving Effects
                   </div>
                   <div className="flex items-center justify-between text-xs text-stone-200">
-                    <span>Smoke / Dust</span>
+                    <span>Effects Quality</span>
                     <div className="flex gap-1">
                       {(['low', 'medium', 'high'] as QualityTier[]).map((q) => (
                         <button
                           key={q}
                           type="button"
-                          onClick={() => patchGraphics({ smokeQuality: q, particleQuality: q })}
-                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
-                            graphicsSettings.smokeQuality === q
+                          onClick={() =>
+                            patchGraphics({
+                              particleQuality: q,
+                              smokeQuality: q,
+                              weatherQuality: q,
+                              nitroEffectsQuality: q,
+                              tireMarkLimit: q === 'high' ? 380 : q === 'medium' ? 220 : 100,
+                            })
+                          }
+                          className={`px-2.5 py-1 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
+                            graphicsSettings.particleQuality === q
                               ? 'border-amber-400 bg-amber-400/20 text-amber-200'
                               : 'border-stone-700 bg-stone-950/70 text-stone-300'
                           }`}
@@ -867,82 +846,9 @@ export function SettingsModal({
                       ))}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between text-xs text-stone-200">
-                    <span>Weather Density</span>
-                    <div className="flex gap-1">
-                      {(['low', 'medium', 'high'] as QualityTier[]).map((q) => (
-                        <button
-                          key={q}
-                          type="button"
-                          onClick={() => patchGraphics({ weatherQuality: q })}
-                          className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize cursor-pointer ${
-                            graphicsSettings.weatherQuality === q
-                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                              : 'border-stone-700 bg-stone-950/70 text-stone-300'
-                          }`}
-                        >
-                          {q}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <label className="flex items-center justify-between gap-2 text-xs text-stone-200">
-                    <span>Tire Marks</span>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min={40}
-                        max={480}
-                        step={20}
-                        value={graphicsSettings.tireMarkLimit}
-                        onChange={(e) =>
-                          patchGraphics({ tireMarkLimit: parseInt(e.target.value, 10) })
-                        }
-                        className="w-24 accent-amber-400 cursor-pointer"
-                      />
-                      <span className="font-mono-tabular w-9 text-right text-[11px]">
-                        {graphicsSettings.tireMarkLimit}
-                      </span>
-                    </div>
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-0.5">
-                    <label className="flex items-center gap-2 cursor-pointer text-stone-200">
-                      <input
-                        type="checkbox"
-                        checked={graphicsSettings.bloom}
-                        onChange={(e) => patchGraphics({ bloom: e.target.checked })}
-                        className="accent-amber-400"
-                      />
-                      <span>Bloom</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer text-stone-200">
-                      <input
-                        type="checkbox"
-                        checked={graphicsSettings.colorGrading}
-                        onChange={(e) => patchGraphics({ colorGrading: e.target.checked })}
-                        className="accent-amber-400"
-                      />
-                      <span>Color Grading</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer text-stone-200">
-                      <input
-                        type="checkbox"
-                        checked={graphicsSettings.vignette}
-                        onChange={(e) => patchGraphics({ vignette: e.target.checked })}
-                        className="accent-amber-400"
-                      />
-                      <span>Vignette</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer text-stone-200">
-                      <input
-                        type="checkbox"
-                        checked={graphicsSettings.motionBlur}
-                        onChange={(e) => patchGraphics({ motionBlur: e.target.checked })}
-                        className="accent-amber-400"
-                      />
-                      <span>Speed Blur</span>
-                    </label>
-                  </div>
+                  <p className="text-[11px] text-stone-400 leading-snug">
+                    Balances dust, smoke, weather, tire marks, nitro trails, and drifting petals or leaves together.
+                  </p>
                 </div>
               </div>
             </div>

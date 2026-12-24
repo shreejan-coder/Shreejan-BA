@@ -10,20 +10,34 @@ import {
   stepAdaptiveScale,
 } from './graphicsSettings';
 
-test('graphics presets span ultra_low to cinematic with monotonic quality scaling', () => {
-  const ul = GRAPHICS_PRESET_CONFIGS.ultra_low;
+test('graphics presets span low to ultra with monotonic quality scaling', () => {
+  const low = GRAPHICS_PRESET_CONFIGS.low;
   const med = GRAPHICS_PRESET_CONFIGS.medium;
-  const cin = GRAPHICS_PRESET_CONFIGS.cinematic;
+  const high = GRAPHICS_PRESET_CONFIGS.high;
+  const ultra = GRAPHICS_PRESET_CONFIGS.ultra;
 
-  assert.ok(ul.resolutionScale < med.resolutionScale);
-  assert.ok(med.resolutionScale < cin.resolutionScale);
-  assert.ok(ul.grassDensity < med.grassDensity);
-  assert.ok(med.grassDensity < cin.grassDensity);
-  assert.ok(ul.shadowResolution <= med.shadowResolution);
-  assert.ok(med.shadowResolution < cin.shadowResolution);
-  assert.equal(ul.bloom, false);
-  assert.equal(cin.bloom, true);
-  assert.equal(cin.motionBlur, true);
+  assert.ok(low.resolutionScale < med.resolutionScale);
+  assert.ok(med.resolutionScale < high.resolutionScale);
+  assert.ok(high.resolutionScale < ultra.resolutionScale);
+  assert.ok(low.grassDensity < med.grassDensity);
+  assert.ok(med.grassDensity < high.grassDensity);
+  assert.ok(high.grassDensity < ultra.grassDensity);
+  assert.ok(low.shadowResolution < med.shadowResolution);
+  assert.ok(med.shadowResolution < high.shadowResolution);
+  assert.equal('bloom' in ultra, false);
+  assert.equal(ultra.motionBlur, true);
+});
+
+test('clampGraphicsSettings migrates legacy preset ids safely', () => {
+  const fb = getPresetSettings('medium');
+  assert.equal(
+    clampGraphicsSettings({ preset: 'ultra_low' as never }, fb).preset,
+    'low'
+  );
+  assert.equal(
+    clampGraphicsSettings({ preset: 'cinematic' as never }, fb).preset,
+    'ultra'
+  );
 });
 
 test('clampGraphicsSettings sanitizes out-of-range values safely', () => {
