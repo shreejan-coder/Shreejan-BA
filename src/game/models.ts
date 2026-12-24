@@ -2098,21 +2098,28 @@ export function createTree(
     | 'hairpin_spreading'
     | 'hill_broadleaf'
     | 'hill_pine'
-    | 'mustang_scrub'
+    | 'mustang_scrub',
+  foliageTextures?: {
+    rhodoLeafCard?: THREE.Texture;
+    broadleafLeafCard?: THREE.Texture;
+    barkTexture?: THREE.Texture;
+  }
 ): THREE.Group {
   const g = new THREE.Group();
 
-  const trunkMat = getLandmarkMat('tree_trunk', {
-    color: 0x5b4230,
+  const trunkMat = getLandmarkMat('tree_trunk_bark', {
+    color: foliageTextures?.barkTexture ? 0xffffff : 0x5b4230,
+    map: foliageTextures?.barkTexture ?? null,
     roughness: 0.92,
   });
 
   if (variant === 'hairpin_flowering' || variant === 'hairpin_spreading') {
     const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.58, 1.12, 4.6, 7),
+      new THREE.CylinderGeometry(0.56, 1.15, 4.4, 7),
       trunkMat
     );
-    trunk.position.y = 2.2;
+    trunk.position.y = 2.05;
+    trunk.rotation.z = 0.06;
     trunk.castShadow = true;
     g.add(trunk);
 
@@ -2120,88 +2127,101 @@ export function createTree(
     for (let r = 0; r < 5; r++) {
       const ang = (r / 5) * Math.PI * 2 + 0.3;
       const root = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.2, 0.36, 2.2, 5),
+        new THREE.CylinderGeometry(0.2, 0.38, 2.3, 5),
         trunkMat
       );
-      root.position.set(Math.cos(ang) * 1.15, 0.22, Math.sin(ang) * 1.15);
+      root.position.set(Math.cos(ang) * 1.18, 0.22, Math.sin(ang) * 1.18);
       root.rotation.z = -Math.cos(ang) * 1.05;
       root.rotation.x = Math.sin(ang) * 1.05;
       g.add(root);
     }
 
-    const branchAngles = [0, 1.25, 2.5, 3.75, 5.0];
-    const leafColors = [0x5b822d, 0x6f9636, 0x4d7324, 0x7ea63c];
-    const blossomMat = getLandmarkMat('tree_blossom', {
-      color: 0xd93829,
-      roughness: 0.72,
-      flatShading: true,
-    });
+    const branchAngles = [0, 1.18, 2.42, 3.66, 4.92];
+    const cardTex =
+      variant === 'hairpin_flowering'
+        ? foliageTextures?.rhodoLeafCard
+        : foliageTextures?.broadleafLeafCard;
+    const cardMat = cardTex
+      ? new THREE.MeshStandardMaterial({
+          map: cardTex,
+          alphaTest: 0.42,
+          side: THREE.DoubleSide,
+          roughness: 0.84,
+          metalness: 0.0,
+        })
+      : getLandmarkMat('tree_blossom', {
+          color: variant === 'hairpin_flowering' ? 0xd93829 : 0x5b822d,
+          roughness: 0.78,
+        });
+
+    const addLeafCluster = (px: number, py: number, pz: number, size: number, seed: number) => {
+      for (let k = 0; k < 3; k++) {
+        const card = new THREE.Mesh(new THREE.PlaneGeometry(size, size * 0.88), cardMat);
+        card.position.set(
+          px + Math.cos(seed + k * 2.1) * size * 0.14,
+          py + (k - 1) * size * 0.11,
+          pz + Math.sin(seed + k * 2.1) * size * 0.14
+        );
+        card.rotation.order = 'YXZ';
+        card.rotation.y = seed + k * 1.05;
+        card.rotation.x = (k - 1) * 0.42 + Math.sin(seed) * 0.18;
+        card.rotation.z = Math.cos(seed + k) * 0.2;
+        card.castShadow = true;
+        card.receiveShadow = true;
+        if (cardTex) {
+          card.customDepthMaterial = new THREE.MeshDepthMaterial({
+            depthPacking: THREE.RGBADepthPacking,
+            map: cardTex,
+            alphaTest: 0.42,
+          });
+        }
+        g.add(card);
+      }
+    };
 
     branchAngles.forEach((ang, idx) => {
+      const len = 3.8 + (idx % 2) * 0.7;
       const br = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.22, 0.38, 3.8, 6),
+        new THREE.CylinderGeometry(0.18, 0.36, len, 6),
         trunkMat
       );
-      br.position.set(Math.cos(ang) * 1.4, 4.2, Math.sin(ang) * 1.4);
-      br.rotation.z = -Math.cos(ang) * 0.7;
-      br.rotation.x = Math.sin(ang) * 0.7;
+      br.position.set(Math.cos(ang) * 1.5, 4.15, Math.sin(ang) * 1.5);
+      br.rotation.z = -Math.cos(ang) * 0.72;
+      br.rotation.x = Math.sin(ang) * 0.72;
       br.castShadow = true;
       g.add(br);
 
-      const leafHex = leafColors[idx % leafColors.length];
-      const canopy = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(2.7 + (idx % 2) * 0.55, 0),
-        getLandmarkMat(`tree_leaf_${leafHex}`, {
-          color: leafHex,
-          roughness: 0.85,
-          flatShading: true,
-        })
+      const subBr = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.18, 2.2, 5),
+        trunkMat
       );
-      canopy.position.set(
-        Math.cos(ang) * 3.1,
-        5.5 + (idx % 2) * 0.65,
-        Math.sin(ang) * 3.1
-      );
-      canopy.scale.set(1.3, 0.7, 1.3);
-      canopy.castShadow = true;
-      canopy.receiveShadow = true;
-      g.add(canopy);
+      const subAng = ang + 0.45;
+      subBr.position.set(Math.cos(ang) * 2.7 + Math.cos(subAng) * 0.45, 5.4, Math.sin(ang) * 2.7 + Math.sin(subAng) * 0.45);
+      subBr.rotation.z = -Math.cos(subAng) * 0.52;
+      subBr.rotation.x = Math.sin(subAng) * 0.52;
+      g.add(subBr);
 
-      if (variant === 'hairpin_flowering') {
-        const blossom = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(1.15, 0),
-          blossomMat
-        );
-        blossom.position.set(
-          Math.cos(ang) * 3.6,
-          6.2 + (idx % 2) * 0.5,
-          Math.sin(ang) * 3.6
-        );
-        blossom.scale.set(1.15, 0.78, 1.15);
-        g.add(blossom);
-      }
+      addLeafCluster(
+        Math.cos(ang) * 3.3,
+        5.8 + (idx % 2) * 0.65,
+        Math.sin(ang) * 3.3,
+        4.4 + (idx % 2) * 0.55,
+        ang * 2.1
+      );
+      addLeafCluster(
+        Math.cos(ang + 0.4) * 2.4,
+        6.8 + (idx % 2) * 0.5,
+        Math.sin(ang + 0.4) * 2.4,
+        3.6,
+        ang + 1.4
+      );
     });
 
-    const crown = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(3.2, 0),
-      getLandmarkMat('tree_crown', {
-        color: 0x6f9834,
-        roughness: 0.85,
-        flatShading: true,
-      })
-    );
-    crown.position.set(0, 6.6, 0);
-    crown.scale.set(1.45, 0.68, 1.45);
-    crown.castShadow = true;
-    g.add(crown);
-
-    if (variant === 'hairpin_flowering') {
-      const topBlossom = new THREE.Mesh(new THREE.DodecahedronGeometry(1.5, 0), blossomMat);
-      topBlossom.position.set(0.6, 7.6, -0.4);
-      topBlossom.scale.set(1.2, 0.75, 1.2);
-      g.add(topBlossom);
-    }
-    return mergeGroupByMaterial(g);
+    // Airy layered sunlit crown above the forked branches
+    addLeafCluster(0, 7.6, 0, 5.2, 0.5);
+    addLeafCluster(1.2, 8.3, -0.6, 4.1, 2.3);
+    addLeafCluster(-1.0, 8.1, 0.9, 4.0, 4.1);
+    return g;
   }
 
   if (variant === 'hill_pine') {

@@ -62,6 +62,11 @@ function makeStubTextures(): ProceduralTextureSet {
     wildflowerCard: stub,
     fernCard: stub,
     headlightPool: stub,
+    broadleafLeafCard: stub,
+    blossomLeafCard: stub,
+    rhodoLeafCard: stub,
+    pineNeedleCard: stub,
+    barkTexture: stub,
     dispose: () => {},
   };
 }

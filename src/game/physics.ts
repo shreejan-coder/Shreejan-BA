@@ -542,7 +542,7 @@ export function stepCarPhysics(
     0.5;
   const roadGroundY = Math.max(centerGroundY, axleMidY);
 
-  if (car.y > roadGroundY + 0.06 || car.vy > 0.5) {
+  if (car.y > roadGroundY + 0.08 || (car.vy > 1.35 && car.speed > 13)) {
     car.vy -= RALLY_TUNING.gravity * dt;
     car.y += car.vy * dt;
     if (car.y <= roadGroundY) {
@@ -557,13 +557,17 @@ export function stepCarPhysics(
   } else {
     const prevY = car.y;
     const targetY = roadGroundY;
-    const impliedVy = (targetY - prevY) / dt;
-    if (prevY - targetY > 0.45 && car.speed > 16) {
+    const rawImpliedVy = (targetY - prevY) / dt;
+    // Clamp grounded vertical velocity gently so tiny spline/elevation transitions never launch the car
+    const smoothVy = clamp(rawImpliedVy, -2.5, 1.3);
+    if (prevY - targetY > 0.5 && car.speed > 17) {
       car.grounded = false;
-      car.vy = Math.max(-2.0, impliedVy * 0.25);
+      car.vy = Math.max(-2.0, rawImpliedVy * 0.25);
     } else {
-      car.y = targetY;
-      car.vy = impliedVy;
+      const deltaY = targetY - prevY;
+      // Gently follow sudden small steps instead of snapping vertically
+      car.y = Math.abs(deltaY) > 0.35 ? prevY + Math.sign(deltaY) * 0.35 : targetY;
+      car.vy = lerp(car.vy, smoothVy, 0.35);
       car.grounded = true;
     }
   }

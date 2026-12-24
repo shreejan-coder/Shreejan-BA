@@ -378,7 +378,7 @@ export function auditAllRoadsAndChunks(segs = 44): RoadAuditSummary {
           const b = samples[j];
           if (Math.abs(b.s - a.s) < 120) continue;
           const horiz = Math.hypot(b.point.x - a.point.x, b.point.z - a.point.z);
-          if (horiz < 68) {
+          if (horiz < 96) {
             const vSep = Math.abs(a.point.y - b.point.y);
             upperLowerPairCount++;
             if (vSep < minHairpinSep) minHairpinSep = vSep;

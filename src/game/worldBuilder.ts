@@ -115,10 +115,10 @@ export function buildHighlandsWorld(
     dry_pavement: new THREE.MeshStandardMaterial({
       map: textures.dryPavement,
       normalMap: textures.dryPavementNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
+      normalScale: new THREE.Vector2(0.18, 0.18),
       roughnessMap: textures.dryPavementRoughness,
-      roughness: 0.92,
-      metalness: 0.02,
+      roughness: 0.94,
+      metalness: 0.01,
       color: 0xffffff,
     }),
     wet_pavement: new THREE.MeshStandardMaterial({
@@ -134,18 +134,18 @@ export function buildHighlandsWorld(
     gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.65, 0.65),
+      normalScale: new THREE.Vector2(0.28, 0.28),
       roughnessMap: textures.gravelRoughness,
-      roughness: 0.97,
+      roughness: 0.98,
       metalness: 0.0,
       color: 0xffffff,
     }),
     mustang_gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.65, 0.65),
+      normalScale: new THREE.Vector2(0.28, 0.28),
       roughnessMap: textures.gravelRoughness,
-      roughness: 0.97,
+      roughness: 0.98,
       metalness: 0.0,
       color: 0xebd9be,
     }),
@@ -186,11 +186,11 @@ export function buildHighlandsWorld(
     } else {
       dry.map = textures.dryPavement;
       dry.normalMap = textures.dryPavementNormal;
-      dry.normalScale.set(0.45, 0.45);
+      dry.normalScale.set(0.18, 0.18);
       dry.roughnessMap = textures.dryPavementRoughness;
-      dry.roughness = 0.92;
-      dry.metalness = 0.02;
-      dry.envMapIntensity = 0.7;
+      dry.roughness = 0.94;
+      dry.metalness = 0.01;
+      dry.envMapIntensity = 0.62;
       wet.map = textures.wetPavement;
       wet.normalScale.set(0.14, 0.14);
       wet.roughness = weather === 'mist' ? 0.72 : 0.78;
@@ -249,10 +249,10 @@ export function buildHighlandsWorld(
         const edgeYa = getRoadSurfaceY(a, inA);
         const edgeYb = getRoadSurfaceY(b, inB);
 
-        // Top gravel shoulder sloping gently out from road edge
+        // Top gravel shoulder tucking cleanly beneath road deck edge to avoid corner z-fighting
         shoulderPos.push(
           a.point.x + a.right.x * inA,
-          edgeYa + 0.005,
+          edgeYa - 0.012,
           a.point.z + a.right.z * inA,
 
           a.point.x + a.right.x * outA,
@@ -260,7 +260,7 @@ export function buildHighlandsWorld(
           a.point.z + a.right.z * outA,
 
           b.point.x + b.right.x * inB,
-          edgeYb + 0.005,
+          edgeYb - 0.012,
           b.point.z + b.right.z * inB,
 
           b.point.x + b.right.x * outB,

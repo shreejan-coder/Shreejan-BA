@@ -10,16 +10,42 @@ import type {
   Vec3,
 } from './types';
 
-function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
-  const t2 = t * t;
-  const t3 = t2 * t;
-  return (
-    0.5 *
-    (2 * p1 +
-      (-p0 + p2) * t +
-      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
-      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
-  );
+/**
+ * Centripetal Catmull-Rom interpolation (alpha = 0.5) on 3D control points.
+ * Guaranteed free of cusps and self-intersection loops even when short bridge
+ * transition spans sit next to long straight spans.
+ */
+function evalCentripetalCatmullRom3(
+  p0: Vec3,
+  p1: Vec3,
+  p2: Vec3,
+  p3: Vec3,
+  t: number
+): Vec3 {
+  const alpha = 0.5;
+  const tj = (ti: number, a: Vec3, b: Vec3) => {
+    const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+    return ti + Math.pow(Math.max(d, 0.001), alpha);
+  };
+  const t0 = 0;
+  const t1 = tj(t0, p0, p1);
+  const t2 = tj(t1, p1, p2);
+  const t3 = tj(t2, p2, p3);
+  const u = t1 + (t2 - t1) * t;
+
+  const lerp3 = (a: Vec3, b: Vec3, s: number): Vec3 => ({
+    x: a.x + (b.x - a.x) * s,
+    y: a.y + (b.y - a.y) * s,
+    z: a.z + (b.z - a.z) * s,
+  });
+
+  const safeDiv = (num: number, den: number) => (Math.abs(den) < 1e-6 ? 0 : num / den);
+  const a1 = lerp3(p0, p1, safeDiv(u - t0, t1 - t0));
+  const a2 = lerp3(p1, p2, safeDiv(u - t1, t2 - t1));
+  const a3 = lerp3(p2, p3, safeDiv(u - t2, t3 - t2));
+  const b1 = lerp3(a1, a2, safeDiv(u - t0, t2 - t0));
+  const b2 = lerp3(a2, a3, safeDiv(u - t1, t3 - t1));
+  return lerp3(b1, b2, safeDiv(u - t1, t2 - t1));
 }
 
 function normalize3(v: Vec3): Vec3 {
@@ -78,13 +104,24 @@ function buildTrackFromNodes(params: {
     const stepsPerSeg = Math.max(18, Math.min(80, Math.ceil(chordDist / 2.0)));
 
     const limit = i === nodes.length - 2 ? stepsPerSeg : stepsPerSeg - 1;
+    // Extrapolate phantom end control points cleanly so endpoints never degenerate
+    const p0: Vec3 =
+      i === 0
+        ? { x: n1.x * 2 - n2.x, y: n1.y * 2 - n2.y, z: n1.z * 2 - n2.z }
+        : { x: n0.x, y: n0.y, z: n0.z };
+    const p1: Vec3 = { x: n1.x, y: n1.y, z: n1.z };
+    const p2: Vec3 = { x: n2.x, y: n2.y, z: n2.z };
+    const p3: Vec3 =
+      i === nodes.length - 2
+        ? { x: n2.x * 2 - n1.x, y: n2.y * 2 - n1.y, z: n2.z * 2 - n1.z }
+        : { x: n3.x, y: n3.y, z: n3.z };
+
     for (let step = 0; step <= limit; step++) {
       const t = step / stepsPerSeg;
-      const x = catmullRom(n0.x, n1.x, n2.x, n3.x, t);
-      const y = catmullRom(n0.y, n1.y, n2.y, n3.y, t);
-      const z = catmullRom(n0.z, n1.z, n2.z, n3.z, t);
-      const width = lerp(n1.width, n2.width, t);
-      const banking = lerp(n1.banking ?? 0, n2.banking ?? 0, t);
+      const pt = evalCentripetalCatmullRom3(p0, p1, p2, p3, t);
+      const smoothT = t * t * (3 - 2 * t);
+      const width = lerp(n1.width, n2.width, smoothT);
+      const banking = lerp(n1.banking ?? 0, n2.banking ?? 0, smoothT);
       const surface = t < 0.5 ? n1.surface : n2.surface;
       const shoulderSurface =
         t < 0.5
@@ -94,7 +131,7 @@ function buildTrackFromNodes(params: {
       const wallSide = t < 0.5 ? (n1.wallSide ?? 0) : (n2.wallSide ?? 0);
 
       rawSamples.push({
-        point: { x, y, z },
+        point: pt,
         width,
         surface,
         shoulderSurface,
@@ -105,12 +142,14 @@ function buildTrackFromNodes(params: {
     }
   }
 
-  // Smooth road vertical profile gently so off-road gravel <-> paved transitions and crests have zero sharp pitch snaps
+  // Smooth road vertical profile & banking gently so transitions and crests have zero sharp pitch snaps
   if (rawSamples.length > 6) {
     const tmpY = new Float64Array(rawSamples.length);
-    for (let pass = 0; pass < 2; pass++) {
+    const tmpB = new Float64Array(rawSamples.length);
+    for (let pass = 0; pass < 3; pass++) {
       for (let i = 0; i < rawSamples.length; i++) {
         tmpY[i] = rawSamples[i].point.y;
+        tmpB[i] = rawSamples[i].banking;
       }
       for (let i = 2; i < rawSamples.length - 2; i++) {
         if (
@@ -120,8 +159,10 @@ function buildTrackFromNodes(params: {
         ) {
           continue;
         }
-        const avgNeighbor = (tmpY[i - 1] + tmpY[i + 1]) * 0.5;
-        rawSamples[i].point.y = tmpY[i] + (avgNeighbor - tmpY[i]) * 0.42;
+        const avgY = (tmpY[i - 1] + tmpY[i + 1]) * 0.5;
+        rawSamples[i].point.y = tmpY[i] + (avgY - tmpY[i]) * 0.44;
+        const avgB = (tmpB[i - 1] + tmpB[i + 1]) * 0.5;
+        rawSamples[i].banking = tmpB[i] + (avgB - tmpB[i]) * 0.35;
       }
     }
   }
@@ -273,19 +314,21 @@ function buildRidgeRoadTrack(): TrackData {
 
     // Ridge Crest revealing the valley, terraced hills, gorge, and distant Himalayan snow peaks!
     { x: -1155, y: 108.0, z: 755, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -1025, y: 105.0, z: 765, width: 12.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.025, ditchSide: 1, wallSide: -1 },
+    { x: -1025, y: 104.5, z: 758, width: 12.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.025, ditchSide: 1, wallSide: -1 },
 
-    // Upper approach cut into hillside (uphill ditch on RIGHT = +1; stone retaining wall supporting upper terrace on LEFT = -1 overlooking lower exit!)
-    { x: -948, y: 98.9, z: 806, width: 12.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.025, ditchSide: 1, wallSide: -1 },
-    { x: -1018, y: 93.8, z: 832, width: 12.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.035, ditchSide: 1, wallSide: -1 },
+    // Upper approach cut into hillside (smoothly rounded outer switchback so road, shoulder, and barriers never fold!)
+    { x: -956, y: 101.0, z: 770, width: 12.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.022, ditchSide: 1, wallSide: -1 },
+    { x: -932, y: 98.2, z: 800, width: 12.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.032, ditchSide: 1, wallSide: -1 },
+    { x: -966, y: 95.2, z: 828, width: 12.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.036, ditchSide: 1, wallSide: -1 },
+    { x: -1028, y: 92.0, z: 838, width: 13.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.04, ditchSide: 1, wallSide: -1 },
 
     // Signature wide downhill LEFT hairpin wrapping smoothly around the large spreading flowering tree at (-1020, 876)
-    { x: -1096, y: 88.6, z: 854, width: 13.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: 1, wallSide: -1 },
-    { x: -1106, y: 84.0, z: 896, width: 14.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.055, ditchSide: 1, wallSide: 0 },
-    { x: -1034, y: 79.4, z: 920, width: 13.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.045, ditchSide: -1, wallSide: 1 },
+    { x: -1104, y: 88.6, z: 852, width: 13.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.048, ditchSide: 1, wallSide: -1 },
+    { x: -1122, y: 84.0, z: 904, width: 14.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.052, ditchSide: 1, wallSide: 0 },
+    { x: -1042, y: 79.4, z: 932, width: 13.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.042, ditchSide: -1, wallSide: 1 },
 
     // Lower exit terrace visibly tucked directly beneath the upper approach & stone retaining wall!
-    { x: -938, y: 75.4, z: 912, width: 12.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.025, ditchSide: -1, wallSide: 1 },
+    { x: -938, y: 75.4, z: 918, width: 12.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.025, ditchSide: -1, wallSide: 1 },
     { x: -798, y: 70.6, z: 974, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.025, ditchSide: -1, wallSide: 1 },
 
     // Descending valley S-sweepers toward the river gorge
