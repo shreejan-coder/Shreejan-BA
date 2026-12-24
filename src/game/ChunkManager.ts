@@ -102,6 +102,50 @@ function createMergedBlossomGeometry(): THREE.BufferGeometry {
   return merged ?? new THREE.DodecahedronGeometry(0.7, 0);
 }
 
+/**
+ * Lightweight 2-plane crossed botanical card pivoted strictly at bottom-center (y = 0)
+ * so every tuft of grass, fern, and wildflower sits flush on the ground with 4 tris total.
+ */
+function createCrossedBotanicalCardGeometry(width: number, height: number): THREE.BufferGeometry {
+  const p1 = new THREE.PlaneGeometry(width, height, 1, 2);
+  p1.translate(0, height * 0.5, 0);
+  const p2 = new THREE.PlaneGeometry(width, height, 1, 2);
+  p2.rotateY(Math.PI * 0.5);
+  p2.translate(0, height * 0.5, 0);
+  const merged = mergeGeometries([p1, p2], false);
+  p1.dispose();
+  p2.dispose();
+  return merged ?? new THREE.PlaneGeometry(width, height);
+}
+
+function attachWindSwayShader(
+  mat: THREE.MeshStandardMaterial,
+  windUniform: { value: number },
+  swayAmp: number,
+  cacheKey: string
+): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>\nuniform float uWindTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float swayMask = clamp(position.y, 0.0, 1.5);
+        float phase = position.x * 1.9 + position.z * 1.7;
+        #ifdef USE_INSTANCING
+          phase += instanceMatrix[3].x * 0.27 + instanceMatrix[3].z * 0.31;
+        #endif
+        transformed.x += sin(uWindTime * 2.3 + phase) * ${swayAmp.toFixed(3)} * swayMask * swayMask;
+        transformed.z += cos(uWindTime * 1.85 + phase * 1.2) * ${(swayAmp * 0.55).toFixed(3)} * swayMask * swayMask;`
+      );
+  };
+  mat.customProgramCacheKey = () => cacheKey;
+}
+
 interface ChunkRoadSlice {
   segmentId: SegmentId;
   index: number;
@@ -136,9 +180,9 @@ interface SharedChunkAssets {
   blossomMat: THREE.MeshStandardMaterial;
   scrubGeo: THREE.DodecahedronGeometry;
   scrubMat: THREE.MeshStandardMaterial;
-  grassGeo: THREE.DodecahedronGeometry;
+  grassGeo: THREE.BufferGeometry;
   grassMat: THREE.MeshStandardMaterial;
-  flowerGeo: THREE.DodecahedronGeometry;
+  flowerGeo: THREE.BufferGeometry;
   flowerMat: THREE.MeshStandardMaterial;
   poleGeo: THREE.CylinderGeometry;
   poleMat: THREE.MeshStandardMaterial;
@@ -198,6 +242,11 @@ export class ChunkManager {
   private isSoftwareGl: boolean;
   private isMobilePerf: boolean;
   private lowQualityMode = false;
+  private windUniform = { value: 0 };
+  private grassDensityScale = 1.0;
+  private renderDistanceScale = 1.0;
+  private foliageInstancedMeshes: Set<THREE.InstancedMesh> = new Set();
+  private flowerInstancedMeshes: Set<THREE.InstancedMesh> = new Set();
 
   constructor(
     textures: ProceduralTextureSet,
@@ -215,15 +264,19 @@ export class ChunkManager {
     this.assets = {
       terrainMat: new THREE.MeshStandardMaterial({
         map: textures.terrainGround,
+        normalMap: textures.terrainNormal,
+        normalScale: new THREE.Vector2(0.42, 0.42),
         vertexColors: true,
-        roughness: 0.93,
+        roughness: 0.94,
         metalness: 0.0,
         flatShading: false,
       }),
       wallMat: new THREE.MeshStandardMaterial({
         map: textures.stoneWall,
+        normalMap: textures.stoneWallNormal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
         color: 0xd9cbb6,
-        roughness: 0.92,
+        roughness: 0.9,
         side: THREE.DoubleSide,
       }),
       ditchMat: new THREE.MeshStandardMaterial({
@@ -276,18 +329,30 @@ export class ChunkManager {
         roughness: 0.94,
         flatShading: true,
       }),
-      grassGeo: new THREE.DodecahedronGeometry(0.55, 0),
-      grassMat: new THREE.MeshStandardMaterial({
-        color: 0x629634,
-        roughness: 0.88,
-        flatShading: true,
-      }),
-      flowerGeo: new THREE.DodecahedronGeometry(0.32, 0),
-      flowerMat: new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        roughness: 0.72,
-        flatShading: true,
-      }),
+      grassGeo: createCrossedBotanicalCardGeometry(1.15, 0.88),
+      grassMat: (() => {
+        const m = new THREE.MeshStandardMaterial({
+          map: textures.grassTuftCard,
+          alphaTest: 0.36,
+          side: THREE.DoubleSide,
+          roughness: 0.86,
+          metalness: 0.0,
+        });
+        attachWindSwayShader(m, this.windUniform, 0.14, 'wind_grass_card');
+        return m;
+      })(),
+      flowerGeo: createCrossedBotanicalCardGeometry(1.05, 0.86),
+      flowerMat: (() => {
+        const m = new THREE.MeshStandardMaterial({
+          map: textures.wildflowerCard,
+          alphaTest: 0.34,
+          side: THREE.DoubleSide,
+          roughness: 0.8,
+          metalness: 0.0,
+        });
+        attachWindSwayShader(m, this.windUniform, 0.16, 'wind_flower_card');
+        return m;
+      })(),
       poleGeo: new THREE.CylinderGeometry(0.09, 0.14, 8.8, 6),
       poleMat: new THREE.MeshStandardMaterial({
         color: 0x5c4738,
@@ -342,6 +407,29 @@ export class ChunkManager {
 
   public setLowQuality(low: boolean): void {
     this.lowQualityMode = low;
+  }
+
+  public setWindTime(sec: number): void {
+    this.windUniform.value = sec;
+  }
+
+  public setGrassDensityScale(scale: number): void {
+    const clamped = Math.max(0, Math.min(1, scale));
+    this.grassDensityScale = clamped;
+    this.foliageInstancedMeshes.forEach((m) => {
+      const full = (m.userData.fullCount as number) || m.count;
+      m.count = Math.floor(full * clamped);
+      m.visible = m.count > 0;
+    });
+    this.flowerInstancedMeshes.forEach((m) => {
+      const full = (m.userData.fullCount as number) || m.count;
+      m.count = Math.floor(full * clamped);
+      m.visible = m.count > 0;
+    });
+  }
+
+  public setRenderDistanceScale(scale: number): void {
+    this.renderDistanceScale = Math.max(0.5, Math.min(1.4, scale));
   }
 
   public setCareer(career: CareerState): void {
@@ -481,6 +569,12 @@ export class ChunkManager {
 
   public clearAll(): void {
     for (const chunk of this.chunks.values()) {
+      chunk.group.traverse((obj) => {
+        if (obj instanceof THREE.InstancedMesh) {
+          this.foliageInstancedMeshes.delete(obj);
+          this.flowerInstancedMeshes.delete(obj);
+        }
+      });
       this.root.remove(chunk.group);
       chunk.disposables.forEach((d) => d.dispose());
     }
@@ -495,12 +589,13 @@ export class ChunkManager {
     speed: number,
     forceAll = false
   ): void {
-    const radius =
+    const baseRadius =
       this.isSoftwareGl || this.lowQualityMode
         ? RALLY_TUNING.streamRadiusSoftwareGl
         : this.isMobilePerf
           ? RALLY_TUNING.streamRadiusMobile
           : RALLY_TUNING.streamRadiusDesktop;
+    const radius = baseRadius * this.renderDistanceScale;
     const unloadRadius = radius + 160;
 
     // Preload ahead along velocity vector when moving fast
@@ -536,6 +631,12 @@ export class ChunkManager {
       const dCar = Math.hypot(centerX - carX, centerZ - carZ);
       const dAhead = Math.hypot(centerX - aheadX, centerZ - aheadZ);
       if (dCar > unloadRadius && dAhead > unloadRadius) {
+        chunk.group.traverse((obj) => {
+          if (obj instanceof THREE.InstancedMesh) {
+            this.foliageInstancedMeshes.delete(obj);
+            this.flowerInstancedMeshes.delete(obj);
+          }
+        });
         this.root.remove(chunk.group);
         chunk.disposables.forEach((d) => d.dispose());
         this.chunks.delete(key);
@@ -1414,15 +1515,23 @@ export class ChunkManager {
         );
         grassInst.name = `GrassTufts_${cx}_${cz}`;
         grassInst.userData.exportRole = 'grass';
+        grassInst.userData.fullCount = grassPts.length;
         grassPts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y + 0.25 * pt.s, pt.z);
+          dummy.position.set(pt.x, pt.y - 0.04, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.set(pt.s * 1.1, pt.s * 0.6, pt.s * 1.1);
+          const hScale = pt.s * (0.85 + ((idx * 17) % 10) * 0.045);
+          dummy.scale.set(pt.s * 1.15, hScale, pt.s * 1.15);
           dummy.updateMatrix();
           grassInst.setMatrixAt(idx, dummy.matrix);
+          const tint = 0.88 + ((idx * 31) % 10) * 0.025;
+          grassInst.setColorAt(idx, col.setRGB(tint * 0.96, tint, tint * 0.9));
         });
+        grassInst.count = Math.floor(grassPts.length * this.grassDensityScale);
+        grassInst.visible = grassInst.count > 0;
         grassInst.instanceMatrix.needsUpdate = true;
+        if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
         grassInst.computeBoundingSphere();
+        this.foliageInstancedMeshes.add(grassInst);
         group.add(grassInst);
       }
 
@@ -1434,17 +1543,23 @@ export class ChunkManager {
         );
         flowerInst.name = `Wildflowers_${cx}_${cz}`;
         flowerInst.userData.exportRole = 'flower';
+        flowerInst.userData.fullCount = flowerPts.length;
         flowerPts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y + 0.22 * pt.s, pt.z);
+          dummy.position.set(pt.x, pt.y - 0.04, pt.z);
           dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.set(pt.s * 1.2, pt.s * 0.72, pt.s * 1.2);
+          dummy.scale.set(pt.s * 1.08, pt.s * 1.02, pt.s * 1.08);
           dummy.updateMatrix();
           flowerInst.setMatrixAt(idx, dummy.matrix);
-          flowerInst.setColorAt(idx, col.setHex(pt.color));
+          // Natural subtle warm/cool variation keeping daisy whites & purple lupines bright
+          const tone = 0.92 + ((idx * 13) % 7) * 0.02;
+          flowerInst.setColorAt(idx, col.setRGB(tone, tone, Math.min(1, tone * 1.03)));
         });
+        flowerInst.count = Math.floor(flowerPts.length * this.grassDensityScale);
+        flowerInst.visible = flowerInst.count > 0;
         flowerInst.instanceMatrix.needsUpdate = true;
         if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
         flowerInst.computeBoundingSphere();
+        this.flowerInstancedMeshes.add(flowerInst);
         group.add(flowerInst);
       }
     }

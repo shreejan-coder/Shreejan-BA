@@ -1,4 +1,4 @@
-import { Camera, Clock, Maximize2, Minimize2, Moon, Play, RotateCcw, Sun, Sunrise, Sunset, Volume2, VolumeX } from 'lucide-react';
+import { Camera, Clock, Maximize2, Minimize2, Moon, Play, RotateCcw, Settings, Sun, Sunrise, Sunset, Volume2, VolumeX } from 'lucide-react';
 import { TIME_OF_DAY_OPTIONS } from '../game/career';
 import type { CameraViewId, CareerState, TimeOfDayId } from '../game/types';
 
@@ -24,6 +24,7 @@ interface PauseModalProps {
   onChangeVolume: (vol: number) => void;
   onSelectTimeOfDay: (timeOfDay: TimeOfDayId) => void;
   onSelectCameraMode: (cameraMode: CameraViewId) => void;
+  onOpenSettings?: () => void;
 }
 
 export function PauseModal({
@@ -42,6 +43,7 @@ export function PauseModal({
   onChangeVolume,
   onSelectTimeOfDay,
   onSelectCameraMode,
+  onOpenSettings,
 }: PauseModalProps) {
   return (
     <div
@@ -144,7 +146,7 @@ export function PauseModal({
                       data-testid={`pause-btn-time-${tod.id}`}
                       aria-pressed={active}
                       onClick={() => onSelectTimeOfDay(tod.id)}
-                      className={`flex-1 min-w-[82px] [@media(max-height:540px)]:min-w-[68px] min-h-[34px] [@media(max-height:540px)]:min-h-[30px] inline-flex items-center justify-center gap-1 rounded border py-1 px-2 text-[11px] [@media(max-height:540px)]:text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`grow shrink-0 basis-auto min-h-[34px] [@media(max-height:540px)]:min-h-[30px] inline-flex items-center justify-center gap-1 rounded border py-1 px-2 text-[11px] [@media(max-height:540px)]:text-[10px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                         active
                           ? tod.id === 'auto'
                             ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
@@ -225,6 +227,18 @@ export function PauseModal({
                   <Maximize2 className="w-4 h-4 shrink-0" />
                 )}
                 <span>{fullscreenActive ? 'Exit Fullscreen' : 'Fullscreen'}</span>
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                data-allow-longpress="true"
+                data-testid="pause-btn-settings"
+                onClick={onOpenSettings}
+                className="w-full min-h-[42px] [@media(max-height:540px)]:min-h-[34px] inline-flex items-center justify-center gap-2 rounded-md border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-100 font-semibold text-xs sm:text-sm [@media(max-height:540px)]:text-xs py-2 [@media(max-height:540px)]:py-1.5 cursor-pointer"
+              >
+                <Settings className="w-4 h-4 text-amber-300" />
+                Graphics & Controls
               </button>
             )}
             <button

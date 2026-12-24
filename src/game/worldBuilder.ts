@@ -39,6 +39,7 @@ import {
   SURFACE_BLEND_SPAN_M,
   SURFACE_BLEND_STEPS,
 } from './surfaceBlend';
+import { createAtmosphericSkyMaterial, type SkyShaderUniforms } from './skyShader';
 import type { CareerState, EventId, TrackData, TrackSample } from './types';
 
 export interface SkyAnimationOptions {
@@ -55,6 +56,11 @@ export interface SkyAnimationOptions {
   moonOpacity?: number;
   starOpacity?: number;
   streetLightLevel?: number;
+  skyTopColor?: THREE.Color;
+  skyMidColor?: THREE.Color;
+  skyHorizonColor?: THREE.Color;
+  sunGlow?: number;
+  cloudOpacity?: number;
 }
 
 export interface BuiltWorld {
@@ -62,6 +68,7 @@ export interface BuiltWorld {
   chunkManager: ChunkManager;
   terrainColliderHeightAt: (x: number, z: number) => number;
   setActiveStageGates: (eventId: EventId | null) => void;
+  setRoadWeatherVisuals: (weather: 'clear' | 'rain' | 'mist' | 'snow') => void;
   updateAnimatedProps: (
     elapsedSec: number,
     focusX?: number,
@@ -99,33 +106,100 @@ export function buildHighlandsWorld(
 
   const allSegments = getAllSegments();
 
-  // 1. Continuous Road Ribbons & Gravel/Mud Shoulders across all 5 connected segments (matte Lambert shading: zero road reflections)
+  // 1. Continuous Road Ribbons & Gravel/Mud Shoulders across all 5 connected segments
+  // Upgraded to balanced PBR MeshStandardMaterial: matte dry asphalt, reflective puddle wet tarmac, gritty gravel normal relief
   const roadMaterials: Record<
     'dry_pavement' | 'wet_pavement' | 'gravel' | 'mustang_gravel' | 'bridge',
-    THREE.MeshLambertMaterial
+    THREE.MeshStandardMaterial
   > = {
-    dry_pavement: new THREE.MeshLambertMaterial({
+    dry_pavement: new THREE.MeshStandardMaterial({
       map: textures.dryPavement,
+      normalMap: textures.dryPavementNormal,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: textures.dryPavementRoughness,
+      roughness: 0.92,
+      metalness: 0.02,
       color: 0xffffff,
     }),
-    wet_pavement: new THREE.MeshLambertMaterial({
+    wet_pavement: new THREE.MeshStandardMaterial({
       map: textures.wetPavement,
+      normalMap: textures.wetPavementNormal,
+      normalScale: new THREE.Vector2(0.14, 0.14),
+      roughnessMap: textures.wetPavementRoughness,
+      roughness: 0.78,
+      metalness: 0.1,
+      envMapIntensity: 1.15,
       color: 0xffffff,
     }),
-    gravel: new THREE.MeshLambertMaterial({
+    gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
+      normalMap: textures.gravelNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: textures.gravelRoughness,
+      roughness: 0.97,
+      metalness: 0.0,
       color: 0xffffff,
     }),
-    mustang_gravel: new THREE.MeshLambertMaterial({
+    mustang_gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
+      normalMap: textures.gravelNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: textures.gravelRoughness,
+      roughness: 0.97,
+      metalness: 0.0,
       color: 0xebd9be,
     }),
-    bridge: new THREE.MeshLambertMaterial({
+    bridge: new THREE.MeshStandardMaterial({
       map: textures.bridgeDeck,
+      roughness: 0.74,
+      metalness: 0.25,
       color: 0xffffff,
     }),
   };
   Object.values(roadMaterials).forEach((m) => disposables.push(m));
+
+  const setRoadWeatherVisuals = (weather: 'clear' | 'rain' | 'mist' | 'snow') => {
+    const dry = roadMaterials.dry_pavement;
+    const wet = roadMaterials.wet_pavement;
+    if (weather === 'snow') {
+      dry.map = textures.snowPavement;
+      dry.roughness = 0.86;
+      dry.metalness = 0.04;
+      dry.envMapIntensity = 0.8;
+      wet.map = textures.snowPavement;
+      wet.roughness = 0.62;
+      wet.metalness = 0.08;
+      wet.envMapIntensity = 1.0;
+    } else if (weather === 'rain') {
+      dry.map = textures.wetPavement;
+      dry.normalMap = textures.wetPavementNormal;
+      dry.normalScale.set(0.14, 0.14);
+      dry.roughnessMap = textures.wetPavementRoughness;
+      dry.roughness = 0.76;
+      dry.metalness = 0.1;
+      dry.envMapIntensity = 1.15;
+      wet.map = textures.wetPavement;
+      wet.normalScale.set(0.14, 0.14);
+      wet.roughness = 0.68;
+      wet.metalness = 0.12;
+      wet.envMapIntensity = 1.25;
+    } else {
+      dry.map = textures.dryPavement;
+      dry.normalMap = textures.dryPavementNormal;
+      dry.normalScale.set(0.45, 0.45);
+      dry.roughnessMap = textures.dryPavementRoughness;
+      dry.roughness = 0.92;
+      dry.metalness = 0.02;
+      dry.envMapIntensity = 0.7;
+      wet.map = textures.wetPavement;
+      wet.normalScale.set(0.14, 0.14);
+      wet.roughness = weather === 'mist' ? 0.72 : 0.78;
+      wet.metalness = 0.1;
+      wet.envMapIntensity = weather === 'mist' ? 1.2 : 1.1;
+    }
+    dry.needsUpdate = true;
+    wet.needsUpdate = true;
+  };
 
   const roadBuckets: Record<
     keyof typeof roadMaterials,
@@ -304,8 +378,8 @@ export function buildHighlandsWorld(
       return seg.theme === 'mustang_valley' ? 'mustang_gravel' : 'gravel';
     };
 
-    const transMaterials = new Map<keyof typeof roadMaterials, THREE.MeshLambertMaterial>();
-    const getTransMat = (key: keyof typeof roadMaterials): THREE.MeshLambertMaterial => {
+    const transMaterials = new Map<keyof typeof roadMaterials, THREE.MeshStandardMaterial>();
+    const getTransMat = (key: keyof typeof roadMaterials): THREE.MeshStandardMaterial => {
       let m = transMaterials.get(key);
       if (!m) {
         const base = roadMaterials[key];
@@ -915,16 +989,10 @@ export function buildHighlandsWorld(
     }
   }
 
-  // 5b. Moving Himalayan Sky Dome, Sun Disc & Halo, and Stylized Drifting 3D Clouds
-  const skyDomeGeo = new THREE.SphereGeometry(5200, 28, 16);
-  const skyDomeMat = new THREE.MeshBasicMaterial({
-    map: textures.skyCloudLayer,
-    color: 0xffffff,
-    side: THREE.BackSide,
-    depthTest: false,
-    depthWrite: false,
-    fog: false,
-  });
+  // 5b. Cinematic 3-Stop Atmospheric GLSL Sky Dome, Sun Disc & Halo, and Stylized Drifting 3D Clouds
+  const skyDomeGeo = new THREE.SphereGeometry(5200, 32, 20);
+  const skyDomeMat = createAtmosphericSkyMaterial(textures.skyCloudLayer);
+  const skyUniforms = skyDomeMat.uniforms as SkyShaderUniforms;
   disposables.push(skyDomeGeo, skyDomeMat);
   const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
   skyDome.name = 'Dynamic_SkyDome';
@@ -978,9 +1046,10 @@ export function buildHighlandsWorld(
   const moonDiscMesh = new THREE.Mesh(moonDiscGeo, moonDiscMat);
   moonGroup.add(moonDiscMesh);
 
-  const moonInnerGlowGeo = new THREE.CircleGeometry(305, 28);
+  const moonInnerGlowGeo = new THREE.PlaneGeometry(760, 760);
   const moonInnerGlowMat = new THREE.MeshBasicMaterial({
-    color: 0xbfdbfe,
+    map: textures.streetLightPool,
+    color: 0xcbe2ff,
     transparent: true,
     opacity: 0,
     blending: THREE.AdditiveBlending,
@@ -991,8 +1060,9 @@ export function buildHighlandsWorld(
   moonInnerGlow.position.z = -10;
   moonGroup.add(moonInnerGlow);
 
-  const moonOuterGlowGeo = new THREE.CircleGeometry(470, 28);
+  const moonOuterGlowGeo = new THREE.PlaneGeometry(1260, 1260);
   const moonOuterGlowMat = new THREE.MeshBasicMaterial({
+    map: textures.streetLightPool,
     color: 0x60a5fa,
     transparent: true,
     opacity: 0,
@@ -1371,17 +1441,38 @@ export function buildHighlandsWorld(
     focusZ = 0,
     options?: SkyAnimationOptions
   ) => {
-    // Move sky dome & drift sky clouds noticeably across the sky
+    // Move atmospheric sky dome & animate stylized shader clouds + wind sway
     skyDome.position.set(focusX, 0, focusZ);
-    skyDome.rotation.y = elapsedSec * 0.008;
-    textures.skyCloudLayer.offset.x = (elapsedSec * 0.011) % 1;
-    if (options?.skyTintColor) {
-      skyDomeMat.color.copy(options.skyTintColor);
+    skyUniforms.uCloudOffset.value = (elapsedSec * 0.0085) % 1;
+    if (options?.skyTopColor) {
+      skyUniforms.uTopColor.value.copy(options.skyTopColor);
     }
+    if (options?.skyMidColor) {
+      skyUniforms.uMidColor.value.copy(options.skyMidColor);
+    }
+    if (options?.skyHorizonColor) {
+      skyUniforms.uHorizonColor.value.copy(options.skyHorizonColor);
+    } else if (options?.skyTintColor) {
+      skyUniforms.uHorizonColor.value.copy(options.skyTintColor);
+    }
+    if (options?.sunCoreColor) {
+      skyUniforms.uSunColor.value.copy(options.sunCoreColor);
+    }
+    if (options?.cloudDiffuseColor) {
+      skyUniforms.uCloudColor.value.copy(options.cloudDiffuseColor);
+    }
+    if (typeof options?.sunGlow === 'number') {
+      skyUniforms.uSunGlow.value = options.sunGlow;
+    }
+    if (typeof options?.cloudOpacity === 'number') {
+      skyUniforms.uCloudOpacity.value = options.cloudOpacity;
+    }
+    chunkManager.setWindTime(elapsedSec);
 
     // Update visible sun disc & sunset/morning atmospheric halo
     if (options?.sunDirection) {
       _sunDirNorm.copy(options.sunDirection).normalize();
+      skyUniforms.uSunDir.value.copy(_sunDirNorm);
     }
     const sunOpacity = options?.sunOpacity ?? 1;
     sunGroup.visible = sunOpacity > 0.02;
@@ -1533,6 +1624,7 @@ export function buildHighlandsWorld(
     chunkManager,
     terrainColliderHeightAt: terrainHeightAt,
     setActiveStageGates,
+    setRoadWeatherVisuals,
     updateAnimatedProps,
     dispose: () => {
       chunkManager.dispose();

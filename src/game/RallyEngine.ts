@@ -13,6 +13,16 @@ import {
 import { assignBotCarModels, GLB_CAR_SPEC_BY_ID } from './glbCarCatalog';
 import { GlbCarLibrary } from './glbCarLoader';
 import {
+  getDustEmitScale,
+  getEnvIntensityMultiplier,
+  getTargetFrameIntervalMs,
+  getWeatherParticleLimit,
+  loadGraphicsSettings,
+  probeHardwareCapabilities,
+  stepAdaptiveScale,
+  type GraphicsSettings,
+} from './graphicsSettings';
+import {
   computeRenderResolution,
   detectDeviceCapabilities,
   hasRenderResolutionChanged,
@@ -20,6 +30,7 @@ import {
   type AppliedRendererMetrics,
   type MergedTouchInputs,
 } from './inputMode';
+import { CinematicPostProcessor, type PostProcessConfig } from './postProcessing';
 import {
   getMultiplayerGridSlot,
   interpolateTelemetrySample,
@@ -104,6 +115,7 @@ import type {
   GlbCarLoadInfo,
   HudSnapshot,
   InputState,
+  LocalWeatherPreview,
   PerfStats,
 } from './types';
 import { buildHighlandsWorld, type BuiltWorld } from './worldBuilder';
@@ -119,6 +131,8 @@ interface DustParticle {
   age: number;
   maxAge: number;
   size: number;
+  rot: number;
+  spin: number;
 }
 
 interface CarRenderPose {
@@ -291,6 +305,13 @@ const _cloudDiff = new THREE.Color();
 const _cloudEmiss = new THREE.Color();
 const _sunCore = new THREE.Color();
 const _sunHalo = new THREE.Color();
+const _skyTopC = new THREE.Color();
+const _skyMidC = new THREE.Color();
+const _skyHorizonC = new THREE.Color();
+const _particleColor = new THREE.Color();
+const _trackColor = new THREE.Color();
+const _quatZ = new THREE.Quaternion();
+const _zAxis = new THREE.Vector3(0, 0, 1);
 
 function detectSoftwareGl(): boolean {
   try {
@@ -318,9 +339,12 @@ export class RallyEngine {
 
   private isSoftwareGl: boolean;
   private isMobilePerf: boolean;
+  private graphicsSettings: GraphicsSettings;
+  private postProcessor: CinematicPostProcessor;
   private frameId = 0;
   private disposed = false;
   private lastTimestamp = 0;
+  private lastRenderTickMs = 0;
   private accumulator = 0;
   private hudTimer = 0;
 
@@ -330,6 +354,18 @@ export class RallyEngine {
   private streetPointLights: THREE.PointLight[] = [];
   private headlightSpot: THREE.SpotLight;
   private headlightFill: THREE.PointLight;
+  private headlightConeMesh: THREE.Mesh;
+  private headlightConeMat: THREE.MeshBasicMaterial;
+  private rainLines: THREE.LineSegments;
+  private rainPosAttr: THREE.BufferAttribute;
+  private rainOffsets: Float32Array;
+  private snowPoints: THREE.Points;
+  private snowPosAttr: THREE.BufferAttribute;
+  private snowOffsets: Float32Array;
+  private weatherMaxRain = 900;
+  private weatherMaxSnow = 600;
+  private weatherOverride: LocalWeatherPreview | null = null;
+  private activeWeatherApplied: LocalWeatherPreview = 'clear';
   private autoCycleElapsedSec = 0;
   private lastFixedTimePhase: FixedTimeOfDayId = 'morning';
   private world: BuiltWorld | null = null;
@@ -396,6 +432,7 @@ export class RallyEngine {
     nitro: false,
     steerAmount: undefined,
   };
+  private touchSteeringSensitivity = 1.0;
   private touchNitroPressed = false;
   private activeBrakeInput = false;
   private nitroController: NitroControllerState = createNitroControllerState();
@@ -443,6 +480,8 @@ export class RallyEngine {
   private smoothedFrameMs = 16.6;
   private slowFrameSeconds = 0;
   private adaptiveQualityScale = 1.0;
+  private adaptiveLowTimer = 0;
+  private adaptiveHighTimer = 0;
   private adaptiveLowQuality = false;
   private streetLightBestIdx = new Int32Array(5);
   private streetLightBestDist = new Float32Array(5);
@@ -455,14 +494,14 @@ export class RallyEngine {
     triangles: 0,
   };
 
-  // Pooled gravel dust InstancedMesh
+  // Pooled billboard smoke/dust/spray InstancedMesh
   private dustPool: DustParticle[] = [];
   private dustCursor = 0;
   private dustMesh: THREE.InstancedMesh;
   private dustEmitTimer = 0;
 
-  // Paired tire tracks InstancedMesh ring buffer
-  private trackMarkCount = 240;
+  // Paired tire tracks InstancedMesh ring buffer (allocated at max 480; count scaled by graphics preset)
+  private trackMarkCount = 480;
   private trackMarkCursor = 0;
   private trackMarkMesh: THREE.InstancedMesh;
   private trackEmitDist = 0;
@@ -497,12 +536,18 @@ export class RallyEngine {
 
     this.isSoftwareGl = detectSoftwareGl();
     this.isMobilePerf = shouldUseMobilePerformanceProfile(detectDeviceCapabilities());
+    this.graphicsSettings = loadGraphicsSettings(
+      probeHardwareCapabilities(this.isSoftwareGl)
+    );
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isMobilePerf,
+      antialias:
+        !this.isSoftwareGl &&
+        !this.isMobilePerf &&
+        this.graphicsSettings.antialias,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: this.isSoftwareGl,
     });
@@ -510,7 +555,6 @@ export class RallyEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.style.display = 'block';
-    this.applyRendererResolution(width, height);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
@@ -525,6 +569,14 @@ export class RallyEngine {
       0.65,
       6400
     );
+
+    this.postProcessor = new CinematicPostProcessor(
+      this.renderer,
+      this.scene,
+      this.camera,
+      this.isSoftwareGl
+    );
+    this.applyRendererResolution(width, height);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -542,8 +594,9 @@ export class RallyEngine {
     this.sunLight = new THREE.DirectionalLight(0xffdca8, 2.3);
     this.sunLight.position.set(152, 46, -54);
     this.sunLight.castShadow = false;
-    const shadowSize = this.isSoftwareGl || this.isMobilePerf ? 1024 : 2048;
-    const d = this.isMobilePerf ? 22 : 28;
+    const maxSafeShadow = this.isSoftwareGl ? 1024 : this.isMobilePerf ? 1024 : 4096;
+    const shadowSize = Math.min(maxSafeShadow, this.graphicsSettings.shadowResolution);
+    const d = Math.max(16, Math.min(56, this.graphicsSettings.shadowDistance));
     this.shadowTexelWorld = (d * 2) / shadowSize;
     this.sunLight.shadow.mapSize.width = shadowSize;
     this.sunLight.shadow.mapSize.height = shadowSize;
@@ -555,7 +608,7 @@ export class RallyEngine {
     this.sunLight.shadow.camera.far = 340;
     this.sunLight.shadow.bias = -0.00025;
     this.sunLight.shadow.normalBias = 0.012;
-    this.sunLight.shadow.radius = 1.25;
+    this.sunLight.shadow.radius = 1.35;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -573,25 +626,100 @@ export class RallyEngine {
     }
 
     // Player car forward night headlight beam & bumper spill
-    this.headlightSpot = new THREE.SpotLight(0xfff4d6, 0, 86, Math.PI * 0.25, 0.52, 1.25);
+    this.headlightSpot = new THREE.SpotLight(0xfff4d6, 0, 92, Math.PI * 0.28, 0.56, 1.15);
     this.scene.add(this.headlightSpot);
     this.scene.add(this.headlightSpot.target);
 
-    this.headlightFill = new THREE.PointLight(0xffe8bd, 0, 18, 1.45);
+    this.headlightFill = new THREE.PointLight(0xffe8bd, 0, 22, 1.4);
     this.scene.add(this.headlightFill);
 
-    // Pooled dust InstancedMesh
-    const dustGeo = new THREE.DodecahedronGeometry(0.32, 0);
-    const dustMat = new THREE.MeshStandardMaterial({
-      color: 0xd9c3a3,
-      roughness: 0.96,
+    // Feathered additive ground headlight cone decal (works reliably even on mobile & software GL)
+    const coneGeo = new THREE.PlaneGeometry(18, 42);
+    coneGeo.rotateX(-Math.PI / 2);
+    coneGeo.translate(0, 0, -21);
+    this.headlightConeMat = new THREE.MeshBasicMaterial({
+      map: this.textures.headlightPool,
+      color: 0xffebb8,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.headlightConeMesh = new THREE.Mesh(coneGeo, this.headlightConeMat);
+    this.headlightConeMesh.visible = false;
+    this.headlightConeMesh.renderOrder = 3;
+    this.headlightConeMesh.frustumCulled = false;
+    this.scene.add(this.headlightConeMesh);
+
+    // Camera-anchored Rain streak LineSegments
+    const rainVerts = new Float32Array(this.weatherMaxRain * 6);
+    this.rainOffsets = new Float32Array(this.weatherMaxRain * 3);
+    for (let i = 0; i < this.weatherMaxRain; i++) {
+      this.rainOffsets[i * 3] = (Math.random() - 0.5) * 44;
+      this.rainOffsets[i * 3 + 1] = Math.random() * 24;
+      this.rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * 44;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    this.rainPosAttr = new THREE.BufferAttribute(rainVerts, 3);
+    this.rainPosAttr.setUsage(THREE.DynamicDrawUsage);
+    rainGeo.setAttribute('position', this.rainPosAttr);
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xd0e6fa,
+      transparent: true,
+      opacity: 0.34,
       depthWrite: false,
     });
-    const dustCapacity = 140;
+    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines.visible = false;
+    this.rainLines.frustumCulled = false;
+    this.rainLines.renderOrder = 6;
+    this.scene.add(this.rainLines);
+
+    // Camera-anchored Snow flake Points
+    const snowVerts = new Float32Array(this.weatherMaxSnow * 3);
+    this.snowOffsets = new Float32Array(this.weatherMaxSnow * 3);
+    for (let i = 0; i < this.weatherMaxSnow; i++) {
+      this.snowOffsets[i * 3] = (Math.random() - 0.5) * 48;
+      this.snowOffsets[i * 3 + 1] = Math.random() * 22;
+      this.snowOffsets[i * 3 + 2] = (Math.random() - 0.5) * 48;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    this.snowPosAttr = new THREE.BufferAttribute(snowVerts, 3);
+    this.snowPosAttr.setUsage(THREE.DynamicDrawUsage);
+    snowGeo.setAttribute('position', this.snowPosAttr);
+    const snowMat = new THREE.PointsMaterial({
+      map: this.textures.smokePuff,
+      color: 0xf4f9ff,
+      size: 0.38,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.snowPoints = new THREE.Points(snowGeo, snowMat);
+    this.snowPoints.visible = false;
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.renderOrder = 6;
+    this.scene.add(this.snowPoints);
+
+    // Pooled soft billboard smoke/dust/spray InstancedMesh
+    const dustGeo = new THREE.PlaneGeometry(1.0, 1.0);
+    const dustMat = new THREE.MeshBasicMaterial({
+      map: this.textures.smokePuff,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const dustCapacity = 160;
     this.dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, dustCapacity);
     this.dustMesh.frustumCulled = false;
+    this.dustMesh.renderOrder = 4;
+    _particleColor.setHex(0xd9c3a3);
     for (let i = 0; i < dustCapacity; i++) {
       this.dustPool.push({
         active: false,
@@ -604,21 +732,28 @@ export class RallyEngine {
         age: 0,
         maxAge: 0.6,
         size: 1,
+        rot: 0,
+        spin: 0,
       });
       _dummy.position.set(0, -999, 0);
       _dummy.scale.setScalar(0.001);
       _dummy.updateMatrix();
       this.dustMesh.setMatrixAt(i, _dummy.matrix);
+      this.dustMesh.setColorAt(i, _particleColor);
+    }
+    if (this.dustMesh.instanceColor) {
+      this.dustMesh.instanceColor.needsUpdate = true;
     }
     this.scene.add(this.dustMesh);
 
-    // Paired tire tracks InstancedMesh
-    const trackGeo = new THREE.PlaneGeometry(0.34, 1.05);
+    // Paired tire tracks InstancedMesh (supports surface-tinted marks & dynamic limit)
+    const trackGeo = new THREE.PlaneGeometry(0.36, 1.08);
     trackGeo.rotateX(-Math.PI / 2);
     const trackMat = new THREE.MeshBasicMaterial({
       map: this.textures.tireTrack,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.58,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -631,6 +766,17 @@ export class RallyEngine {
     );
     this.trackMarkMesh.frustumCulled = false;
     this.trackMarkMesh.renderOrder = 2;
+    this.trackMarkMesh.count = Math.min(
+      this.trackMarkCount,
+      this.graphicsSettings.tireMarkLimit
+    );
+    _trackColor.setHex(0x1f2226);
+    for (let i = 0; i < this.trackMarkCount; i++) {
+      this.trackMarkMesh.setColorAt(i, _trackColor);
+    }
+    if (this.trackMarkMesh.instanceColor) {
+      this.trackMarkMesh.instanceColor.needsUpdate = true;
+    }
     this.resetTireTracks();
     this.scene.add(this.trackMarkMesh);
 
@@ -639,7 +785,11 @@ export class RallyEngine {
       this.textures,
       this.career,
       this.isSoftwareGl,
-      this.isMobilePerf
+      this.isMobilePerf || this.graphicsSettings.treeQuality === 'low'
+    );
+    this.world.chunkManager.setGrassDensityScale(this.graphicsSettings.grassDensity);
+    this.world.chunkManager.setRenderDistanceScale(
+      this.graphicsSettings.renderDistanceScale
     );
     this.scene.add(this.world.root);
     this.showroom = buildShowroomWorld(
@@ -701,7 +851,7 @@ export class RallyEngine {
 
     this.lastTimestamp = performance.now();
     this.updateWorkshopShowcaseCamera(0.016);
-    this.renderer.render(this.scene, this.camera);
+    this.renderSceneFrame();
     this.updatePerfStats(16.6);
     this.scheduleNextTick();
   }
@@ -1035,9 +1185,55 @@ export class RallyEngine {
       );
     }
     this.attachNitroFlamesToRig(this.carRig);
+    this.applyVehicleMaterialQualityToRig(this.carRig);
     this.scene.add(this.carRig.group);
     this.syncCarTransform();
     this.syncCarDomDataset();
+  }
+
+  private applyVehicleMaterialQualityToRig(rig: typeof this.carRig): void {
+    if (!rig) return;
+    const tier = this.graphicsSettings.vehicleMaterialQuality;
+    const envMult = getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
+    rig.bodyGroup.traverse((obj: THREE.Object3D) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!(m instanceof THREE.MeshStandardMaterial)) continue;
+        // Skip glowing emissive lamps / plates / brake glass
+        if (m.emissiveIntensity > 0.35 || rig.brakeLightMats?.includes(m)) continue;
+        if (m.userData.baseRoughness === undefined) {
+          m.userData.baseRoughness = m.roughness;
+          m.userData.baseMetalness = m.metalness;
+        }
+        const baseR = Number(m.userData.baseRoughness);
+        const baseM = Number(m.userData.baseMetalness);
+        if (tier === 'standard') {
+          m.roughness = Math.min(0.95, Math.max(baseR, 0.58));
+          m.metalness = Math.min(0.18, baseM * 0.4);
+          m.envMapIntensity = 0.28 * envMult;
+        } else if (tier === 'pbr') {
+          m.roughness = baseR;
+          m.metalness = baseM;
+          m.envMapIntensity = 0.85 * envMult;
+        } else {
+          // High-gloss clearcoat sheen look for painted bodywork without expensive material reallocation
+          m.roughness = Math.max(0.12, baseR * 0.55);
+          m.metalness = Math.min(0.82, Math.max(baseM, 0.32));
+          m.envMapIntensity = 1.35 * envMult;
+        }
+        m.needsUpdate = true;
+      }
+    });
+    const shadowMat = rig.shadowDisc?.material as THREE.MeshBasicMaterial | undefined;
+    if (shadowMat) {
+      shadowMat.opacity =
+        this.graphicsSettings.shadowQuality === 'contact'
+          ? 0.96
+          : this.graphicsSettings.shadowQuality === 'off'
+            ? 0.72
+            : 0.88;
+    }
   }
 
   private rebuildCarMesh(): void {
@@ -1121,19 +1317,155 @@ export class RallyEngine {
     this.syncCarTransform();
   }
 
+  public getGraphicsSettings(): GraphicsSettings {
+    return { ...this.graphicsSettings };
+  }
+
+  public applyGraphicsSettings(next: GraphicsSettings): void {
+    this.graphicsSettings = { ...next };
+    this.adaptiveQualityScale = 1.0;
+    this.adaptiveLowTimer = 0;
+    this.adaptiveHighTimer = 0;
+    this.adaptiveLowQuality = next.treeQuality === 'low';
+
+    const maxSafeShadow = this.isSoftwareGl ? 1024 : this.isMobilePerf ? 1024 : 4096;
+    const shadowSize = Math.min(maxSafeShadow, next.shadowResolution);
+    const d = Math.max(16, Math.min(56, next.shadowDistance));
+    this.shadowTexelWorld = (d * 2) / shadowSize;
+    const useShadows =
+      this.screen !== 'title' &&
+      next.shadowQuality !== 'off' &&
+      next.shadowQuality !== 'contact';
+    this.renderer.shadowMap.enabled =
+      next.shadowQuality !== 'off' && next.shadowQuality !== 'contact';
+    this.sunLight.castShadow = useShadows;
+    if (
+      this.sunLight.shadow.mapSize.width !== shadowSize ||
+      this.sunLight.shadow.mapSize.height !== shadowSize
+    ) {
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+      this.sunLight.shadow.mapSize.width = shadowSize;
+      this.sunLight.shadow.mapSize.height = shadowSize;
+    }
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.sunLight.shadow.radius =
+      next.shadowQuality === 'ultra' ? 2.0 : next.shadowQuality === 'high' ? 1.5 : 1.0;
+
+    if (this.world) {
+      this.world.chunkManager.setLowQuality(next.treeQuality === 'low');
+      this.world.chunkManager.setGrassDensityScale(next.grassDensity);
+      this.world.chunkManager.setRenderDistanceScale(next.renderDistanceScale);
+    }
+
+    const trackLimit = Math.max(40, Math.min(this.trackMarkCount, next.tireMarkLimit));
+    this.trackMarkMesh.count = trackLimit;
+    if (this.trackMarkCursor >= trackLimit) {
+      this.trackMarkCursor = 0;
+    }
+
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    if (w > 0 && h > 0) {
+      this.lastAppliedRenderMetrics = null;
+      this.applyRendererResolution(w, h);
+    }
+
+    this.applyVehicleMaterialQualityToRig(this.carRig);
+
+    const lighting = this.getLighting();
+    this.updateRegionalAtmosphere(lighting);
+    this.updateSunFollow(lighting);
+    this.updateDynamicStreetAndHeadlights(this.car, lighting);
+    this.renderSceneFrame(lighting);
+  }
+
+  public getEffectiveWeather(): LocalWeatherPreview {
+    if (this.multiplayerActive) {
+      return this.mpWeather;
+    }
+    return this.weatherOverride ?? 'clear';
+  }
+
+  public setWeatherOverride(weather: LocalWeatherPreview | null): void {
+    this.weatherOverride = weather;
+    const effective = this.getEffectiveWeather();
+    this.syncWeatherVisuals(effective);
+    const lighting = this.getLighting();
+    this.updateRegionalAtmosphere(lighting);
+    this.updateSunFollow(lighting);
+    this.updateDynamicStreetAndHeadlights(this.car, lighting);
+  }
+
+  private syncWeatherVisuals(weather: LocalWeatherPreview): void {
+    if (this.activeWeatherApplied === weather) return;
+    this.activeWeatherApplied = weather;
+    this.world?.setRoadWeatherVisuals(weather);
+    this.rainLines.visible = this.screen !== 'title' && weather === 'rain';
+    this.snowPoints.visible = this.screen !== 'title' && weather === 'snow';
+  }
+
   private getLighting(): EvaluatedTimeLighting {
     const activeTime =
       this.multiplayerActive && this.mpOverrideTimeOfDay
         ? this.mpOverrideTimeOfDay
         : this.career.timeOfDay;
     const base = evaluateTimeLighting(activeTime, this.autoCycleElapsedSec);
-    if (this.multiplayerActive && this.mpWeather === 'mist') {
-      return { ...base, fogDensityScale: base.fogDensityScale * 1.45 };
+    const weather = this.getEffectiveWeather();
+    if (weather === 'mist') {
+      return {
+        ...base,
+        fogDensityScale: base.fogDensityScale * (this.graphicsSettings.fogQuality === 'high' ? 1.55 : 1.35),
+        bloomStrength: base.bloomStrength * 0.85,
+      };
     }
-    if (this.multiplayerActive && this.mpWeather === 'rain') {
-      return { ...base, fogDensityScale: base.fogDensityScale * 1.3 };
+    if (weather === 'rain') {
+      return {
+        ...base,
+        fogDensityScale: base.fogDensityScale * 1.42,
+        sunIntensity: base.sunIntensity * 0.62,
+        exposure: base.exposure * 0.94,
+        gradeWarmth: base.gradeWarmth - 0.1,
+        bloomStrength: base.bloomStrength * 1.15,
+      };
+    }
+    if (weather === 'snow') {
+      return {
+        ...base,
+        fogDensityScale: base.fogDensityScale * 1.5,
+        hemiSky: 0xcfe2f5,
+        sunIntensity: base.sunIntensity * 0.72,
+        gradeWarmth: base.gradeWarmth - 0.14,
+      };
     }
     return base;
+  }
+
+  private renderSceneFrame(lighting?: EvaluatedTimeLighting): void {
+    const l = lighting ?? this.getLighting();
+    const speedFrac = Math.min(1, this.car.speed / RALLY_TUNING.maxForwardSpeed);
+    const nitroBoost = this.car.nitroActive ? 0.45 + this.car.nitroStage * 0.18 : 0;
+    const motionBlurStrength =
+      this.screen === 'playing' && this.graphicsSettings.motionBlur
+        ? Math.min(1.0, Math.max(0, (speedFrac - 0.45) * 0.5 + nitroBoost))
+        : 0;
+    const cfg: PostProcessConfig = {
+      bloom: this.graphicsSettings.bloom && this.screen !== 'title',
+      colorGrading: this.graphicsSettings.colorGrading,
+      vignette: this.graphicsSettings.vignette && this.screen !== 'title',
+      motionBlur: this.graphicsSettings.motionBlur && motionBlurStrength > 0.01,
+      bloomStrength: Math.min(0.45, l.bloomStrength + (this.car.nitroActive ? 0.08 : 0)),
+      saturation: this.getEffectiveWeather() === 'rain' ? 0.96 : 1.09,
+      contrast: 1.06,
+      warmth: l.gradeWarmth,
+      vignetteIntensity: 0.24,
+      motionBlurStrength,
+    };
+    this.postProcessor.render(this.scene, this.camera, cfg);
   }
 
   public setAutoCyclePhaseSeconds(sec: number): void {
@@ -1194,7 +1526,8 @@ export class RallyEngine {
     this.rimLight.intensity = preset.rimIntensity;
 
     this.renderer.toneMappingExposure = preset.exposure;
-    this.scene.environmentIntensity = preset.envIntensity;
+    this.scene.environmentIntensity =
+      preset.envIntensity * getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
     this.showroom?.updateAtmosphere(preset);
   }
 
@@ -1240,7 +1573,11 @@ export class RallyEngine {
 
   private syncSceneModeVisibility(): void {
     const isTitle = this.screen === 'title';
-    this.sunLight.castShadow = !isTitle;
+    const allowShadows =
+      !isTitle &&
+      this.graphicsSettings.shadowQuality !== 'off' &&
+      this.graphicsSettings.shadowQuality !== 'contact';
+    this.sunLight.castShadow = allowShadows;
     if (this.showroom) {
       this.showroom.root.visible = isTitle;
     }
@@ -1249,6 +1586,10 @@ export class RallyEngine {
     }
     this.dustMesh.visible = !isTitle;
     this.trackMarkMesh.visible = !isTitle;
+    const weather = this.getEffectiveWeather();
+    this.rainLines.visible = !isTitle && weather === 'rain';
+    this.snowPoints.visible = !isTitle && weather === 'snow';
+    this.headlightConeMesh.visible = !isTitle && this.headlightConeMat.opacity > 0.01;
     for (let i = 0; i < this.nitroPickupMeshes.length; i++) {
       const p = this.nitroPickups[i];
       this.nitroPickupMeshes[i].visible = !isTitle && Boolean(p && !p.collected);
@@ -1278,6 +1619,19 @@ export class RallyEngine {
     _sunHalo.setHex(preset.sunHaloColor);
     _sunDirV3.set(preset.sunDir[0], preset.sunDir[1], preset.sunDir[2]);
     _moonDirV3.set(preset.moonDir[0], preset.moonDir[1], preset.moonDir[2]);
+    _skyTopC.setHex(preset.skyTopColor);
+    _skyMidC.setHex(preset.skyMidColor);
+    _skyHorizonC.setHex(preset.skyHorizonColor);
+    const weather = this.getEffectiveWeather();
+    if (weather === 'rain' || weather === 'mist') {
+      _skyTopC.lerp(_cA.setHex(0x4b5c6e), weather === 'rain' ? 0.58 : 0.42);
+      _skyMidC.lerp(_cA.setHex(0x7c8fa3), weather === 'rain' ? 0.6 : 0.46);
+      _skyHorizonC.lerp(_cA.setHex(0x9fb0c2), weather === 'rain' ? 0.62 : 0.5);
+    } else if (weather === 'snow') {
+      _skyTopC.lerp(_cA.setHex(0x889cb3), 0.45);
+      _skyMidC.lerp(_cA.setHex(0xbccadb), 0.5);
+      _skyHorizonC.lerp(_cA.setHex(0xdce6f2), 0.55);
+    }
 
     return {
       skyTintColor: _skyTint,
@@ -1288,11 +1642,21 @@ export class RallyEngine {
       sunCoreColor: _sunCore,
       sunHaloColor: _sunHalo,
       sunHaloOpacity: preset.sunHaloOpacity,
-      sunOpacity: preset.sunOpacity,
+      sunOpacity: weather === 'rain' ? preset.sunOpacity * 0.25 : preset.sunOpacity,
       moonDirection: _moonDirV3,
       moonOpacity: preset.moonOpacity,
-      starOpacity: preset.starOpacity,
+      starOpacity: weather === 'clear' ? preset.starOpacity : preset.starOpacity * 0.2,
       streetLightLevel: preset.streetLightLevel,
+      skyTopColor: _skyTopC,
+      skyMidColor: _skyMidC,
+      skyHorizonColor: _skyHorizonC,
+      sunGlow:
+        weather === 'rain'
+          ? 0.08
+          : weather === 'mist' || weather === 'snow'
+            ? 0.22
+            : Math.min(1.0, 0.35 + preset.sunHaloOpacity * 0.7),
+      cloudOpacity: weather === 'clear' ? 0.46 : 0.72,
     };
   }
 
@@ -2017,6 +2381,10 @@ export class RallyEngine {
     this.touchInputs = inputs;
   }
 
+  public setTouchSteeringSensitivity(sensitivity: number): void {
+    this.touchSteeringSensitivity = Math.max(0.5, Math.min(1.6, sensitivity));
+  }
+
   public getCarDebugState(): CarState {
     return { ...this.car };
   }
@@ -2168,26 +2536,34 @@ export class RallyEngine {
   private applyRendererResolution(width: number, height: number): void {
     const safeW = Math.max(1, Math.round(width));
     const safeH = Math.max(1, Math.round(height));
+    const combinedScale = Math.max(
+      0.5,
+      Math.min(1.25, this.graphicsSettings.resolutionScale * this.adaptiveQualityScale)
+    );
     const res = computeRenderResolution({
       cssWidth: safeW,
       cssHeight: safeH,
       devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
       isSoftwareGl: this.isSoftwareGl,
-      qualityScale: this.adaptiveQualityScale,
+      qualityScale: Math.min(1.0, combinedScale),
     });
+    const finalRatio = this.isSoftwareGl
+      ? res.pixelRatio
+      : Math.max(0.5, Math.min(this.graphicsSettings.maxDpr, res.pixelRatio * (combinedScale > 1 ? combinedScale : 1)));
     const nextMetrics: AppliedRendererMetrics = {
       cssWidth: safeW,
       cssHeight: safeH,
-      pixelRatio: res.pixelRatio,
+      pixelRatio: finalRatio,
     };
     if (!hasRenderResolutionChanged(this.lastAppliedRenderMetrics, nextMetrics)) {
       return;
     }
     this.lastAppliedRenderMetrics = nextMetrics;
-    this.renderer.setPixelRatio(res.pixelRatio);
+    this.renderer.setPixelRatio(finalRatio);
     this.renderer.setSize(safeW, safeH);
+    this.postProcessor?.setSize(safeW, safeH, finalRatio);
     if (this.scene && this.camera) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderSceneFrame();
     }
   }
 
@@ -2308,9 +2684,25 @@ export class RallyEngine {
       this.afterDraw(() => {
         if (!this.disposed) this.tick(performance.now());
       });
-    } else {
-      this.frameId = requestAnimationFrame((now) => this.tick(now));
+      return;
     }
+    const minIntervalMs = getTargetFrameIntervalMs(
+      this.graphicsSettings.fpsLimit,
+      this.graphicsSettings.batterySaver
+    );
+    if (minIntervalMs > 0) {
+      const elapsed = performance.now() - this.lastRenderTickMs;
+      const waitMs = Math.max(0, minIntervalMs - elapsed);
+      if (waitMs > 2) {
+        this.frameId = window.setTimeout(() => {
+          if (!this.disposed) {
+            this.frameId = requestAnimationFrame((now) => this.tick(now));
+          }
+        }, waitMs - 1);
+        return;
+      }
+    }
+    this.frameId = requestAnimationFrame((now) => this.tick(now));
   }
 
   private afterDraw(cb: () => void): void {
@@ -2349,10 +2741,44 @@ export class RallyEngine {
     this.perfStats.drawCalls = this.renderer.info.render.calls;
     this.perfStats.triangles = this.renderer.info.render.triangles;
     this.perfStats.loadedChunks = this.world?.chunkManager.getLoadedChunkCount() ?? 0;
+    this.perfStats.renderScale = Math.round(
+      this.graphicsSettings.resolutionScale * this.adaptiveQualityScale * 100
+    ) / 100;
+    this.perfStats.presetLabel = this.graphicsSettings.preset;
 
-    // Adaptive prop density scaling on slower mobile/hardware GPUs (never reallocates WebGL canvas mid-race)
+    // Adaptive quality scaling with hysteresis (only when autoOptimize is enabled & hardware GPU)
+    if (!this.isSoftwareGl && this.graphicsSettings.autoOptimize) {
+      const targetFps =
+        this.graphicsSettings.batterySaver
+          ? 30
+          : typeof this.graphicsSettings.fpsLimit === 'number'
+            ? this.graphicsSettings.fpsLimit
+            : this.isMobilePerf
+              ? 45
+              : 60;
+      const step = stepAdaptiveScale({
+        currentScale: this.adaptiveQualityScale,
+        avgFrameMs: this.smoothedFrameMs,
+        targetFps,
+        dtSec: rawFrameMs / 1000,
+        lowTimerSec: this.adaptiveLowTimer,
+        highTimerSec: this.adaptiveHighTimer,
+      });
+      this.adaptiveLowTimer = step.lowTimerSec;
+      this.adaptiveHighTimer = step.highTimerSec;
+      if (step.changed) {
+        this.adaptiveQualityScale = step.nextScale;
+        const w = this.container.clientWidth || window.innerWidth;
+        const h = this.container.clientHeight || window.innerHeight;
+        if (w > 0 && h > 0) {
+          this.applyRendererResolution(w, h);
+        }
+      }
+    }
+
+    // Legacy prop density fallback for severe sustained frame drops
     if (!this.isSoftwareGl) {
-      if (this.smoothedFrameMs > 28 && !this.adaptiveLowQuality) {
+      if (this.smoothedFrameMs > 30 && !this.adaptiveLowQuality) {
         this.slowFrameSeconds += rawFrameMs / 1000;
         if (this.slowFrameSeconds > 2.5) {
           this.slowFrameSeconds = 0;
@@ -2454,7 +2880,7 @@ export class RallyEngine {
               this.input.left || this.input.right
                 ? (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0)
                 : this.touchInputs.steerAmount !== undefined
-                  ? this.touchInputs.steerAmount
+                  ? Math.max(-1, Math.min(1, this.touchInputs.steerAmount * this.touchSteeringSensitivity))
                   : padSnap.connected
                     ? padSnap.steerAmount
                     : undefined,
@@ -2918,6 +3344,8 @@ export class RallyEngine {
         this.car.z,
         this.getSkyAnimationOptions(lighting)
       );
+      this.syncWeatherVisuals(this.getEffectiveWeather());
+      this.updateWeatherParticles(dt);
     } else if (this.screen === 'title') {
       this.audio.silence();
       this.titleOrbitAngle = (this.titleOrbitAngle + dt * 0.55) % (Math.PI * 2);
@@ -2935,13 +3363,14 @@ export class RallyEngine {
     } else {
       this.audio.silence();
       if (!this.isSoftwareGl) {
-        this.renderer.render(this.scene, this.camera);
+        this.renderSceneFrame();
       }
       this.scheduleNextTick();
       return;
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.lastRenderTickMs = now;
+    this.renderSceneFrame();
     this.updatePerfStats(rawMs);
     this.scheduleNextTick();
   }
@@ -3202,7 +3631,7 @@ export class RallyEngine {
     }
 
     if (headLvl > 0.02) {
-      this.headlightSpot.intensity = headLvl * 68;
+      this.headlightSpot.intensity = headLvl * 78;
       this.headlightSpot.position.set(p.x + fwdX * 1.9, p.y + 0.85, p.z + fwdZ * 1.9);
       this.headlightSpot.target.position.set(
         p.x + fwdX * 28,
@@ -3211,11 +3640,93 @@ export class RallyEngine {
       );
       this.headlightSpot.target.updateMatrixWorld();
 
-      this.headlightFill.intensity = headLvl * 7.5;
+      this.headlightFill.intensity = headLvl * 9.0;
       this.headlightFill.position.set(p.x + fwdX * 2.35, p.y + 0.72, p.z + fwdZ * 2.35);
+
+      const isPlaying = this.screen !== 'title';
+      this.headlightConeMesh.visible = isPlaying;
+      if (isPlaying) {
+        this.headlightConeMesh.position.set(
+          p.x + fwdX * 1.55,
+          p.y + 0.08,
+          p.z + fwdZ * 1.55
+        );
+        this.headlightConeMesh.rotation.y = p.yaw;
+        const darknessBoost = preset.headlightLevel > 0.2 ? 0.56 : 0.24;
+        this.headlightConeMat.opacity = headLvl * darknessBoost;
+      }
     } else {
       this.headlightSpot.intensity = 0;
       this.headlightFill.intensity = 0;
+      this.headlightConeMesh.visible = false;
+      this.headlightConeMat.opacity = 0;
+    }
+  }
+
+  private updateWeatherParticles(dt: number): void {
+    const weather = this.getEffectiveWeather();
+    if (this.screen === 'title' || (weather !== 'rain' && weather !== 'snow')) {
+      this.rainLines.visible = false;
+      this.snowPoints.visible = false;
+      return;
+    }
+
+    const cx = this.camera.position.x;
+    const cy = this.camera.position.y;
+    const cz = this.camera.position.z;
+
+    if (weather === 'rain') {
+      this.snowPoints.visible = false;
+      this.rainLines.visible = true;
+      const activeCount = Math.min(
+        this.weatherMaxRain,
+        getWeatherParticleLimit(this.graphicsSettings.weatherQuality, true)
+      );
+      this.rainLines.geometry.setDrawRange(0, activeCount * 2);
+      const pos = this.rainPosAttr.array as Float32Array;
+      const fallSpeed = 30;
+      const slantX = -0.32;
+      const slantZ = 0.22;
+      const streakLen = 1.15;
+      for (let i = 0; i < activeCount; i++) {
+        const oi = i * 3;
+        let oy = this.rainOffsets[oi + 1] - fallSpeed * dt;
+        if (oy < -4) oy += 24;
+        this.rainOffsets[oi + 1] = oy;
+        const x = cx + this.rainOffsets[oi];
+        const y = cy + oy - 6;
+        const z = cz + this.rainOffsets[oi + 2];
+        const pi = i * 6;
+        pos[pi] = x;
+        pos[pi + 1] = y;
+        pos[pi + 2] = z;
+        pos[pi + 3] = x + slantX;
+        pos[pi + 4] = y - streakLen;
+        pos[pi + 5] = z + slantZ;
+      }
+      this.rainPosAttr.needsUpdate = true;
+    } else {
+      this.rainLines.visible = false;
+      this.snowPoints.visible = true;
+      const activeCount = Math.min(
+        this.weatherMaxSnow,
+        getWeatherParticleLimit(this.graphicsSettings.weatherQuality, false)
+      );
+      this.snowPoints.geometry.setDrawRange(0, activeCount);
+      const pos = this.snowPosAttr.array as Float32Array;
+      const fallSpeed = 3.2;
+      const t = performance.now() * 0.001;
+      for (let i = 0; i < activeCount; i++) {
+        const oi = i * 3;
+        let oy = this.snowOffsets[oi + 1] - fallSpeed * dt;
+        if (oy < -4) oy += 22;
+        this.snowOffsets[oi + 1] = oy;
+        const sway = Math.sin(t * 1.4 + i * 0.7) * 0.9;
+        pos[oi] = cx + this.snowOffsets[oi] + sway;
+        pos[oi + 1] = cy + oy - 5;
+        pos[oi + 2] = cz + this.snowOffsets[oi + 2] + Math.cos(t * 1.1 + i * 0.5) * 0.6;
+      }
+      this.snowPosAttr.needsUpdate = true;
     }
   }
 
@@ -3341,15 +3852,25 @@ export class RallyEngine {
 
   private updateDustAndTracks(dt: number): void {
     const absSlip = Math.abs(this.car.slipAngle);
+    const weather = this.getEffectiveWeather();
+    const isRain = weather === 'rain';
+    const isSnow = weather === 'snow';
+    const isWet = isRain || this.car.surface === 'wet_pavement';
     const isGravelOrMud =
       this.car.surface === 'gravel' || this.car.surface === 'mud';
     const slipEmit =
       this.car.grounded &&
       this.car.speed > 4.5 &&
-      (isGravelOrMud || absSlip > 0.16 || this.car.handbrake > 0.2);
+      (isGravelOrMud || isWet || isSnow || absSlip > 0.15 || this.car.handbrake > 0.2);
+
+    const smokeScale = Math.min(
+      getDustEmitScale(this.graphicsSettings.smokeQuality),
+      getDustEmitScale(this.graphicsSettings.particleQuality)
+    );
+    const baseInterval = absSlip > 0.19 ? 0.028 : isWet || isSnow ? 0.042 : 0.06;
+    const emitInterval = baseInterval / Math.max(0.25, smokeScale);
 
     this.dustEmitTimer += dt;
-    const emitInterval = absSlip > 0.2 ? 0.025 : 0.055;
     if (slipEmit && this.dustEmitTimer >= emitInterval) {
       this.dustEmitTimer = 0;
       const rightX = Math.cos(this.car.yaw);
@@ -3357,19 +3878,39 @@ export class RallyEngine {
       const fwdX = -Math.sin(this.car.yaw);
       const fwdZ = -Math.cos(this.car.yaw);
 
+      // Tint soft billowing puffs to match surface & weather (dry white tire smoke, Mustang ochre dust, rain mist spray, snow powder)
+      if (isSnow) {
+        _particleColor.setHex(0xeef6ff);
+      } else if (isWet) {
+        _particleColor.setHex(0xcbe0f2);
+      } else if (isGravelOrMud) {
+        _particleColor.setHex(0xd4b68c);
+      } else {
+        _particleColor.setHex(0xedf0f5);
+      }
+
       for (const side of [-0.82, 0.82]) {
         const p = this.dustPool[this.dustCursor];
         this.dustCursor = (this.dustCursor + 1) % this.dustPool.length;
         p.active = true;
         p.age = 0;
-        p.maxAge = 0.48 + Math.random() * 0.25;
-        p.size = (isGravelOrMud ? 0.85 : 0.55) + Math.min(0.8, absSlip * 1.4);
-        p.x = this.car.x + rightX * side - fwdX * 1.45;
-        p.y = this.car.y + 0.22;
-        p.z = this.car.z + rightZ * side - fwdZ * 1.45;
-        p.vx = (Math.random() - 0.5) * 1.4 - fwdX * 1.6;
-        p.vy = 0.9 + Math.random() * 0.9;
-        p.vz = (Math.random() - 0.5) * 1.4 - fwdZ * 1.6;
+        p.maxAge = (isWet ? 0.36 : 0.56) + Math.random() * 0.28;
+        p.size = (isGravelOrMud ? 1.55 : isWet ? 1.35 : 1.15) + Math.min(1.4, absSlip * 1.9);
+        p.x = this.car.x + rightX * side - fwdX * 1.48;
+        p.y = this.car.y + 0.34;
+        p.z = this.car.z + rightZ * side - fwdZ * 1.48;
+        p.vx = (Math.random() - 0.5) * 1.5 - fwdX * (isWet ? 3.2 : 1.8);
+        p.vy = (isWet ? 1.5 : 0.95) + Math.random() * 0.9;
+        p.vz = (Math.random() - 0.5) * 1.5 - fwdZ * (isWet ? 3.2 : 1.8);
+        p.rot = Math.random() * Math.PI * 2;
+        p.spin = (Math.random() - 0.5) * 2.2;
+        this.dustMesh.setColorAt(
+          (this.dustCursor - 1 + this.dustPool.length) % this.dustPool.length,
+          _particleColor
+        );
+      }
+      if (this.dustMesh.instanceColor) {
+        this.dustMesh.instanceColor.needsUpdate = true;
       }
     }
 
@@ -3390,10 +3931,12 @@ export class RallyEngine {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
+      p.rot += p.spin * dt;
       const t = p.age / p.maxAge;
-      const s = p.size * (0.45 + t * 1.35) * (1 - t * 0.5);
+      const s = p.size * (0.48 + t * 1.55) * (1 - t * 0.58);
       _dummy.position.set(p.x, p.y, p.z);
-      _dummy.rotation.set(p.age * 1.5, p.age * 2.1, 0);
+      _quatZ.setFromAxisAngle(_zAxis, p.rot);
+      _dummy.quaternion.copy(this.camera.quaternion).multiply(_quatZ);
       _dummy.scale.setScalar(Math.max(0.01, s));
       _dummy.updateMatrix();
       this.dustMesh.setMatrixAt(i, _dummy.matrix);
@@ -3409,8 +3952,13 @@ export class RallyEngine {
       (absSlip > 0.14 ||
         this.car.handbrake > 0.3 ||
         this.car.brake > 0.5 ||
-        isGravelOrMud);
+        isGravelOrMud ||
+        isSnow);
 
+    const activeLimit = Math.max(
+      40,
+      Math.min(this.trackMarkCount, this.graphicsSettings.tireMarkLimit)
+    );
     if (leavingTracks && this.trackEmitDist >= 0.72) {
       this.trackEmitDist = 0;
       const rightX = Math.cos(this.car.yaw);
@@ -3422,9 +3970,19 @@ export class RallyEngine {
           ? Math.atan2(-this.car.vx, -this.car.vz)
           : this.car.yaw;
 
+      if (isSnow) {
+        _trackColor.setHex(0x8899ad);
+      } else if (isGravelOrMud) {
+        _trackColor.setHex(0x5c462e);
+      } else if (isWet) {
+        _trackColor.setHex(0x283545);
+      } else {
+        _trackColor.setHex(0x16181c);
+      }
+
       for (const side of [-0.82, 0.82]) {
-        const idx = this.trackMarkCursor;
-        this.trackMarkCursor = (this.trackMarkCursor + 1) % this.trackMarkCount;
+        const idx = this.trackMarkCursor % activeLimit;
+        this.trackMarkCursor = (this.trackMarkCursor + 1) % activeLimit;
         _dummy.position.set(
           this.car.x + rightX * side - fwdX * 1.15,
           this.car.y + 0.035,
@@ -3434,8 +3992,12 @@ export class RallyEngine {
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
         this.trackMarkMesh.setMatrixAt(idx, _dummy.matrix);
+        this.trackMarkMesh.setColorAt(idx, _trackColor);
       }
       this.trackMarkMesh.instanceMatrix.needsUpdate = true;
+      if (this.trackMarkMesh.instanceColor) {
+        this.trackMarkMesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 
@@ -3649,6 +4211,13 @@ export class RallyEngine {
     this.showroom?.dispose();
     this.world?.dispose();
     this.textures.dispose();
+    this.postProcessor?.dispose();
+    this.headlightConeMesh.geometry.dispose();
+    this.headlightConeMat.dispose();
+    this.rainLines.geometry.dispose();
+    (this.rainLines.material as THREE.Material).dispose();
+    this.snowPoints.geometry.dispose();
+    (this.snowPoints.material as THREE.Material).dispose();
     this.dustMesh.geometry.dispose();
     (this.dustMesh.material as THREE.Material).dispose();
     this.trackMarkMesh.geometry.dispose();

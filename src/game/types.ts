@@ -236,12 +236,16 @@ export interface BotStandingsEntry {
   z: number;
 }
 
+export type LocalWeatherPreview = 'clear' | 'rain' | 'mist' | 'snow';
+
 export interface PerfStats {
   fps: number;
   frameTimeMs: number;
   drawCalls: number;
   loadedChunks: number;
   triangles: number;
+  renderScale?: number;
+  presetLabel?: string;
 }
 
 export interface HudSnapshot {

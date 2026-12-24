@@ -141,24 +141,7 @@ export function RaceHud({
             </div>
           )}
 
-          {/* Small top-left radar when mobile touch controls occupy bottom corners */}
-          {touchControlsVisible && (
-            <div className="mt-1">
-              <UpcomingRoadMap
-                compact
-                eventId={eventId}
-                activeSegmentId={hud.activeSegmentId}
-                freeRoam={hud.freeRoam}
-                carProgressS={hud.carProgressS}
-                carX={hud.carX}
-                carZ={hud.carZ}
-                carYaw={hud.carYaw}
-                checkpointIndex={hud.checkpointIndex}
-                nearbyStartEvent={hud.nearbyStartEvent}
-                raceStandings={hud.raceStandings}
-              />
-            </div>
-          )}
+          {/* Compact mobile radar moved to top-right when touch controls occupy top-left Pause/Camera */}
         </div>
 
         {/* Top-Center: Readable Speedometer & Asphalt Curved Nitro Bar */}
@@ -293,47 +276,69 @@ export function RaceHud({
               </div>
             )}
 
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="btn-camera-mode"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onCycleCamera();
-              }}
-              aria-label={`Camera View: ${cameraLabel} (Press C)`}
-              title="Switch Camera (C / Xbox Y)"
-              className="pointer-events-auto min-w-[46px] min-h-[46px] sm:min-w-[52px] sm:min-h-[52px] px-1.5 lg:px-2 bg-transparent border-0 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-zinc-100 hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
-            >
-              <Camera className="w-7 h-7 sm:w-8 sm:h-8 text-amber-300 shrink-0" strokeWidth={2.2} />
-              <span className="hidden lg:inline font-display tracking-wide">{cameraLabel}</span>
-              <span className="hidden lg:inline text-[10px] text-zinc-200 font-mono-tabular">[C]</span>
-            </button>
+            {!touchControlsVisible && (
+              <>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="btn-camera-mode"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCycleCamera();
+                  }}
+                  aria-label={`Camera View: ${cameraLabel} (Press C)`}
+                  title="Switch Camera (C / Xbox Y)"
+                  className="pointer-events-auto min-w-[46px] min-h-[46px] sm:min-w-[52px] sm:min-h-[52px] px-1.5 lg:px-2 bg-transparent border-0 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-zinc-100 hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_8px_rgba(0,0,0,0.95)]"
+                >
+                  <Camera className="w-7 h-7 sm:w-8 sm:h-8 text-amber-300 shrink-0" strokeWidth={2.2} />
+                  <span className="hidden lg:inline font-display tracking-wide">{cameraLabel}</span>
+                  <span className="hidden lg:inline text-[10px] text-zinc-200 font-mono-tabular">[C]</span>
+                </button>
 
-            <button
-              type="button"
-              tabIndex={-1}
-              data-testid="btn-pause"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onPause();
-              }}
-              aria-label="Pause race (Escape)"
-              title="Pause (Esc)"
-              className="pointer-events-auto min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] bg-transparent border-0 flex items-center justify-center text-white hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
-            >
-              <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="btn-pause"
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onPause();
+                  }}
+                  aria-label="Pause race (Escape)"
+                  title="Pause (Esc)"
+                  className="pointer-events-auto min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] bg-transparent border-0 flex items-center justify-center text-white hover:text-amber-300 transition-colors cursor-pointer drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]"
+                >
+                  <Pause className="w-4 h-4 sm:w-5 sm:h-5" />
+                </button>
+              </>
+            )}
           </div>
+
+          {touchControlsVisible && (
+            <div className="mt-0.5">
+              <UpcomingRoadMap
+                compact
+                eventId={eventId}
+                activeSegmentId={hud.activeSegmentId}
+                freeRoam={hud.freeRoam}
+                carProgressS={hud.carProgressS}
+                carX={hud.carX}
+                carZ={hud.carZ}
+                carYaw={hud.carYaw}
+                checkpointIndex={hud.checkpointIndex}
+                nearbyStartEvent={hud.nearbyStartEvent}
+                raceStandings={hud.raceStandings}
+              />
+            </div>
+          )}
 
           {showPerf && (
             <div
               data-testid="perf-overlay"
-              className="rounded-md border border-zinc-700/80 px-3 py-2 text-[11px] font-mono-tabular text-zinc-200 min-w-[202px]"
+              className="rounded-md border border-zinc-700/80 px-3 py-2 text-[11px] font-mono-tabular text-zinc-200 min-w-[208px]"
               style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
             >
               <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-amber-400 font-bold mb-1">
-                <span>Performance (F3)</span>
+                <span>Perf {hud.perf.presetLabel ? `· ${hud.perf.presetLabel}` : '(F3)'}</span>
                 <span>{hud.perf.fps} FPS</span>
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-zinc-300">
@@ -341,8 +346,16 @@ export function RaceHud({
                 <span className="text-right text-white">{hud.perf.frameTimeMs.toFixed(1)} ms</span>
                 <span>Draw Calls</span>
                 <span className="text-right text-white">{hud.perf.drawCalls}</span>
-                <span>Loaded Chunks</span>
+                <span>Triangles</span>
+                <span className="text-right text-white">{hud.perf.triangles.toLocaleString()}</span>
+                <span>Chunks</span>
                 <span className="text-right text-white">{hud.perf.loadedChunks}</span>
+                {typeof hud.perf.renderScale === 'number' && (
+                  <>
+                    <span>Render Scale</span>
+                    <span className="text-right text-white">{Math.round(hud.perf.renderScale * 100)}%</span>
+                  </>
+                )}
               </div>
             </div>
           )}

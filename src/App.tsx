@@ -46,6 +46,16 @@ import {
   isValidGlbCarId,
 } from './game/glbCarCatalog';
 import {
+  loadGraphicsSettings,
+  saveGraphicsSettings,
+  type GraphicsSettings,
+} from './game/graphicsSettings';
+import {
+  loadMobileControlsConfig,
+  saveMobileControlsConfig,
+  type MobileControlsConfig,
+} from './game/mobileControls';
+import {
   detectDeviceCapabilities,
   exitLandscapeFullscreen,
   isFullscreenActive,
@@ -95,6 +105,7 @@ import type {
   GlbCarId,
   GlbCarLoadInfo,
   HudSnapshot,
+  LocalWeatherPreview,
   TimeOfDayId,
 } from './game/types';
 import {
@@ -186,6 +197,15 @@ export default function App() {
   );
   const [mapOpen, setMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'graphics' | 'mobile'>('general');
+  const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettings>(() =>
+    loadGraphicsSettings()
+  );
+  const [mobileControlsConfig, setMobileControlsConfig] = useState<MobileControlsConfig>(() =>
+    loadMobileControlsConfig()
+  );
+  const [editingTouchLayout, setEditingTouchLayout] = useState(false);
+  const [weatherPreview, setWeatherPreview] = useState<LocalWeatherPreview>('clear');
   const [padToast, setPadToast] = useState<string | null>(null);
 
   // Firebase Auth & Cloud Sync State
@@ -1196,6 +1216,7 @@ export default function App() {
         callbacksRef.current.onCarModelsStatusChange(statuses),
     });
     engineRef.current = engine;
+    engine.setTouchSteeringSensitivity(mobileControlsConfig.steeringSensitivity);
 
     const autoPhaseParam = params.get('autophase');
     if (autoPhaseParam !== null) {
@@ -1217,6 +1238,17 @@ export default function App() {
       candidateEvent && careerRef.current.unlockedEvents.includes(candidateEvent)
         ? candidateEvent
         : undefined;
+
+    const weatherParam = params.get('weather');
+    if (
+      weatherParam === 'clear' ||
+      weatherParam === 'rain' ||
+      weatherParam === 'mist' ||
+      weatherParam === 'snow'
+    ) {
+      setWeatherPreview(weatherParam);
+      engine.setWeatherOverride(weatherParam);
+    }
 
     if (params.get('freeroam') === '1') {
       engine.startFreeRoam(validUnlockedEvent ?? careerRef.current.selectedEvent);
@@ -2107,15 +2139,37 @@ export default function App() {
   const mobileTouchDevice = isMobileTouchDevice(deviceCapabilities);
   const compactWorkshopLandscape = shouldUseCompactWorkshopLandscape(viewportSize);
   const showFullscreenControl = mobileTouchDevice && !standaloneMode;
+  const handleChangeGraphicsSettings = useCallback((next: GraphicsSettings) => {
+    setGraphicsSettings(next);
+    saveGraphicsSettings(next);
+    engineRef.current?.applyGraphicsSettings(next);
+  }, []);
+
+  const handleChangeMobileControlsConfig = useCallback((next: MobileControlsConfig) => {
+    setMobileControlsConfig(next);
+    saveMobileControlsConfig(next);
+    engineRef.current?.setTouchSteeringSensitivity(next.steeringSensitivity);
+  }, []);
+
+  const handleSelectWeatherPreview = useCallback((weather: LocalWeatherPreview) => {
+    setWeatherPreview(weather);
+    engineRef.current?.setWeatherOverride(weather);
+  }, []);
+
+  const autoTouchActive = shouldShowTouchControls({
+    capabilities: deviceCapabilities,
+    gamepadConnected: hud.gamepadConnected,
+    lastInputSource,
+  });
   const touchHudActive =
     (screen === 'playing' || screen === 'paused') &&
     !requiresLandscape &&
-    shouldShowTouchControls({
-      capabilities: deviceCapabilities,
-      gamepadConnected: hud.gamepadConnected,
-      lastInputSource,
-    });
-  const touchControlsVisible = screen === 'playing' && touchHudActive;
+    (mobileControlsConfig.inputMode === 'touch'
+      ? true
+      : mobileControlsConfig.inputMode === 'desktop'
+        ? false
+        : autoTouchActive);
+  const touchControlsVisible = screen === 'playing' && touchHudActive && !editingTouchLayout;
 
   return (
     <main
@@ -2164,7 +2218,10 @@ export default function App() {
             setGarageOpen(true);
           }}
           onOpenMap={() => setMapOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialTab('general');
+            setSettingsOpen(true);
+          }}
           onStartStage={handleStartStage}
           onStartFreeRoam={handleStartFreeRoam}
           onToggleMute={handleToggleMute}
@@ -2199,13 +2256,24 @@ export default function App() {
         />
       )}
 
-      {screen === 'title' && settingsOpen && (
+      {(screen === 'title' || screen === 'paused') && settingsOpen && (
         <SettingsModal
           career={career}
+          graphicsSettings={graphicsSettings}
+          mobileControlsConfig={mobileControlsConfig}
+          weatherPreview={weatherPreview}
           gamepadConnected={hud.gamepadConnected}
+          initialTab={settingsInitialTab}
           onSelectDifficulty={handleSelectDifficulty}
           onSelectTimeOfDay={handleSelectTimeOfDay}
+          onSelectWeatherPreview={handleSelectWeatherPreview}
           onSelectCameraMode={handleSelectCameraMode}
+          onChangeGraphicsSettings={handleChangeGraphicsSettings}
+          onChangeMobileControlsConfig={handleChangeMobileControlsConfig}
+          onOpenTouchLayoutEditor={() => {
+            setSettingsOpen(false);
+            setEditingTouchLayout(true);
+          }}
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
           onResetCareer={handleResetCareer}
@@ -2268,7 +2336,7 @@ export default function App() {
             }
             carName={activeCarSpec.label}
             hud={hud}
-            showPerf={showPerf}
+            showPerf={showPerf || graphicsSettings.showPerfOverlay}
             touchControlsVisible={touchHudActive}
             multiplayerConnectionState={null}
             onPause={() => engineRef.current?.pause()}
@@ -2303,9 +2371,18 @@ export default function App() {
 
           <TouchControlsOverlay
             visible={touchControlsVisible}
+            editMode={editingTouchLayout}
+            config={mobileControlsConfig}
             nitroPct={hud.nitro}
             nitroActive={hud.nitroActive}
             onChangeInputs={handleTouchInputsChange}
+            onPause={() => engineRef.current?.pause()}
+            onCycleCamera={() => engineRef.current?.cycleCameraMode()}
+            onSaveConfig={(next) => {
+              handleChangeMobileControlsConfig(next);
+              setEditingTouchLayout(false);
+            }}
+            onCancelEdit={() => setEditingTouchLayout(false)}
           />
 
           {carLoadErrors.length > 0 && !carErrorDismissed && (
@@ -2374,7 +2451,7 @@ export default function App() {
         </div>
       )}
 
-      {screen === 'paused' && (
+      {screen === 'paused' && !editingTouchLayout && (
         <PauseModal
           eventName={
             multiplayerActive && mpRoom
@@ -2399,6 +2476,10 @@ export default function App() {
           onChangeVolume={handleChangeVolume}
           onSelectTimeOfDay={handleSelectTimeOfDay}
           onSelectCameraMode={handleSelectCameraMode}
+          onOpenSettings={() => {
+            setSettingsInitialTab('graphics');
+            setSettingsOpen(true);
+          }}
         />
       )}
 

@@ -1,23 +1,40 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Flame } from 'lucide-react';
+import { AlertTriangle, Check, RotateCcw, X } from 'lucide-react';
 import {
   MultiTouchInputState,
   type MergedTouchInputs,
   type TouchActionType,
 } from '../game/inputMode';
+import {
+  clampNormalizedCoord,
+  cloneDefaultMobileControlsConfig,
+  findOverlappingButtons,
+  MOBILE_BUTTON_IDS,
+  MOBILE_CONTROL_ASSETS,
+  preloadMobileControlAssets,
+  type MobileControlButtonId,
+  type MobileControlsConfig,
+} from '../game/mobileControls';
 
 interface TouchControlsOverlayProps {
   visible: boolean;
+  editMode?: boolean;
+  config: MobileControlsConfig;
   nitroPct: number;
   nitroActive: boolean;
   onChangeInputs: (inputs: MergedTouchInputs) => void;
+  onPause?: () => void;
+  onCycleCamera?: () => void;
+  onSaveConfig?: (next: MobileControlsConfig) => void;
+  onCancelEdit?: () => void;
 }
 
 const CONTROL_BUTTON_STYLE: CSSProperties = {
@@ -28,11 +45,39 @@ const CONTROL_BUTTON_STYLE: CSSProperties = {
   WebkitTapHighlightColor: 'transparent',
 };
 
+const DRIVING_ACTION_MAP: Partial<
+  Record<MobileControlButtonId, Exclude<TouchActionType, 'steer'>>
+> = {
+  steering_left: 'steer_left',
+  steering_right: 'steer_right',
+  handbrake: 'handbrake',
+  nitro: 'nitro',
+  brake: 'brake',
+  accelerator: 'throttle',
+};
+
+const TEST_ID_MAP: Record<MobileControlButtonId, string> = {
+  steering_left: 'touch-btn-steer-left',
+  steering_right: 'touch-btn-steer-right',
+  handbrake: 'touch-btn-handbrake',
+  nitro: 'touch-btn-nitro',
+  brake: 'touch-btn-brake',
+  accelerator: 'touch-btn-throttle',
+  pause: 'touch-btn-pause',
+  camera: 'touch-btn-camera',
+};
+
 export function TouchControlsOverlay({
   visible,
+  editMode = false,
+  config,
   nitroPct,
   nitroActive,
   onChangeInputs,
+  onPause,
+  onCycleCamera,
+  onSaveConfig,
+  onCancelEdit,
 }: TouchControlsOverlayProps) {
   const trackerRef = useRef<MultiTouchInputState>(new MultiTouchInputState());
   const [activeButtons, setActiveButtons] = useState({
@@ -42,40 +87,95 @@ export function TouchControlsOverlay({
     brake: false,
     handbrake: false,
     nitro: false,
+    pause: false,
+    camera: false,
   });
+
+  // Edit mode draft state
+  const [draftConfig, setDraftConfig] = useState<MobileControlsConfig>(config);
+  const [selectedId, setSelectedId] = useState<MobileControlButtonId>('accelerator');
+  const dragStateRef = useRef<{
+    id: MobileControlButtonId;
+    pointerId: number;
+  } | null>(null);
+  const [viewport, setViewport] = useState({
+    w: typeof window !== 'undefined' ? window.innerWidth : 844,
+    h: typeof window !== 'undefined' ? window.innerHeight : 390,
+  });
+
+  useEffect(() => {
+    preloadMobileControlAssets();
+  }, []);
+
+  useEffect(() => {
+    if (editMode) {
+      setDraftConfig({
+        ...config,
+        buttons: { ...config.buttons },
+      });
+    }
+  }, [editMode, config]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ w: window.innerWidth || 844, h: window.innerHeight || 390 });
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  const triggerHaptic = useCallback(() => {
+    if (!config.hapticsEnabled) return;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(12);
+      }
+    } catch {
+      // Ignore unsupported vibrate errors
+    }
+  }, [config.hapticsEnabled]);
 
   const flushInputs = useCallback(() => {
     const merged = trackerRef.current.toInputs();
     onChangeInputs(merged);
-    setActiveButtons({
+    setActiveButtons((prev) => ({
+      ...prev,
       left: merged.left,
       right: merged.right,
       throttle: merged.throttle,
       brake: merged.brake,
       handbrake: merged.handbrake,
       nitro: merged.nitro,
-    });
+    }));
   }, [onChangeInputs]);
 
-  const releaseAll = useCallback((forceFlush = false) => {
-    const hadActive = trackerRef.current.getActiveCount() > 0;
-    trackerRef.current.releaseAll();
-    if (hadActive || forceFlush) {
-      flushInputs();
-    }
-  }, [flushInputs]);
+  const releaseAll = useCallback(
+    (forceFlush = false) => {
+      const hadActive = trackerRef.current.getActiveCount() > 0;
+      trackerRef.current.releaseAll();
+      if (hadActive || forceFlush) {
+        flushInputs();
+      }
+    },
+    [flushInputs]
+  );
 
   useEffect(() => {
-    if (!visible) {
+    if (!visible || editMode) {
       releaseAll(true);
     }
-  }, [visible, releaseAll]);
+  }, [visible, editMode, releaseAll]);
 
   useEffect(() => {
     const onBlur = () => releaseAll(true);
     const onVis = () => {
       if (document.hidden) releaseAll(true);
     };
+    const onOrient = () => releaseAll(true);
     const onWindowPointerEnd = (e: PointerEvent) => {
       if (trackerRef.current.releasePointer(e.pointerId)) {
         flushInputs();
@@ -87,6 +187,7 @@ export function TouchControlsOverlay({
       }
     };
     window.addEventListener('blur', onBlur);
+    window.addEventListener('orientationchange', onOrient);
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('pointerup', onWindowPointerEnd, true);
     window.addEventListener('pointercancel', onWindowPointerEnd, true);
@@ -94,6 +195,7 @@ export function TouchControlsOverlay({
     document.addEventListener('touchcancel', onDocumentTouchSync, true);
     return () => {
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('orientationchange', onOrient);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('pointerup', onWindowPointerEnd, true);
       window.removeEventListener('pointercancel', onWindowPointerEnd, true);
@@ -103,7 +205,22 @@ export function TouchControlsOverlay({
     };
   }, [releaseAll, flushInputs]);
 
-  if (!visible) return null;
+  const activeConfig = editMode ? draftConfig : config;
+
+  const overlaps = useMemo(
+    () => (editMode ? findOverlappingButtons(draftConfig, viewport.w, viewport.h) : []),
+    [editMode, draftConfig, viewport.w, viewport.h]
+  );
+  const overlappingSet = useMemo(() => {
+    const s = new Set<MobileControlButtonId>();
+    for (const [a, b] of overlaps) {
+      s.add(a);
+      s.add(b);
+    }
+    return s;
+  }, [overlaps]);
+
+  if (!visible && !editMode) return null;
 
   const handlePointerRelease = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (trackerRef.current.releasePointer(e.pointerId)) {
@@ -119,212 +236,290 @@ export function TouchControlsOverlay({
     e.currentTarget.blur();
   };
 
-  const handleActionDown = (action: Exclude<TouchActionType, 'steer'>) => (
-    e: ReactPointerEvent<HTMLButtonElement>
-  ) => {
-    e.preventDefault();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore capture unavailability
+  const handleActionDown =
+    (id: MobileControlButtonId) => (e: ReactPointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      if (editMode) {
+        setSelectedId(id);
+        dragStateRef.current = { id, pointerId: e.pointerId };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+
+      if (id === 'pause') {
+        setActiveButtons((prev) => ({ ...prev, pause: true }));
+        triggerHaptic();
+        window.setTimeout(() => setActiveButtons((prev) => ({ ...prev, pause: false })), 120);
+        onPause?.();
+        return;
+      }
+      if (id === 'camera') {
+        setActiveButtons((prev) => ({ ...prev, camera: true }));
+        triggerHaptic();
+        window.setTimeout(() => setActiveButtons((prev) => ({ ...prev, camera: false })), 120);
+        onCycleCamera?.();
+        return;
+      }
+
+      const action = DRIVING_ACTION_MAP[id];
+      if (!action) return;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture unavailability
+      }
+      triggerHaptic();
+      trackerRef.current.setPointer(e.pointerId, action);
+      flushInputs();
+    };
+
+  const handleDragMove =
+    (id: MobileControlButtonId) => (e: ReactPointerEvent<HTMLButtonElement>) => {
+      if (!editMode) return;
+      const drag = dragStateRef.current;
+      if (!drag || drag.id !== id || drag.pointerId !== e.pointerId) return;
+      e.preventDefault();
+      const nx = clampNormalizedCoord(e.clientX / Math.max(1, viewport.w));
+      const ny = clampNormalizedCoord(e.clientY / Math.max(1, viewport.h));
+      setDraftConfig((prev) => ({
+        ...prev,
+        buttons: {
+          ...prev.buttons,
+          [id]: {
+            ...prev.buttons[id],
+            x: nx,
+            y: ny,
+          },
+        },
+      }));
+    };
+
+  const handleDragEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!editMode) {
+      handlePointerRelease(e);
+      return;
     }
-    trackerRef.current.setPointer(e.pointerId, action);
-    flushInputs();
+    dragStateRef.current = null;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
   };
 
+  const isButtonPressed = (id: MobileControlButtonId): boolean => {
+    if (editMode) return false;
+    switch (id) {
+      case 'steering_left':
+        return activeButtons.left;
+      case 'steering_right':
+        return activeButtons.right;
+      case 'accelerator':
+        return activeButtons.throttle;
+      case 'brake':
+        return activeButtons.brake;
+      case 'handbrake':
+        return activeButtons.handbrake;
+      case 'nitro':
+        return activeButtons.nitro || nitroActive;
+      case 'pause':
+        return activeButtons.pause;
+      case 'camera':
+        return activeButtons.camera;
+    }
+  };
+
+  // Scale down gently on ultra-short landscape phones so buttons stay proportional
+  const viewportScale = Math.max(0.76, Math.min(1.12, Math.min(viewport.w / 844, viewport.h / 390)));
+  const selectedBtn = draftConfig.buttons[selectedId];
+  const selectedAsset = MOBILE_CONTROL_ASSETS[selectedId];
   const nitroReady = nitroPct > 0.08;
 
   return (
     <div
-      data-testid="touch-controls-overlay"
-      className="fixed inset-0 z-10 pointer-events-none select-none"
+      data-testid={editMode ? 'touch-controls-editor' : 'touch-controls-overlay'}
+      className={`fixed inset-0 select-none ${
+        editMode ? 'z-40 pointer-events-auto bg-black/55' : 'z-10 pointer-events-none'
+      }`}
       style={{
         WebkitUserSelect: 'none',
         userSelect: 'none',
         WebkitTouchCallout: 'none',
       }}
     >
-      {/* Lower-Left Steering: Left & Right Arrow Buttons Only */}
-      <div
-        className="pointer-events-auto fixed flex items-center gap-3 sm:gap-4"
-        style={{
-          touchAction: 'none',
-          left: 'max(0.85rem, env(safe-area-inset-left))',
-          bottom: 'max(0.85rem, env(safe-area-inset-bottom))',
-        }}
-      >
-        <button
-          type="button"
-          tabIndex={-1}
-          data-allow-longpress="true"
-          data-testid="touch-btn-steer-left"
-          aria-label="Steer Left"
-          onPointerDown={handleActionDown('steer_left')}
-          onPointerUp={handlePointerRelease}
-          onPointerCancel={handlePointerRelease}
-          onLostPointerCapture={handlePointerRelease}
-          onDragStart={(e) => e.preventDefault()}
-          onContextMenu={(e) => e.preventDefault()}
-          className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
-            activeButtons.left ? 'scale-90 brightness-90' : 'scale-100'
-          }`}
-          style={CONTROL_BUTTON_STYLE}
+      {/* Top Edit Control Layout Toolbar */}
+      {editMode && (
+        <div
+          className="fixed top-2 left-1/2 -translate-x-1/2 z-50 w-[min(96vw,560px)] rounded-lg border border-amber-400/60 px-3 py-2 text-zinc-100 shadow-2xl"
+          style={{ backgroundColor: 'rgba(14, 16, 22, 0.94)' }}
         >
-          <img
-            src="/assets/controls/steer_left.png"
-            alt=""
-            draggable={false}
-            className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px] object-contain pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.5)]"
-          />
-        </button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-display font-extrabold italic tracking-wide text-amber-300 uppercase">
+              Edit Controls · <span className="text-white not-italic">{selectedAsset.label}</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="btn-touch-reset"
+                onClick={() => setDraftConfig(cloneDefaultMobileControlsConfig())}
+                className="min-h-[30px] inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 px-2 text-[11px] font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Reset
+              </button>
+              <button
+                type="button"
+                data-testid="btn-touch-cancel"
+                onClick={() => onCancelEdit?.()}
+                className="min-h-[30px] inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-900 hover:bg-stone-800 px-2 text-[11px] font-semibold cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="btn-touch-save"
+                onClick={() => onSaveConfig?.(draftConfig)}
+                className="min-h-[30px] inline-flex items-center gap-1 rounded bg-amber-400 hover:bg-amber-300 text-stone-950 px-2.5 text-[11px] font-bold cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Save
+              </button>
+            </div>
+          </div>
 
-        <button
-          type="button"
-          tabIndex={-1}
-          data-allow-longpress="true"
-          data-testid="touch-btn-steer-right"
-          aria-label="Steer Right"
-          onPointerDown={handleActionDown('steer_right')}
-          onPointerUp={handlePointerRelease}
-          onPointerCancel={handlePointerRelease}
-          onLostPointerCapture={handlePointerRelease}
-          onDragStart={(e) => e.preventDefault()}
-          onContextMenu={(e) => e.preventDefault()}
-          className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
-            activeButtons.right ? 'scale-90 brightness-90' : 'scale-100'
-          }`}
-          style={CONTROL_BUTTON_STYLE}
-        >
-          <img
-            src="/assets/controls/steer_right.png"
-            alt=""
-            draggable={false}
-            className="w-[68px] h-[68px] sm:w-[78px] sm:h-[78px] object-contain pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.5)]"
-          />
-        </button>
-      </div>
+          <div className="mt-2 grid grid-cols-2 gap-3 text-[11px] text-zinc-300">
+            <label className="flex items-center gap-2">
+              <span className="shrink-0">Size</span>
+              <input
+                type="range"
+                min={0.7}
+                max={1.5}
+                step={0.05}
+                value={selectedBtn.scale ?? 1}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    buttons: {
+                      ...prev.buttons,
+                      [selectedId]: { ...prev.buttons[selectedId], scale: val },
+                    },
+                  }));
+                }}
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+              <span className="font-mono-tabular w-9 text-right">
+                {Math.round((selectedBtn.scale ?? 1) * 100)}%
+              </span>
+            </label>
+            <label className="flex items-center gap-2">
+              <span className="shrink-0">Alpha</span>
+              <input
+                type="range"
+                min={0.2}
+                max={1.0}
+                step={0.05}
+                value={selectedBtn.opacity ?? draftConfig.opacity}
+                onChange={(e) => {
+                  const val = parseFloat(e.target.value);
+                  setDraftConfig((prev) => ({
+                    ...prev,
+                    buttons: {
+                      ...prev.buttons,
+                      [selectedId]: { ...prev.buttons[selectedId], opacity: val },
+                    },
+                  }));
+                }}
+                className="w-full accent-amber-400 cursor-pointer"
+              />
+              <span className="font-mono-tabular w-9 text-right">
+                {Math.round((selectedBtn.opacity ?? draftConfig.opacity) * 100)}%
+              </span>
+            </label>
+          </div>
 
-      {/* Lower-Right Thumb Cluster: Drift + Nitro above Transparent Brake & Gas Pedals */}
-      <div
-        className="pointer-events-auto fixed flex flex-col items-end gap-2.5 sm:gap-3"
-        style={{
-          touchAction: 'none',
-          right: 'max(0.85rem, env(safe-area-inset-right))',
-          bottom: 'max(0.75rem, env(safe-area-inset-bottom))',
-        }}
-      >
-        {/* Secondary Action Row: Nitro Boost (left) + Drift (right) */}
-        <div className="flex items-center justify-end gap-4 sm:gap-5">
+          {overlaps.length > 0 && (
+            <div className="mt-1.5 flex items-center gap-1.5 text-[10px] font-semibold text-amber-300">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Overlap detected:{' '}
+                {overlaps
+                  .slice(0, 2)
+                  .map(([a, b]) => `${MOBILE_CONTROL_ASSETS[a].label} & ${MOBILE_CONTROL_ASSETS[b].label}`)
+                  .join(', ')}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Render all 8 extracted PNG control buttons cleanly using normalized coords */}
+      {MOBILE_BUTTON_IDS.map((id) => {
+        const asset = MOBILE_CONTROL_ASSETS[id];
+        const layout = activeConfig.buttons[id];
+        const totalScale = activeConfig.scale * (layout.scale ?? 1) * viewportScale;
+        const w = Math.round(asset.baseWidthPx * totalScale);
+        const h = Math.round(asset.baseHeightPx * totalScale);
+        const pressed = isButtonPressed(id);
+        const baseOpacity = layout.opacity ?? activeConfig.opacity;
+        const effectiveOpacity = editMode
+          ? Math.max(0.65, baseOpacity)
+          : pressed
+            ? Math.min(1, baseOpacity + 0.36)
+            : id === 'nitro' && !nitroReady
+              ? Math.max(0.18, baseOpacity * 0.6)
+              : baseOpacity;
+
+        const isSelected = editMode && selectedId === id;
+        const isOverlapping = editMode && overlappingSet.has(id);
+
+        return (
           <button
+            key={id}
             type="button"
             tabIndex={-1}
             data-allow-longpress="true"
-            data-testid="touch-btn-nitro"
-            aria-label="Activate Nitro Boost"
-            onPointerDown={handleActionDown('nitro')}
-            onPointerUp={handlePointerRelease}
-            onPointerCancel={handlePointerRelease}
-            onLostPointerCapture={handlePointerRelease}
+            data-testid={TEST_ID_MAP[id]}
+            aria-label={asset.label}
+            onPointerDown={handleActionDown(id)}
+            onPointerMove={handleDragMove(id)}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragEnd}
+            onLostPointerCapture={handleDragEnd}
             onDragStart={(e) => e.preventDefault()}
             onContextMenu={(e) => e.preventDefault()}
-            className={`w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] rounded-full border-[3px] flex flex-col items-center justify-center font-display text-[10px] font-extrabold italic tracking-wider uppercase shadow-xl transition-transform duration-75 cursor-pointer focus:outline-none ${
-              nitroActive || activeButtons.nitro
-                ? 'scale-90 border-cyan-200 bg-cyan-400 text-zinc-950'
-                : nitroReady
-                  ? 'border-[#b4c2ae] text-cyan-200'
-                  : 'border-[#96a392]/70 text-zinc-400'
+            className={`pointer-events-auto fixed bg-transparent border-0 p-0 m-0 flex items-center justify-center focus:outline-none ${
+              editMode ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+            } ${isSelected ? 'ring-2 ring-amber-400 rounded-lg' : ''} ${
+              isOverlapping && !isSelected ? 'ring-2 ring-red-400 rounded-lg' : ''
             }`}
             style={{
               ...CONTROL_BUTTON_STYLE,
-              backgroundColor:
-                nitroActive || activeButtons.nitro
-                  ? undefined
-                  : 'rgba(54, 57, 61, 0.92)',
+              left: `${layout.x * 100}%`,
+              top: `${layout.y * 100}%`,
+              width: `${w}px`,
+              height: `${h}px`,
+              opacity: effectiveOpacity,
+              transform: `translate(-50%, -50%) scale(${pressed ? 0.94 : 1})`,
+              transition: editMode ? 'none' : 'transform 75ms ease-out, opacity 90ms ease-out',
             }}
           >
-            <Flame className="w-4 h-4 shrink-0" />
-            <span className="leading-none mt-0.5">NITRO</span>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            data-allow-longpress="true"
-            data-testid="touch-btn-handbrake"
-            aria-label="Handbrake Drift"
-            onPointerDown={handleActionDown('handbrake')}
-            onPointerUp={handlePointerRelease}
-            onPointerCancel={handlePointerRelease}
-            onLostPointerCapture={handlePointerRelease}
-            onDragStart={(e) => e.preventDefault()}
-            onContextMenu={(e) => e.preventDefault()}
-            className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
-              activeButtons.handbrake ? 'scale-90 brightness-90' : 'scale-100'
-            }`}
-            style={CONTROL_BUTTON_STYLE}
-          >
             <img
-              src="/assets/controls/btn_drift.png"
+              src={asset.src}
               alt=""
               draggable={false}
-              className="w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] object-contain pointer-events-none select-none drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)]"
+              className="w-full h-full object-contain pointer-events-none select-none"
             />
           </button>
-        </div>
-
-        {/* Primary Pedal Row: Transparent Brake (left of Gas) & Transparent Gas (right) with generous thumb gap */}
-        <div className="flex items-end justify-end gap-6 sm:gap-8">
-          <button
-            type="button"
-            tabIndex={-1}
-            data-allow-longpress="true"
-            data-testid="touch-btn-brake"
-            aria-label="Brake or Reverse"
-            onPointerDown={handleActionDown('brake')}
-            onPointerUp={handlePointerRelease}
-            onPointerCancel={handlePointerRelease}
-            onLostPointerCapture={handlePointerRelease}
-            onDragStart={(e) => e.preventDefault()}
-            onContextMenu={(e) => e.preventDefault()}
-            className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
-              activeButtons.brake ? 'scale-95 brightness-90 opacity-90' : 'scale-100'
-            }`}
-            style={CONTROL_BUTTON_STYLE}
-          >
-            <img
-              src="/assets/controls/pedal_brake.png"
-              alt=""
-              draggable={false}
-              className="h-[74px] sm:h-[88px] w-auto object-contain pointer-events-none select-none drop-shadow-[0_3px_8px_rgba(0,0,0,0.55)]"
-            />
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            data-allow-longpress="true"
-            data-testid="touch-btn-throttle"
-            aria-label="Accelerate Gas"
-            onPointerDown={handleActionDown('throttle')}
-            onPointerUp={handlePointerRelease}
-            onPointerCancel={handlePointerRelease}
-            onLostPointerCapture={handlePointerRelease}
-            onDragStart={(e) => e.preventDefault()}
-            onContextMenu={(e) => e.preventDefault()}
-            className={`bg-transparent border-0 p-0 m-0 cursor-pointer transition-transform duration-75 focus:outline-none ${
-              activeButtons.throttle ? 'scale-95 brightness-90 opacity-90' : 'scale-100'
-            }`}
-            style={CONTROL_BUTTON_STYLE}
-          >
-            <img
-              src="/assets/controls/pedal_gas.png"
-              alt=""
-              draggable={false}
-              className="h-[84px] sm:h-[98px] w-auto object-contain pointer-events-none select-none drop-shadow-[0_3px_8px_rgba(0,0,0,0.55)]"
-            />
-          </button>
-        </div>
-      </div>
+        );
+      })}
     </div>
   );
 }

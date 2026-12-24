@@ -1,0 +1,551 @@
+export type GraphicsPresetId =
+  | 'ultra_low'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'ultra'
+  | 'cinematic'
+  | 'custom';
+
+export type QualityTier = 'low' | 'medium' | 'high';
+export type ShadowQualityTier = 'off' | 'contact' | 'low' | 'medium' | 'high' | 'ultra';
+export type FpsLimitOption = 'auto' | 30 | 45 | 60 | 90 | 120 | 'unlimited';
+export type VehicleMaterialTier = 'standard' | 'pbr' | 'clearcoat';
+export type ReflectionTier = 'off' | 'low' | 'medium' | 'high';
+
+export interface GraphicsSettings {
+  preset: GraphicsPresetId;
+  // Display
+  resolutionScale: number; // 0.5 .. 1.25
+  maxDpr: number; // 1.0 .. 2.0
+  fpsLimit: FpsLimitOption;
+  autoOptimize: boolean;
+  batterySaver: boolean;
+  // Environment
+  textureQuality: QualityTier;
+  treeQuality: QualityTier;
+  grassDensity: number; // 0.0 .. 1.0
+  renderDistanceScale: number; // 0.5 .. 1.4
+  // Lighting
+  shadowQuality: ShadowQualityTier;
+  shadowResolution: 512 | 1024 | 2048 | 4096;
+  shadowDistance: number; // 16 .. 56
+  fogQuality: 'low' | 'high';
+  // Vehicle
+  vehicleMaterialQuality: VehicleMaterialTier;
+  reflectionQuality: ReflectionTier;
+  waterReflectionQuality: 'off' | 'low' | 'high';
+  // Effects
+  particleQuality: QualityTier;
+  smokeQuality: QualityTier;
+  tireMarkLimit: number; // 40 .. 480
+  weatherQuality: QualityTier;
+  nitroEffectsQuality: QualityTier;
+  // Post-Processing
+  antialias: boolean;
+  bloom: boolean;
+  colorGrading: boolean;
+  vignette: boolean;
+  motionBlur: boolean;
+  // Diagnostics
+  showPerfOverlay: boolean;
+}
+
+export interface GraphicsPresetMeta {
+  id: GraphicsPresetId;
+  label: string;
+  shortDesc: string;
+}
+
+export const GRAPHICS_PRESETS_META: GraphicsPresetMeta[] = [
+  { id: 'ultra_low', label: 'Ultra Low', shortDesc: 'Entry phones & weak PCs (30 FPS)' },
+  { id: 'low', label: 'Low', shortDesc: 'Budget phones & integrated GPUs' },
+  { id: 'medium', label: 'Medium', shortDesc: 'Balanced mid-range devices' },
+  { id: 'high', label: 'High', shortDesc: 'Crisp shadows, grass & reflections' },
+  { id: 'ultra', label: 'Ultra', shortDesc: 'Powerful PCs & flagship devices' },
+  { id: 'cinematic', label: 'Cinematic', shortDesc: 'Max visual polish & grading' },
+  { id: 'custom', label: 'Custom', shortDesc: 'Manual control of every option' },
+];
+
+export const GRAPHICS_PRESET_CONFIGS: Record<
+  Exclude<GraphicsPresetId, 'custom'>,
+  GraphicsSettings
+> = {
+  ultra_low: {
+    preset: 'ultra_low',
+    resolutionScale: 0.65,
+    maxDpr: 1.0,
+    fpsLimit: 30,
+    autoOptimize: true,
+    batterySaver: true,
+    textureQuality: 'low',
+    treeQuality: 'low',
+    grassDensity: 0.0,
+    renderDistanceScale: 0.6,
+    shadowQuality: 'contact',
+    shadowResolution: 512,
+    shadowDistance: 16,
+    fogQuality: 'low',
+    vehicleMaterialQuality: 'standard',
+    reflectionQuality: 'off',
+    waterReflectionQuality: 'off',
+    particleQuality: 'low',
+    smokeQuality: 'low',
+    tireMarkLimit: 60,
+    weatherQuality: 'low',
+    nitroEffectsQuality: 'low',
+    antialias: false,
+    bloom: false,
+    colorGrading: false,
+    vignette: false,
+    motionBlur: false,
+    showPerfOverlay: false,
+  },
+  low: {
+    preset: 'low',
+    resolutionScale: 0.8,
+    maxDpr: 1.25,
+    fpsLimit: 30,
+    autoOptimize: true,
+    batterySaver: false,
+    textureQuality: 'low',
+    treeQuality: 'low',
+    grassDensity: 0.25,
+    renderDistanceScale: 0.78,
+    shadowQuality: 'low',
+    shadowResolution: 512,
+    shadowDistance: 20,
+    fogQuality: 'low',
+    vehicleMaterialQuality: 'standard',
+    reflectionQuality: 'low',
+    waterReflectionQuality: 'off',
+    particleQuality: 'low',
+    smokeQuality: 'low',
+    tireMarkLimit: 120,
+    weatherQuality: 'low',
+    nitroEffectsQuality: 'low',
+    antialias: false,
+    bloom: false,
+    colorGrading: true,
+    vignette: false,
+    motionBlur: false,
+    showPerfOverlay: false,
+  },
+  medium: {
+    preset: 'medium',
+    resolutionScale: 0.9,
+    maxDpr: 1.5,
+    fpsLimit: 60,
+    autoOptimize: true,
+    batterySaver: false,
+    textureQuality: 'medium',
+    treeQuality: 'medium',
+    grassDensity: 0.55,
+    renderDistanceScale: 0.95,
+    shadowQuality: 'medium',
+    shadowResolution: 1024,
+    shadowDistance: 26,
+    fogQuality: 'high',
+    vehicleMaterialQuality: 'pbr',
+    reflectionQuality: 'medium',
+    waterReflectionQuality: 'low',
+    particleQuality: 'medium',
+    smokeQuality: 'medium',
+    tireMarkLimit: 200,
+    weatherQuality: 'medium',
+    nitroEffectsQuality: 'medium',
+    antialias: true,
+    bloom: false,
+    colorGrading: true,
+    vignette: true,
+    motionBlur: false,
+    showPerfOverlay: false,
+  },
+  high: {
+    preset: 'high',
+    resolutionScale: 1.0,
+    maxDpr: 1.75,
+    fpsLimit: 60,
+    autoOptimize: true,
+    batterySaver: false,
+    textureQuality: 'high',
+    treeQuality: 'high',
+    grassDensity: 0.8,
+    renderDistanceScale: 1.1,
+    shadowQuality: 'high',
+    shadowResolution: 2048,
+    shadowDistance: 32,
+    fogQuality: 'high',
+    vehicleMaterialQuality: 'clearcoat',
+    reflectionQuality: 'high',
+    waterReflectionQuality: 'high',
+    particleQuality: 'high',
+    smokeQuality: 'high',
+    tireMarkLimit: 280,
+    weatherQuality: 'high',
+    nitroEffectsQuality: 'high',
+    antialias: true,
+    bloom: true,
+    colorGrading: true,
+    vignette: true,
+    motionBlur: false,
+    showPerfOverlay: false,
+  },
+  ultra: {
+    preset: 'ultra',
+    resolutionScale: 1.0,
+    maxDpr: 2.0,
+    fpsLimit: 'unlimited',
+    autoOptimize: false,
+    batterySaver: false,
+    textureQuality: 'high',
+    treeQuality: 'high',
+    grassDensity: 0.95,
+    renderDistanceScale: 1.25,
+    shadowQuality: 'ultra',
+    shadowResolution: 2048,
+    shadowDistance: 42,
+    fogQuality: 'high',
+    vehicleMaterialQuality: 'clearcoat',
+    reflectionQuality: 'high',
+    waterReflectionQuality: 'high',
+    particleQuality: 'high',
+    smokeQuality: 'high',
+    tireMarkLimit: 380,
+    weatherQuality: 'high',
+    nitroEffectsQuality: 'high',
+    antialias: true,
+    bloom: true,
+    colorGrading: true,
+    vignette: true,
+    motionBlur: false,
+    showPerfOverlay: false,
+  },
+  cinematic: {
+    preset: 'cinematic',
+    resolutionScale: 1.1,
+    maxDpr: 2.0,
+    fpsLimit: 'unlimited',
+    autoOptimize: false,
+    batterySaver: false,
+    textureQuality: 'high',
+    treeQuality: 'high',
+    grassDensity: 1.0,
+    renderDistanceScale: 1.4,
+    shadowQuality: 'ultra',
+    shadowResolution: 4096,
+    shadowDistance: 50,
+    fogQuality: 'high',
+    vehicleMaterialQuality: 'clearcoat',
+    reflectionQuality: 'high',
+    waterReflectionQuality: 'high',
+    particleQuality: 'high',
+    smokeQuality: 'high',
+    tireMarkLimit: 480,
+    weatherQuality: 'high',
+    nitroEffectsQuality: 'high',
+    antialias: true,
+    bloom: true,
+    colorGrading: true,
+    vignette: true,
+    motionBlur: true,
+    showPerfOverlay: false,
+  },
+};
+
+export interface HardwareCapabilityReport {
+  isWebGL2: boolean;
+  isSoftwareGl: boolean;
+  maxTextureSize: number;
+  deviceMemoryGb: number | null;
+  hardwareConcurrency: number | null;
+  isMobileViewport: boolean;
+  devicePixelRatio: number;
+  gpuRenderer: string;
+  recommendedPreset: Exclude<GraphicsPresetId, 'custom'>;
+}
+
+export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): HardwareCapabilityReport {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return {
+      isWebGL2: true,
+      isSoftwareGl: false,
+      maxTextureSize: 4096,
+      deviceMemoryGb: null,
+      hardwareConcurrency: 4,
+      isMobileViewport: false,
+      devicePixelRatio: 1,
+      gpuRenderer: 'unknown',
+      recommendedPreset: 'medium',
+    };
+  }
+
+  let isWebGL2 = false;
+  let maxTextureSize = 2048;
+  let gpuRenderer = 'unknown';
+  let isSoftwareGl = isSoftwareGlOverride ?? false;
+
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (gl) {
+      isWebGL2 = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+      maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 2048;
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      gpuRenderer = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || 'unknown');
+      if (isSoftwareGlOverride === undefined) {
+        isSoftwareGl = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpuRenderer);
+      }
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    } else {
+      isSoftwareGl = true;
+    }
+  } catch {
+    isSoftwareGl = true;
+  }
+
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const deviceMemoryGb =
+    typeof nav.deviceMemory === 'number' && Number.isFinite(nav.deviceMemory)
+      ? nav.deviceMemory
+      : null;
+  const hardwareConcurrency =
+    typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : null;
+  const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+  const hasCoarse =
+    typeof window.matchMedia === 'function'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false;
+  const isMobileViewport =
+    hasCoarse || Math.min(window.innerWidth || 1280, window.innerHeight || 720) < 620;
+
+  let recommendedPreset: Exclude<GraphicsPresetId, 'custom'> = 'high';
+
+  if (isSoftwareGl) {
+    recommendedPreset = 'medium';
+  } else if (isMobileViewport) {
+    if ((deviceMemoryGb !== null && deviceMemoryGb <= 2) || maxTextureSize < 4096) {
+      recommendedPreset = 'ultra_low';
+    } else if (deviceMemoryGb !== null && deviceMemoryGb <= 4) {
+      recommendedPreset = 'low';
+    } else if (hardwareConcurrency !== null && hardwareConcurrency >= 8 && maxTextureSize >= 8192) {
+      recommendedPreset = 'medium';
+    } else {
+      recommendedPreset = 'low';
+    }
+  } else {
+    const integratedGpu = /Intel.*(HD|UHD|Iris)|Mali-G5|Adreno\s*5|SwiftShader/i.test(gpuRenderer);
+    const strongGpu = /RTX|RX\s*[6789]|Apple\s*M[234]|Radeon\s*Pro|GTX\s*1[06]/i.test(gpuRenderer);
+    if (deviceMemoryGb !== null && deviceMemoryGb <= 4) {
+      recommendedPreset = 'low';
+    } else if (integratedGpu) {
+      recommendedPreset = 'medium';
+    } else if (strongGpu && maxTextureSize >= 8192) {
+      recommendedPreset = 'high';
+    } else {
+      recommendedPreset = 'medium';
+    }
+  }
+
+  return {
+    isWebGL2,
+    isSoftwareGl,
+    maxTextureSize,
+    deviceMemoryGb,
+    hardwareConcurrency,
+    isMobileViewport,
+    devicePixelRatio: dpr,
+    gpuRenderer,
+    recommendedPreset,
+  };
+}
+
+export function getPresetSettings(preset: Exclude<GraphicsPresetId, 'custom'>): GraphicsSettings {
+  return { ...GRAPHICS_PRESET_CONFIGS[preset] };
+}
+
+export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: GraphicsSettings): GraphicsSettings {
+  const res = typeof raw.resolutionScale === 'number' && Number.isFinite(raw.resolutionScale)
+    ? Math.max(0.5, Math.min(1.25, raw.resolutionScale))
+    : fallback.resolutionScale;
+  const maxDpr = typeof raw.maxDpr === 'number' && Number.isFinite(raw.maxDpr)
+    ? Math.max(1.0, Math.min(2.0, raw.maxDpr))
+    : fallback.maxDpr;
+  const grassDensity = typeof raw.grassDensity === 'number' && Number.isFinite(raw.grassDensity)
+    ? Math.max(0, Math.min(1, raw.grassDensity))
+    : fallback.grassDensity;
+  const renderDistanceScale = typeof raw.renderDistanceScale === 'number' && Number.isFinite(raw.renderDistanceScale)
+    ? Math.max(0.5, Math.min(1.4, raw.renderDistanceScale))
+    : fallback.renderDistanceScale;
+  const shadowDistance = typeof raw.shadowDistance === 'number' && Number.isFinite(raw.shadowDistance)
+    ? Math.max(16, Math.min(56, raw.shadowDistance))
+    : fallback.shadowDistance;
+  const tireMarkLimit = typeof raw.tireMarkLimit === 'number' && Number.isFinite(raw.tireMarkLimit)
+    ? Math.round(Math.max(40, Math.min(480, raw.tireMarkLimit)))
+    : fallback.tireMarkLimit;
+  const validShadowRes: (512 | 1024 | 2048 | 4096)[] = [512, 1024, 2048, 4096];
+  const shadowResolution = validShadowRes.includes(raw.shadowResolution as 512 | 1024 | 2048 | 4096)
+    ? (raw.shadowResolution as 512 | 1024 | 2048 | 4096)
+    : fallback.shadowResolution;
+  const validFps: FpsLimitOption[] = ['auto', 30, 45, 60, 90, 120, 'unlimited'];
+  const fpsLimit = validFps.includes(raw.fpsLimit as FpsLimitOption)
+    ? (raw.fpsLimit as FpsLimitOption)
+    : fallback.fpsLimit;
+  const validPreset: GraphicsPresetId[] = [
+    'ultra_low',
+    'low',
+    'medium',
+    'high',
+    'ultra',
+    'cinematic',
+    'custom',
+  ];
+  const preset = validPreset.includes(raw.preset as GraphicsPresetId)
+    ? (raw.preset as GraphicsPresetId)
+    : fallback.preset;
+
+  return {
+    preset,
+    resolutionScale: res,
+    maxDpr,
+    fpsLimit,
+    autoOptimize: typeof raw.autoOptimize === 'boolean' ? raw.autoOptimize : fallback.autoOptimize,
+    batterySaver: typeof raw.batterySaver === 'boolean' ? raw.batterySaver : fallback.batterySaver,
+    textureQuality: (['low', 'medium', 'high'].includes(raw.textureQuality as string)
+      ? raw.textureQuality
+      : fallback.textureQuality) as QualityTier,
+    treeQuality: (['low', 'medium', 'high'].includes(raw.treeQuality as string)
+      ? raw.treeQuality
+      : fallback.treeQuality) as QualityTier,
+    grassDensity,
+    renderDistanceScale,
+    shadowQuality: (['off', 'contact', 'low', 'medium', 'high', 'ultra'].includes(raw.shadowQuality as string)
+      ? raw.shadowQuality
+      : fallback.shadowQuality) as ShadowQualityTier,
+    shadowResolution,
+    shadowDistance,
+    fogQuality: raw.fogQuality === 'low' || raw.fogQuality === 'high' ? raw.fogQuality : fallback.fogQuality,
+    vehicleMaterialQuality: (['standard', 'pbr', 'clearcoat'].includes(raw.vehicleMaterialQuality as string)
+      ? raw.vehicleMaterialQuality
+      : fallback.vehicleMaterialQuality) as VehicleMaterialTier,
+    reflectionQuality: (['off', 'low', 'medium', 'high'].includes(raw.reflectionQuality as string)
+      ? raw.reflectionQuality
+      : fallback.reflectionQuality) as ReflectionTier,
+    waterReflectionQuality: (['off', 'low', 'high'].includes(raw.waterReflectionQuality as string)
+      ? raw.waterReflectionQuality
+      : fallback.waterReflectionQuality) as 'off' | 'low' | 'high',
+    particleQuality: (['low', 'medium', 'high'].includes(raw.particleQuality as string)
+      ? raw.particleQuality
+      : fallback.particleQuality) as QualityTier,
+    smokeQuality: (['low', 'medium', 'high'].includes(raw.smokeQuality as string)
+      ? raw.smokeQuality
+      : fallback.smokeQuality) as QualityTier,
+    tireMarkLimit,
+    weatherQuality: (['low', 'medium', 'high'].includes(raw.weatherQuality as string)
+      ? raw.weatherQuality
+      : fallback.weatherQuality) as QualityTier,
+    nitroEffectsQuality: (['low', 'medium', 'high'].includes(raw.nitroEffectsQuality as string)
+      ? raw.nitroEffectsQuality
+      : fallback.nitroEffectsQuality) as QualityTier,
+    antialias: typeof raw.antialias === 'boolean' ? raw.antialias : fallback.antialias,
+    bloom: typeof raw.bloom === 'boolean' ? raw.bloom : fallback.bloom,
+    colorGrading: typeof raw.colorGrading === 'boolean' ? raw.colorGrading : fallback.colorGrading,
+    vignette: typeof raw.vignette === 'boolean' ? raw.vignette : fallback.vignette,
+    motionBlur: typeof raw.motionBlur === 'boolean' ? raw.motionBlur : fallback.motionBlur,
+    showPerfOverlay: typeof raw.showPerfOverlay === 'boolean' ? raw.showPerfOverlay : fallback.showPerfOverlay,
+  };
+}
+
+export const GRAPHICS_STORAGE_KEY = 'danda_rally_graphics_v1';
+
+export function loadGraphicsSettings(report?: HardwareCapabilityReport): GraphicsSettings {
+  const hw = report ?? probeHardwareCapabilities();
+  const defaultPreset = getPresetSettings(hw.recommendedPreset);
+  if (typeof window === 'undefined') return defaultPreset;
+  try {
+    const raw = window.localStorage.getItem(GRAPHICS_STORAGE_KEY);
+    if (!raw) return defaultPreset;
+    const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
+    return clampGraphicsSettings(parsed, defaultPreset);
+  } catch {
+    return defaultPreset;
+  }
+}
+
+export function saveGraphicsSettings(settings: GraphicsSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(GRAPHICS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getEnvIntensityMultiplier(quality: ReflectionTier): number {
+  switch (quality) {
+    case 'off':
+      return 0.0;
+    case 'low':
+      return 0.45;
+    case 'medium':
+      return 0.8;
+    case 'high':
+      return 1.15;
+  }
+}
+
+export function getWeatherParticleLimit(quality: QualityTier, isRain: boolean): number {
+  if (isRain) {
+    return quality === 'high' ? 900 : quality === 'medium' ? 480 : 180;
+  }
+  return quality === 'high' ? 600 : quality === 'medium' ? 320 : 120;
+}
+
+export function getDustEmitScale(quality: QualityTier): number {
+  return quality === 'high' ? 1.0 : quality === 'medium' ? 0.65 : 0.35;
+}
+
+export function getTargetFrameIntervalMs(fpsLimit: FpsLimitOption, batterySaver: boolean): number {
+  if (batterySaver) {
+    return 1000 / 30;
+  }
+  if (fpsLimit === 'unlimited' || fpsLimit === 'auto') return 0;
+  return 1000 / Math.max(24, fpsLimit);
+}
+
+/**
+ * Pure adaptive resolution scaler with hysteresis so quality doesn't flicker.
+ */
+export function stepAdaptiveScale(params: {
+  currentScale: number;
+  avgFrameMs: number;
+  targetFps: number;
+  dtSec: number;
+  lowTimerSec: number;
+  highTimerSec: number;
+}): {
+  nextScale: number;
+  lowTimerSec: number;
+  highTimerSec: number;
+  changed: boolean;
+} {
+  const targetMs = 1000 / Math.max(24, params.targetFps);
+  const tooSlow = params.avgFrameMs > targetMs * 1.28;
+  const plentyHeadroom = params.avgFrameMs < targetMs * 0.78;
+  let lowTimer = tooSlow ? params.lowTimerSec + params.dtSec : Math.max(0, params.lowTimerSec - params.dtSec * 1.5);
+  let highTimer = plentyHeadroom ? params.highTimerSec + params.dtSec : Math.max(0, params.highTimerSec - params.dtSec * 1.5);
+  let nextScale = params.currentScale;
+  let changed = false;
+
+  if (lowTimer >= 2.2 && nextScale > 0.55) {
+    nextScale = Math.max(0.55, Math.round((nextScale - 0.1) * 100) / 100);
+    lowTimer = 0;
+    changed = nextScale !== params.currentScale;
+  } else if (highTimer >= 4.0 && nextScale < 1.0) {
+    nextScale = Math.min(1.0, Math.round((nextScale + 0.05) * 100) / 100);
+    highTimer = 0;
+    changed = nextScale !== params.currentScale;
+  }
+
+  return { nextScale, lowTimerSec: lowTimer, highTimerSec: highTimer, changed };
+}
