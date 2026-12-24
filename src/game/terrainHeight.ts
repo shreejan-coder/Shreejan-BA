@@ -383,7 +383,7 @@ export function terrainHeightAt(x: number, z: number): number {
       closestLat = lat;
     }
 
-    if (entry.segmentId === 'ridge_road' && samp.s < 255 && d < 30) {
+    if (entry.segmentId === 'ridge_road' && samp.s < 255 && d < 33) {
       nearKatunjeTown = true;
     }
 
@@ -411,9 +411,9 @@ export function terrainHeightAt(x: number, z: number): number {
       baseH = Math.min(baseH, shelfFloorY);
       // Avoid deep holes immediately beneath the roadbed
       baseH = Math.max(baseH, roadSurfY - 0.65);
-    } else if (nearKatunjeTown && closestDist < 26) {
+    } else if (nearKatunjeTown && closestDist < 28.5) {
       // Leveled town courtyard shelf beside Katunje & Workshop
-      const padBlend = smoothstep(16.0, 26.0, closestDist);
+      const padBlend = smoothstep(18.0, 28.5, closestDist);
       baseH = shelfFloorY * (1 - padBlend) + baseH * padBlend;
     } else {
       const distOut = closestDist - shoulderEdge;

@@ -257,53 +257,53 @@ function buildRidgeRoadTrack(): TrackData {
   // with lower terrace visible below, steel truss bridge across central gorge, finish well past bridge at (+720, +1160).
   const nodes: TrackNode[] = [
     // Short paved village straight outside family workshop ("ग्यारेज") -> tea shop ("चिया पसल")
-    { x: -2220, y: 66.0, z: 1120, width: 9.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -2140, y: 66.8, z: 1120, width: 9.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -2065, y: 68.4, z: 1116, width: 9.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: -1, wallSide: 0 },
+    { x: -2220, y: 66.0, z: 1120, width: 12.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -2140, y: 66.8, z: 1120, width: 12.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -2065, y: 68.4, z: 1116, width: 12.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: -1, wallSide: 0 },
 
-    // First gravel bend visible directly ahead from the start! (Sweeper left then right through terraced fields)
-    { x: -1960, y: 71.8, z: 1092, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: 1 },
-    { x: -1835, y: 76.2, z: 1030, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: 1 },
-    { x: -1680, y: 81.4, z: 1015, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.03, ditchSide: -1, wallSide: 1 },
-    { x: -1515, y: 88.0, z: 1042, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.03, ditchSide: -1, wallSide: 1 },
+    // First gravel bend visible directly ahead from the start! (Smooth S-sweeper through terraced fields)
+    { x: -1958, y: 71.8, z: 1090, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.035, ditchSide: -1, wallSide: 1 },
+    { x: -1832, y: 76.2, z: 1024, width: 12.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.038, ditchSide: -1, wallSide: 1 },
+    { x: -1678, y: 81.4, z: 1018, width: 12.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.035, ditchSide: -1, wallSide: 1 },
+    { x: -1512, y: 88.0, z: 1048, width: 12.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.035, ditchSide: -1, wallSide: 1 },
 
     // Second gravel sweeper climbing up terraced ridge toward the crest
-    { x: -1350, y: 95.5, z: 970, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: 1 },
-    { x: -1245, y: 103.0, z: 850, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: -1, wallSide: 1 },
+    { x: -1348, y: 95.5, z: 974, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.035, ditchSide: -1, wallSide: 1 },
+    { x: -1245, y: 103.0, z: 850, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.025, ditchSide: -1, wallSide: 1 },
 
     // Ridge Crest revealing the valley, terraced hills, gorge, and distant Himalayan snow peaks!
-    { x: -1155, y: 108.0, z: 755, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -1025, y: 105.0, z: 765, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: 1, wallSide: -1 },
+    { x: -1155, y: 108.0, z: 755, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -1025, y: 105.0, z: 765, width: 12.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.025, ditchSide: 1, wallSide: -1 },
 
     // Upper approach cut into hillside (uphill ditch on RIGHT = +1; stone retaining wall supporting upper terrace on LEFT = -1 overlooking lower exit!)
-    { x: -955, y: 98.8, z: 805, width: 9.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 1, wallSide: -1 },
-    { x: -1020, y: 93.8, z: 836, width: 9.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: 1, wallSide: -1 },
+    { x: -948, y: 98.9, z: 806, width: 12.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.025, ditchSide: 1, wallSide: -1 },
+    { x: -1018, y: 93.8, z: 832, width: 12.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.035, ditchSide: 1, wallSide: -1 },
 
-    // Signature downhill LEFT hairpin wrapping continuously around the large spreading flowering tree at (-1020, 876)
-    { x: -1086, y: 88.6, z: 854, width: 10.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: 1, wallSide: -1 },
-    { x: -1094, y: 84.0, z: 894, width: 10.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: 1, wallSide: 0 },
-    { x: -1032, y: 79.4, z: 912, width: 10.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.04, ditchSide: -1, wallSide: 1 },
+    // Signature wide downhill LEFT hairpin wrapping smoothly around the large spreading flowering tree at (-1020, 876)
+    { x: -1096, y: 88.6, z: 854, width: 13.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: 1, wallSide: -1 },
+    { x: -1106, y: 84.0, z: 896, width: 14.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.055, ditchSide: 1, wallSide: 0 },
+    { x: -1034, y: 79.4, z: 920, width: 13.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.045, ditchSide: -1, wallSide: 1 },
 
     // Lower exit terrace visibly tucked directly beneath the upper approach & stone retaining wall!
-    { x: -942, y: 75.4, z: 906, width: 9.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: -1, wallSide: 1 },
-    { x: -805, y: 70.6, z: 962, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: -1, wallSide: 1 },
+    { x: -938, y: 75.4, z: 912, width: 12.4, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.025, ditchSide: -1, wallSide: 1 },
+    { x: -798, y: 70.6, z: 974, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.025, ditchSide: -1, wallSide: 1 },
 
-    // Descending valley sweepers toward the river gorge
-    { x: -615, y: 63.8, z: 1054, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.03, ditchSide: -1, wallSide: 1 },
-    { x: -395, y: 56.5, z: 1095, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: -1, wallSide: 1 },
-    { x: -165, y: 49.8, z: 1122, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: 0 },
+    // Descending valley S-sweepers toward the river gorge
+    { x: -610, y: 63.8, z: 1066, width: 12.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.035, ditchSide: -1, wallSide: 1 },
+    { x: -395, y: 56.5, z: 1090, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.025, ditchSide: -1, wallSide: 1 },
+    { x: -165, y: 49.8, z: 1122, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: 0 },
 
     // Clean straight alignment onto the steel truss bridge above the turquoise river gorge
-    { x: 45, y: 46.2, z: 1138, width: 8.8, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 154, y: 46.0, z: 1140, width: 8.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 166, y: 46.0, z: 1140, width: 8.4, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
-    { x: 314, y: 46.0, z: 1142, width: 8.4, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
-    { x: 326, y: 46.0, z: 1142, width: 8.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 45, y: 46.2, z: 1138, width: 11.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 154, y: 46.0, z: 1140, width: 11.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 166, y: 46.0, z: 1140, width: 11.0, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
+    { x: 314, y: 46.0, z: 1142, width: 11.0, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
+    { x: 326, y: 46.0, z: 1142, width: 11.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
 
     // Clear road straight well beyond the far bridge abutment to finish at (62%, 79%) = (+720, +1160)
-    { x: 430, y: 46.0, z: 1146, width: 8.8, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 580, y: 46.0, z: 1154, width: 9.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 720, y: 46.0, z: 1160, width: 9.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 430, y: 46.0, z: 1146, width: 11.4, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 580, y: 46.0, z: 1154, width: 11.7, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 720, y: 46.0, z: 1160, width: 12.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
   ];
 
   const base = buildTrackFromNodes({
@@ -377,30 +377,30 @@ function buildAfterTheRainTrack(): TrackData {
   // Tight wet asphalt bends enclosed by trees, brief open view across eastern village slate roofs,
   // muddy shoulders & uphill drainage ditch, finishes with one tightening uphill bend at (93%, 53%) = (+2580, +120).
   const nodes: TrackNode[] = [
-    { x: 1080, y: 118.0, z: -600, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
-    { x: 1210, y: 114.5, z: -620, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
-    { x: 1345, y: 110.0, z: -575, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.03, ditchSide: -1, wallSide: -1 },
+    { x: 1080, y: 118.0, z: -600, width: 12.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 1210, y: 114.5, z: -620, width: 11.7, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 1348, y: 110.0, z: -576, width: 11.7, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.032, ditchSide: -1, wallSide: -1 },
 
-    // Tight forest-enclosed wet S-bends
-    { x: 1475, y: 104.5, z: -505, width: 8.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.03, ditchSide: -1, wallSide: -1 },
-    { x: 1425, y: 98.5, z: -415, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.04, ditchSide: 1, wallSide: 1 },
-    { x: 1555, y: 93.0, z: -368, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.03, ditchSide: -1, wallSide: -1 },
+    // Smooth forest-enclosed wet S-bends with extra corner room for multi-car drifting
+    { x: 1492, y: 104.5, z: -504, width: 11.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.035, ditchSide: -1, wallSide: -1 },
+    { x: 1438, y: 98.5, z: -404, width: 12.2, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.045, ditchSide: 1, wallSide: 1 },
+    { x: 1572, y: 93.0, z: -360, width: 12.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.035, ditchSide: -1, wallSide: -1 },
 
     // Brief opening overlooking wet slate roofs of the eastern village!
-    { x: 1695, y: 88.5, z: -355, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: 0 },
-    { x: 1850, y: 83.0, z: -305, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.03, ditchSide: -1, wallSide: -1 },
-    { x: 1790, y: 76.5, z: -205, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.04, ditchSide: 1, wallSide: 1 },
+    { x: 1702, y: 88.5, z: -355, width: 12.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: 0 },
+    { x: 1864, y: 83.0, z: -302, width: 12.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.035, ditchSide: -1, wallSide: -1 },
+    { x: 1802, y: 76.5, z: -194, width: 12.2, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.045, ditchSide: 1, wallSide: 1 },
 
-    // Wet valley drainage section & fast run into the tightening uphill corner
-    { x: 1935, y: 70.5, z: -155, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.03, ditchSide: -1, wallSide: -1 },
-    { x: 2115, y: 64.5, z: -115, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
-    { x: 2265, y: 60.5, z: -20, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    // Wet valley drainage section & flowing run into the tightening uphill corner
+    { x: 1945, y: 70.5, z: -146, width: 11.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: -0.032, ditchSide: -1, wallSide: -1 },
+    { x: 2118, y: 64.5, z: -116, width: 11.7, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 2265, y: 60.5, z: -20, width: 11.7, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
 
-    // Signature tightening uphill bend testing braking & traction on wet asphalt
-    { x: 2350, y: 59.5, z: 120, width: 9.4, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.03, ditchSide: 1, wallSide: 1 },
-    { x: 2435, y: 62.5, z: 192, width: 9.8, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.05, ditchSide: 1, wallSide: 1 },
-    { x: 2520, y: 67.8, z: 178, width: 9.6, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.04, ditchSide: 1, wallSide: 1 },
-    { x: 2580, y: 74.0, z: 120, width: 9.4, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    // Signature wide tightening uphill bend testing braking & traction on wet asphalt
+    { x: 2348, y: 59.5, z: 120, width: 12.4, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.035, ditchSide: 1, wallSide: 1 },
+    { x: 2438, y: 62.5, z: 196, width: 13.0, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.055, ditchSide: 1, wallSide: 1 },
+    { x: 2524, y: 67.8, z: 180, width: 12.6, surface: 'wet_pavement', shoulderSurface: 'mud', banking: 0.045, ditchSide: 1, wallSide: 1 },
+    { x: 2580, y: 74.0, z: 120, width: 12.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
   ];
 
   const base = buildTrackFromNodes({
@@ -460,25 +460,25 @@ function buildWindValleyTrack(): TrackData {
   // Broad pale gravel open sweepers parallel to wide braided riverbed gaining elevation,
   // sparse shrubs, decreasing-radius turn visible early from afar, clear view of river & snow peaks at (48%, 19%) = (-120, -1240).
   const nodes: TrackNode[] = [
-    { x: -2400, y: 72.0, z: -600, width: 10.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -2225, y: 63.0, z: -592, width: 10.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: -2020, y: 54.5, z: -565, width: 10.4, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: 0, wallSide: 0 },
+    { x: -2400, y: 72.0, z: -600, width: 13.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -2225, y: 63.0, z: -592, width: 13.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: -2020, y: 54.5, z: -565, width: 13.5, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.025, ditchSide: 0, wallSide: 0 },
 
-    // Broad open sweepers running parallel to the wide braided riverbed, gradually gaining elevation
-    { x: -1790, y: 55.5, z: -635, width: 11.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 0, wallSide: 0 },
-    { x: -1560, y: 57.0, z: -690, width: 11.2, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: 0, wallSide: 0 },
-    { x: -1330, y: 59.5, z: -765, width: 11.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 0, wallSide: 0 },
-    { x: -1080, y: 62.5, z: -865, width: 11.2, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    // Broad open S-sweepers running parallel to the wide braided riverbed, gradually gaining elevation
+    { x: -1790, y: 55.5, z: -638, width: 14.3, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.028, ditchSide: 0, wallSide: 0 },
+    { x: -1556, y: 57.0, z: -668, width: 14.6, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.028, ditchSide: 0, wallSide: 0 },
+    { x: -1330, y: 59.5, z: -776, width: 14.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.028, ditchSide: 0, wallSide: 0 },
+    { x: -1084, y: 62.5, z: -852, width: 14.6, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.025, ditchSide: 0, wallSide: 0 },
 
     // Long fast gravel approach — decreasing-radius turn clearly visible ahead across the riverbed!
-    { x: -820, y: 66.0, z: -965, width: 11.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -560, y: 69.8, z: -1060, width: 10.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -822, y: 66.0, z: -974, width: 14.3, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -560, y: 69.8, z: -1060, width: 14.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
 
-    // Decreasing-radius canyon gravel corner (wide sweeping entry tightening tightly toward the northern finish!)
-    { x: -375, y: 74.0, z: -1115, width: 10.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.04, ditchSide: -1, wallSide: -1 },
-    { x: -285, y: 78.0, z: -1192, width: 10.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.05, ditchSide: -1, wallSide: -1 },
-    { x: -205, y: 81.5, z: -1242, width: 10.0, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.03, ditchSide: -1, wallSide: -1 },
-    { x: -120, y: 84.0, z: -1240, width: 9.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    // Wide decreasing-radius canyon gravel corner (sweeping entry tightening cleanly toward the northern finish!)
+    { x: -378, y: 74.0, z: -1112, width: 13.8, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.045, ditchSide: -1, wallSide: -1 },
+    { x: -290, y: 78.0, z: -1196, width: 13.6, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.055, ditchSide: -1, wallSide: -1 },
+    { x: -206, y: 81.5, z: -1245, width: 13.2, surface: 'gravel', shoulderSurface: 'gravel', banking: 0.035, ditchSide: -1, wallSide: -1 },
+    { x: -120, y: 84.0, z: -1240, width: 12.7, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
   ];
 
   const base = buildTrackFromNodes({
@@ -538,22 +538,22 @@ function buildConnectorSouthTrack(): TrackData {
   // Cream two-way transfer road linking Bhaktapur finish (+720, +1160) -> Pokhara finish (+2580, +120)
   // Matches both neighbor endpoint tangents collinearly and transitions surface smoothly away from junctions
   const nodes: TrackNode[] = [
-    { x: 720, y: 46.0, z: 1160, width: 9.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 745, y: 46.0, z: 1161.07, width: 9.2, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 785, y: 46.2, z: 1160.0, width: 9.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 890, y: 47.0, z: 1125, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 965, y: 52.0, z: 950, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 1090, y: 58.0, z: 720, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 1460, y: 63.0, z: 540, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 1860, y: 66.5, z: 430, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 2240, y: 69.5, z: 335, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 2490, y: 71.5, z: 315, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 2635, y: 73.2, z: 225, width: 9.0, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
-    { x: 2658, y: 74.1, z: 120, width: 9.1, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
-    { x: 2642, y: 74.4, z: 76, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
-    { x: 2615.5, y: 74.35, z: 84.78, width: 9.3, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
-    { x: 2597.75, y: 74.2, z: 102.39, width: 9.4, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
-    { x: 2580, y: 74.0, z: 120, width: 9.4, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    { x: 720, y: 46.0, z: 1160, width: 12.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 745, y: 46.0, z: 1161.07, width: 12.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 785, y: 46.2, z: 1160.0, width: 11.7, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 890, y: 47.0, z: 1125, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 965, y: 52.0, z: 950, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1090, y: 58.0, z: 720, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1460, y: 63.0, z: 540, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1860, y: 66.5, z: 430, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 2240, y: 69.5, z: 335, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 2490, y: 71.5, z: 315, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 2635, y: 73.2, z: 225, width: 11.7, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
+    { x: 2658, y: 74.1, z: 120, width: 11.8, surface: 'wet_pavement', shoulderSurface: 'gravel', ditchSide: 1, wallSide: 1 },
+    { x: 2642, y: 74.4, z: 76, width: 12.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    { x: 2613.6, y: 74.35, z: 82.97, width: 12.1, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    { x: 2596.8, y: 74.2, z: 101.49, width: 12.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
+    { x: 2580, y: 74.0, z: 120, width: 12.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: 1, wallSide: 1 },
   ];
 
   return buildTrackFromNodes({
@@ -578,19 +578,19 @@ function buildConnectorNorthTrack(): TrackData {
   // Cream two-way transfer road linking Mustang finish (-120, -1240) -> Pokhara start (+1080, -600)
   // Matches both neighbor endpoint tangents collinearly and transitions surface smoothly away from junctions
   const nodes: TrackNode[] = [
-    { x: -120, y: 84.0, z: -1240, width: 9.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -95.02, y: 84.73, z: -1239.08, width: 9.7, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: -70.03, y: 85.45, z: -1238.16, width: 9.5, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 10, y: 86.9, z: -1232, width: 9.2, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
-    { x: 115, y: 89.2, z: -1216, width: 8.9, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 350, y: 95.0, z: -1145, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 475, y: 101.0, z: -975, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 645, y: 107.0, z: -835, width: 8.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 875, y: 113.5, z: -725, width: 9.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 965, y: 115.4, z: -610, width: 9.1, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
-    { x: 1030.75, y: 116.7, z: -591.39, width: 9.2, surface: 'gravel', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
-    { x: 1055.37, y: 117.35, z: -595.69, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
-    { x: 1080, y: 118.0, z: -600, width: 9.2, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: -120, y: 84.0, z: -1240, width: 12.7, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -95.02, y: 84.73, z: -1239.08, width: 12.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: -70.03, y: 85.45, z: -1238.16, width: 12.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 10, y: 86.9, z: -1232, width: 12.0, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 115, y: 89.2, z: -1216, width: 11.6, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 350, y: 95.0, z: -1145, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 475, y: 101.0, z: -975, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 645, y: 107.0, z: -835, width: 11.4, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 875, y: 113.5, z: -725, width: 11.7, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 965, y: 115.4, z: -610, width: 11.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: -1, wallSide: -1 },
+    { x: 1030.75, y: 116.7, z: -591.39, width: 12.0, surface: 'gravel', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 1055.37, y: 117.35, z: -595.69, width: 12.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
+    { x: 1080, y: 118.0, z: -600, width: 12.0, surface: 'wet_pavement', shoulderSurface: 'mud', ditchSide: -1, wallSide: -1 },
   ];
 
   return buildTrackFromNodes({

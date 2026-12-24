@@ -627,33 +627,35 @@ export function buildHighlandsWorld(
 
     // Prayer flags across village gates, passes, bridge approach, and settlements
     let prayerIndex = 0;
-    const addPrayerSpan = (seg: TrackData, s: number, span: number) => {
+    const addPrayerSpan = (seg: TrackData, s: number, extraSpan = 2.8) => {
+      const samp = getSampleAtS(seg, s);
+      const span = Math.max(12, samp.width + extraSpan);
       const flags = createPrayerFlags(span);
       flags.name = `PrayerFlags_${seg.id}_${++prayerIndex}`;
       flags.userData.exportCategory = 'props';
-      placeOnSample(flags, getSampleAtS(seg, s));
+      placeOnSample(flags, samp);
       root.add(flags);
     };
 
-    addPrayerSpan(ridge, 46, 12);
-    addPrayerSpan(ridge, 330, 12);
-    addPrayerSpan(ridge, 610, 12);
-    addPrayerSpan(ridge, ridge.totalLength * 0.39, 13);
-    addPrayerSpan(ridge, 1795, 12);
-    addPrayerSpan(ridge, 2690, 12);
+    addPrayerSpan(ridge, 46, 2.8);
+    addPrayerSpan(ridge, 330, 2.8);
+    addPrayerSpan(ridge, 610, 2.8);
+    addPrayerSpan(ridge, ridge.totalLength * 0.39, 3.2);
+    addPrayerSpan(ridge, 1795, 2.8);
+    addPrayerSpan(ridge, 2690, 2.8);
 
     const rain = getSegmentData('after_the_rain');
-    addPrayerSpan(rain, 95, 12);
-    addPrayerSpan(rain, rain.totalLength * 0.45, 12);
-    addPrayerSpan(rain, rain.totalLength - 180, 12);
+    addPrayerSpan(rain, 95, 2.8);
+    addPrayerSpan(rain, rain.totalLength * 0.45, 2.8);
+    addPrayerSpan(rain, rain.totalLength - 180, 2.8);
 
     const wind = getSegmentData('wind_valley');
-    addPrayerSpan(wind, 85, 14);
-    addPrayerSpan(wind, 1180, 14);
-    addPrayerSpan(wind, wind.totalLength - 110, 13);
+    addPrayerSpan(wind, 85, 3.0);
+    addPrayerSpan(wind, 1180, 3.0);
+    addPrayerSpan(wind, wind.totalLength - 110, 2.8);
 
     const connNorth = getSegmentData('connector_north');
-    addPrayerSpan(connNorth, connNorth.totalLength * 0.48, 12);
+    addPrayerSpan(connNorth, connNorth.totalLength * 0.48, 2.8);
 
     // Lighter tubular Rally Start Gantries (visually distinct from Dandagaun masonry village gate)
     const ridgeGantry = createRallyStartGantry(textures, ridge.samples[0].width);
@@ -674,28 +676,32 @@ export function buildHighlandsWorld(
     placeOnSample(windGantry, getSampleAtS(wind, 14), 0, -0.05);
     root.add(windGantry);
 
-    // Readable Village Location Boards angled slightly toward oncoming drivers
-    const placeBoard = (seg: TrackData, s: number, lat: number, tex: THREE.CanvasTexture, name: string) => {
+    // Readable Village Location Boards angled slightly toward oncoming drivers (scaled to widened shoulder)
+    const placeBoard = (seg: TrackData, s: number, edgeOffset: number, side: 1 | -1, tex: THREE.CanvasTexture, name: string) => {
       const samp = getSampleAtS(seg, s);
+      const lat = (samp.width * 0.5 + edgeOffset) * side;
       const board = createLocationBoard(tex);
       board.name = name;
       board.userData.exportCategory = 'signboards';
       placeOnSample(board, samp, lat, 0);
-      board.rotation.y += lat > 0 ? -0.32 : 0.32;
+      board.rotation.y += side > 0 ? -0.32 : 0.32;
       root.add(board);
     };
-    placeBoard(ridge, 38, 6.6, textures.dandagaunBoard, 'Signboard_Katunje');
-    placeBoard(rain, 26, 6.4, textures.pakhobariBoard, 'Signboard_Pokhara_Start');
-    placeBoard(rain, 535, 6.5, textures.pakhobariBoard, 'Signboard_Pokhara_Town');
-    placeBoard(wind, 28, 7.0, textures.hawakholaBoard, 'Signboard_Mustang_Start');
+    placeBoard(ridge, 38, 1.9, 1, textures.dandagaunBoard, 'Signboard_Katunje');
+    placeBoard(rain, 26, 1.85, 1, textures.pakhobariBoard, 'Signboard_Pokhara_Start');
+    placeBoard(rain, 535, 1.95, 1, textures.pakhobariBoard, 'Signboard_Pokhara_Town');
+    placeBoard(wind, 28, 2.0, 1, textures.hawakholaBoard, 'Signboard_Mustang_Start');
 
     // Authentic Animated Nepal National Flags at Workshop, Temples, Pulbazaar & Pakhobari
     let flagIdx = 0;
-    const addNepalFlagAt = (seg: TrackData, s: number, lat: number, h: number, scale: number, rotOff: number) => {
+    const addNepalFlagAt = (seg: TrackData, s: number, baseLat: number, h: number, scale: number, rotOff: number) => {
+      const samp = getSampleAtS(seg, s);
+      const extraHalfW = samp.width * 0.5 * (1 - 1 / 1.3);
+      const lat = baseLat + Math.sign(baseLat || 1) * extraHalfW;
       const rig = createNepalFlagRig(textures, h, scale);
       rig.group.name = `NepalFlag_${seg.id}_${++flagIdx}`;
       rig.group.userData.exportCategory = 'props';
-      placeOnSample(rig.group, getSampleAtS(seg, s), lat, -0.05);
+      placeOnSample(rig.group, samp, lat, -0.05);
       rig.group.rotation.y += rotOff;
       root.add(rig.group);
       animatedFlags.push(rig);

@@ -60,7 +60,7 @@ export function evaluateChunkTerrainVertexY(wx: number, wz: number, segs: number
 
   // Any grid triangle intersecting a road edge has vertices within sqrt(2) * gridStep of the road edge.
   const gridStep = RALLY_TUNING.chunkSize / segs;
-  const checkRadius = gridStep * 1.48 + 7.5;
+  const checkRadius = gridStep * 1.48 + 9.5;
   const nearby = getNearbyRoadSamples(wx, wz, checkRadius);
 
   let ceiling = Infinity;

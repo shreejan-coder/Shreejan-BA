@@ -31,12 +31,12 @@ export interface DifficultyProfile {
 }
 
 export const BOT_ROSTER: BotDriverProfile[] = [
-  { id: 'bot-1', name: 'Suman', number: 12, skillBias: 1.02, preferredLane: -1.35 },
-  { id: 'bot-2', name: 'Kiran', number: 4, skillBias: 0.99, preferredLane: 1.35 },
-  { id: 'bot-3', name: 'Bikash', number: 23, skillBias: 0.97, preferredLane: -0.6 },
-  { id: 'bot-4', name: 'Aarati', number: 8, skillBias: 0.95, preferredLane: 0.65 },
-  { id: 'bot-5', name: 'Niraj', number: 19, skillBias: 0.92, preferredLane: -1.45 },
-  { id: 'bot-6', name: 'Pemba', number: 31, skillBias: 0.9, preferredLane: 1.4 },
+  { id: 'bot-1', name: 'Suman', number: 12, skillBias: 1.02, preferredLane: -1.8 },
+  { id: 'bot-2', name: 'Kiran', number: 4, skillBias: 0.99, preferredLane: 1.8 },
+  { id: 'bot-3', name: 'Bikash', number: 23, skillBias: 0.97, preferredLane: -0.75 },
+  { id: 'bot-4', name: 'Aarati', number: 8, skillBias: 0.95, preferredLane: 0.8 },
+  { id: 'bot-5', name: 'Niraj', number: 19, skillBias: 0.92, preferredLane: -1.95 },
+  { id: 'bot-6', name: 'Pemba', number: 31, skillBias: 0.9, preferredLane: 1.85 },
 ];
 
 export const DIFFICULTY_PROFILES: Record<BotDifficulty, DifficultyProfile> = {
@@ -88,12 +88,12 @@ export interface GridSlot {
 export const GRID_SLOTS: { player: GridSlot; bots: GridSlot[] } = {
   player: { s: 10.0, lateralOffset: 0 },
   bots: [
-    { s: 28.0, lateralOffset: -1.85 },
-    { s: 28.0, lateralOffset: 1.85 },
-    { s: 22.0, lateralOffset: -1.85 },
-    { s: 22.0, lateralOffset: 1.85 },
-    { s: 16.0, lateralOffset: -1.85 },
-    { s: 16.0, lateralOffset: 1.85 },
+    { s: 28.0, lateralOffset: -2.2 },
+    { s: 28.0, lateralOffset: 2.2 },
+    { s: 22.0, lateralOffset: -2.2 },
+    { s: 22.0, lateralOffset: 2.2 },
+    { s: 16.0, lateralOffset: -2.2 },
+    { s: 16.0, lateralOffset: 2.2 },
   ],
 };
 
@@ -187,7 +187,7 @@ export function computeBotDriverInput(
   const lookMaxLat = Math.max(0.8, lookSample.width * 0.5 - 1.2);
 
   // Base racing lane + apex tuck on tighter bends
-  const apexTuck = difficulty === 'hard' ? 1.15 : 0.9;
+  const apexTuck = difficulty === 'hard' ? 1.5 : 1.15;
   let desiredLat = clamp(profile.preferredLane, -lookMaxLat, lookMaxLat);
   if (Math.abs(lookSample.curvature) > 0.012) {
     desiredLat = clamp(

@@ -139,8 +139,9 @@ function buildRawSpecs(): RawSpec[] {
     const samp = options?.exactS
       ? getSampleAtS(seg, s)
       : (seg.samples.find((p) => p.s >= s) ?? seg.samples[0]);
-    // Offset slightly outward to accommodate wider roads while keeping steps & entrances touching shoulder
-    const adjLat = lat + Math.sign(lat || 1) * 0.9;
+    // Preserve each building's original roadside clearance when roads widen by 30%
+    const extraHalfW = samp.width * 0.5 * (1 - 1 / 1.3);
+    const adjLat = lat + Math.sign(lat || 1) * (0.9 + extraHalfW);
     const wx = samp.point.x + samp.right.x * adjLat;
     const wz = samp.point.z + samp.right.z * adjLat;
     const yaw = Math.atan2(-samp.tangent.x, -samp.tangent.z) + rotOffset;
@@ -471,7 +472,7 @@ export function ensureBuildingLayout(
     const rawH = sampleNaturalHeight(spec.x, spec.z);
     let padY: number;
     if (typeof spec.roadAnchorY === 'number') {
-      if (spec.clampToRoadFloor || (spec.roadLat ?? 0) <= 14.5) {
+      if (spec.clampToRoadFloor || (spec.roadLat ?? 0) <= 16.2) {
         // Roadside houses/shops sit flush with the roadside shoulder terrace so plinths & steps never overhang cut slopes
         padY = clamp(rawH, spec.roadAnchorY - 0.16, spec.roadAnchorY + 0.08) + spec.yOffset;
       } else {

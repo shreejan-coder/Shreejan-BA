@@ -649,7 +649,7 @@ export class ChunkManager {
         if (frac > 0.73) {
           c.setHex(0x756752); // warm stone terrace riser
         } else if (
-          nearRoadDist > 11 &&
+          nearRoadDist > 13.5 &&
           hy > 36 &&
           hy < 126 &&
           (Math.abs(band) % 2 === 1 ? plotGold > 0.34 : plotGold > 0.62)
@@ -1033,8 +1033,10 @@ export class ChunkManager {
           const p = run[poleIdx];
           if (!p || p.x < minX || p.x >= maxX || p.z < minZ || p.z >= maxZ) return;
           const hs = ridge.samples.find((s) => s.s >= houseS) ?? ridge.samples[0];
-          const hx = hs.point.x + hs.right.x * houseLat;
-          const hz = hs.point.z + hs.right.z * houseLat;
+          const extraHalfW = hs.width * 0.5 * (1 - 1 / 1.3);
+          const adjHouseLat = houseLat + Math.sign(houseLat || 1) * extraHalfW;
+          const hx = hs.point.x + hs.right.x * adjHouseLat;
+          const hz = hs.point.z + hs.right.z * adjHouseLat;
           const hy = Math.max(hs.point.y, terrainHeightAt(hx, hz)) + roofH;
           const midX = (p.x + hx) * 0.5;
           const midY = (p.topY + hy) * 0.5 - 0.45;
@@ -1154,8 +1156,8 @@ export class ChunkManager {
       const isVegetationBlocked = (wx: number, wz: number): boolean => {
         const riv = sampleRiverDistance(wx, wz);
         if (riv.dist < riv.halfWidth + 9) return true;
-        // Keep all driving corridors & shoulders clear while letting trees line nearby slopes
-        if (getNearestRoadDistance(wx, wz, 32) < 10.9) return true;
+        // Keep all widened driving corridors & shoulders clear while letting trees line nearby slopes
+        if (getNearestRoadDistance(wx, wz, 32) < 13.4) return true;
         if (isNearBuildingExclusion(wx, wz, sampleNaturalTerrainHeightAt, 1.0)) return true;
         // Preserve Dandagaun plaza & Workshop courtyard + Ridge Hairpin center island
         if (Math.hypot(wx + 2212, wz - 1120) < 28) return true;

@@ -1,0 +1,1536 @@
+import * as THREE from 'three';
+import { ChunkManager } from './ChunkManager';
+import {
+  type AnimatedNepalFlagRig,
+  createFinishLineArch,
+  createLocationBoard,
+  createNepalFlagRig,
+  createPrayerFlags,
+  createRallyStartGantry,
+  createSteelBridge,
+  createTransmissionTower,
+} from './models';
+import {
+  evaluateMacroMeshVertexY,
+  MACRO_DEPTH,
+  MACRO_SEGS_X,
+  MACRO_SEGS_Z,
+  MACRO_WIDTH,
+} from './roadAudit';
+import {
+  getRegionalWeights,
+  getRiverSpinePoints,
+  getRoadSurfaceY,
+  sampleRiverDistance,
+  smoothNoise,
+  terrainHeightAt,
+} from './terrainHeight';
+import type { ProceduralTextureSet } from './textures';
+import {
+  getAllSegments,
+  getSampleAtS,
+  getSegmentData,
+  STAGE_EVENT_IDS,
+} from './tracks';
+import {
+  collectSurfaceTransitions,
+  smoothstep01,
+  SURFACE_BLEND_LEAD_IN_M,
+  SURFACE_BLEND_SPAN_M,
+  SURFACE_BLEND_STEPS,
+} from './surfaceBlend';
+import type { CareerState, EventId, TrackData, TrackSample } from './types';
+
+export interface SkyAnimationOptions {
+  skyTintColor?: THREE.Color;
+  cloudDiffuseColor?: THREE.Color;
+  cloudEmissiveColor?: THREE.Color;
+  cloudEmissiveIntensity?: number;
+  sunDirection?: THREE.Vector3;
+  sunCoreColor?: THREE.Color;
+  sunHaloColor?: THREE.Color;
+  sunHaloOpacity?: number;
+  sunOpacity?: number;
+  moonDirection?: THREE.Vector3;
+  moonOpacity?: number;
+  starOpacity?: number;
+  streetLightLevel?: number;
+}
+
+export interface BuiltWorld {
+  root: THREE.Group;
+  chunkManager: ChunkManager;
+  terrainColliderHeightAt: (x: number, z: number) => number;
+  setActiveStageGates: (eventId: EventId | null) => void;
+  updateAnimatedProps: (
+    elapsedSec: number,
+    focusX?: number,
+    focusZ?: number,
+    options?: SkyAnimationOptions
+  ) => void;
+  dispose: () => void;
+}
+
+function placeOnSample(
+  obj: THREE.Object3D,
+  sample: TrackSample,
+  lateralOffset = 0,
+  yOffset = 0
+): void {
+  obj.position.set(
+    sample.point.x + sample.right.x * lateralOffset,
+    sample.point.y + yOffset,
+    sample.point.z + sample.right.z * lateralOffset
+  );
+  obj.rotation.y = Math.atan2(-sample.tangent.x, -sample.tangent.z);
+}
+
+export function buildHighlandsWorld(
+  textures: ProceduralTextureSet,
+  career: CareerState,
+  isSoftwareGl: boolean,
+  isMobilePerf = false
+): BuiltWorld {
+  const root = new THREE.Group();
+  const disposables: { dispose: () => void }[] = [];
+
+  const chunkManager = new ChunkManager(textures, career, isSoftwareGl, isMobilePerf);
+  root.add(chunkManager.root);
+
+  const allSegments = getAllSegments();
+
+  // 1. Continuous Road Ribbons & Gravel/Mud Shoulders across all 5 connected segments (matte Lambert shading: zero road reflections)
+  const roadMaterials: Record<
+    'dry_pavement' | 'wet_pavement' | 'gravel' | 'mustang_gravel' | 'bridge',
+    THREE.MeshLambertMaterial
+  > = {
+    dry_pavement: new THREE.MeshLambertMaterial({
+      map: textures.dryPavement,
+      color: 0xffffff,
+    }),
+    wet_pavement: new THREE.MeshLambertMaterial({
+      map: textures.wetPavement,
+      color: 0xffffff,
+    }),
+    gravel: new THREE.MeshLambertMaterial({
+      map: textures.gravelRoad,
+      color: 0xffffff,
+    }),
+    mustang_gravel: new THREE.MeshLambertMaterial({
+      map: textures.gravelRoad,
+      color: 0xebd9be,
+    }),
+    bridge: new THREE.MeshLambertMaterial({
+      map: textures.bridgeDeck,
+      color: 0xffffff,
+    }),
+  };
+  Object.values(roadMaterials).forEach((m) => disposables.push(m));
+
+  const roadBuckets: Record<
+    keyof typeof roadMaterials,
+    { seg: TrackData; i: number }[]
+  > = {
+    dry_pavement: [],
+    wet_pavement: [],
+    gravel: [],
+    mustang_gravel: [],
+    bridge: [],
+  };
+
+  const shoulderPos: number[] = [];
+  const shoulderUv: number[] = [];
+  const shoulderIdx: number[] = [];
+  let shV = 0;
+
+  for (const seg of allSegments) {
+    const samples = seg.samples;
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = samples[i];
+      const b = samples[i + 1];
+      const surf = a.surface;
+      if (surf === 'dry_pavement') roadBuckets.dry_pavement.push({ seg, i });
+      else if (surf === 'wet_pavement') roadBuckets.wet_pavement.push({ seg, i });
+      else if (surf === 'bridge') roadBuckets.bridge.push({ seg, i });
+      else if (seg.theme === 'mustang_valley')
+        roadBuckets.mustang_gravel.push({ seg, i });
+      else roadBuckets.gravel.push({ seg, i });
+
+      if (a.surface === 'bridge' && b.surface === 'bridge') continue;
+
+      const shWidth = 1.2;
+      const ha = a.width * 0.5;
+      const hb = b.width * 0.5;
+      const va = a.s / 12;
+      const vb = b.s / 12;
+
+      for (const side of [-1, 1]) {
+        const inA = ha * side;
+        const outA = (ha + shWidth) * side;
+        const skirtA = (ha + shWidth + 0.55) * side;
+        const inB = hb * side;
+        const outB = (hb + shWidth) * side;
+        const skirtB = (hb + shWidth + 0.55) * side;
+
+        const edgeYa = getRoadSurfaceY(a, inA);
+        const edgeYb = getRoadSurfaceY(b, inB);
+
+        // Top gravel shoulder sloping gently out from road edge
+        shoulderPos.push(
+          a.point.x + a.right.x * inA,
+          edgeYa + 0.005,
+          a.point.z + a.right.z * inA,
+
+          a.point.x + a.right.x * outA,
+          edgeYa - 0.14,
+          a.point.z + a.right.z * outA,
+
+          b.point.x + b.right.x * inB,
+          edgeYb + 0.005,
+          b.point.z + b.right.z * inB,
+
+          b.point.x + b.right.x * outB,
+          edgeYb - 0.14,
+          b.point.z + b.right.z * outB
+        );
+        shoulderUv.push(0, va, 0.78, va, 0, vb, 0.78, vb);
+
+        if (side === 1) {
+          shoulderIdx.push(shV, shV + 1, shV + 2, shV + 1, shV + 3, shV + 2);
+        } else {
+          shoulderIdx.push(shV, shV + 2, shV + 1, shV + 1, shV + 2, shV + 3);
+        }
+        shV += 4;
+
+        // Downward roadbed skirt anchoring shoulder cleanly into carved terrain so edges never float
+        shoulderPos.push(
+          a.point.x + a.right.x * outA,
+          edgeYa - 0.14,
+          a.point.z + a.right.z * outA,
+
+          a.point.x + a.right.x * skirtA,
+          edgeYa - 0.65,
+          a.point.z + a.right.z * skirtA,
+
+          b.point.x + b.right.x * outB,
+          edgeYb - 0.14,
+          b.point.z + b.right.z * outB,
+
+          b.point.x + b.right.x * skirtB,
+          edgeYb - 0.65,
+          b.point.z + b.right.z * skirtB
+        );
+        shoulderUv.push(0.78, va, 1, va, 0.78, vb, 1, vb);
+
+        if (side === 1) {
+          shoulderIdx.push(shV, shV + 1, shV + 2, shV + 1, shV + 3, shV + 2);
+        } else {
+          shoulderIdx.push(shV, shV + 2, shV + 1, shV + 1, shV + 2, shV + 3);
+        }
+        shV += 4;
+      }
+    }
+  }
+
+  (Object.keys(roadBuckets) as (keyof typeof roadBuckets)[]).forEach((key) => {
+    const list = roadBuckets[key];
+    if (list.length === 0) return;
+
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    let vCursor = 0;
+
+    for (const item of list) {
+      const a = item.seg.samples[item.i];
+      const b = item.seg.samples[item.i + 1];
+      const ha = a.width * 0.5;
+      const hb = b.width * 0.5;
+      const yLa = getRoadSurfaceY(a, -ha);
+      const yRa = getRoadSurfaceY(a, ha);
+      const yLb = getRoadSurfaceY(b, -hb);
+      const yRb = getRoadSurfaceY(b, hb);
+
+      positions.push(
+        a.point.x - a.right.x * ha,
+        yLa + 0.025,
+        a.point.z - a.right.z * ha,
+
+        a.point.x + a.right.x * ha,
+        yRa + 0.025,
+        a.point.z + a.right.z * ha,
+
+        b.point.x - b.right.x * hb,
+        yLb + 0.025,
+        b.point.z - b.right.z * hb,
+
+        b.point.x + b.right.x * hb,
+        yRb + 0.025,
+        b.point.z + b.right.z * hb
+      );
+      const va = a.s / 14;
+      const vb = b.s / 14;
+      uvs.push(0, va, 1, va, 0, vb, 1, vb);
+
+      indices.push(
+        vCursor,
+        vCursor + 1,
+        vCursor + 2,
+        vCursor + 1,
+        vCursor + 3,
+        vCursor + 2
+      );
+      vCursor += 4;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    disposables.push(geo);
+
+    const mesh = new THREE.Mesh(geo, roadMaterials[key]);
+    mesh.name = `Road_${key}`;
+    mesh.userData.exportCategory = 'roads';
+    mesh.receiveShadow = true;
+    root.add(mesh);
+  });
+
+  // 1b. Seam-anchored 16m smoothstep gradient overlays across paved/wet/gravel transitions
+  {
+    const getBucketKey = (seg: TrackData, surf: TrackSample['surface']): keyof typeof roadMaterials => {
+      if (surf === 'dry_pavement' || surf === 'wet_pavement' || surf === 'bridge') return surf;
+      return seg.theme === 'mustang_valley' ? 'mustang_gravel' : 'gravel';
+    };
+
+    const transMaterials = new Map<keyof typeof roadMaterials, THREE.MeshLambertMaterial>();
+    const getTransMat = (key: keyof typeof roadMaterials): THREE.MeshLambertMaterial => {
+      let m = transMaterials.get(key);
+      if (!m) {
+        const base = roadMaterials[key];
+        m = base.clone();
+        m.transparent = true;
+        m.depthWrite = false;
+        m.polygonOffset = true;
+        m.polygonOffsetFactor = -4;
+        m.polygonOffsetUnits = -4;
+        m.onBeforeCompile = (shader) => {
+          shader.vertexShader = shader.vertexShader
+            .replace(
+              '#include <common>',
+              '#include <common>\nattribute float transAlpha;\nvarying float vTransAlpha;'
+            )
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTransAlpha = transAlpha;');
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nvarying float vTransAlpha;')
+            .replace(
+              '#include <map_fragment>',
+              '#include <map_fragment>\ndiffuseColor.a *= vTransAlpha;'
+            );
+        };
+        m.customProgramCacheKey = () => `surface_seam_${key}`;
+        transMaterials.set(key, m);
+        disposables.push(m);
+      }
+      return m;
+    };
+
+    const transBuckets: Record<
+      keyof typeof roadMaterials,
+      { pos: number[]; uv: number[]; alpha: number[]; idx: number[]; cursor: number }
+    > = {
+      dry_pavement: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      wet_pavement: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      gravel: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      mustang_gravel: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+      bridge: { pos: [], uv: [], alpha: [], idx: [], cursor: 0 },
+    };
+
+    const pushBlendQuad = (
+      bucket: (typeof transBuckets)[keyof typeof roadMaterials],
+      sa: TrackSample,
+      sb: TrackSample,
+      a0: number,
+      a1: number
+    ) => {
+      const ha = sa.width * 0.5;
+      const hb = sb.width * 0.5;
+      const yLa = getRoadSurfaceY(sa, -ha) + 0.029;
+      const yRa = getRoadSurfaceY(sa, ha) + 0.029;
+      const yLb = getRoadSurfaceY(sb, -hb) + 0.029;
+      const yRb = getRoadSurfaceY(sb, hb) + 0.029;
+
+      bucket.pos.push(
+        sa.point.x - sa.right.x * ha,
+        yLa,
+        sa.point.z - sa.right.z * ha,
+        sa.point.x + sa.right.x * ha,
+        yRa,
+        sa.point.z + sa.right.z * ha,
+        sb.point.x - sb.right.x * hb,
+        yLb,
+        sb.point.z - sb.right.z * hb,
+        sb.point.x + sb.right.x * hb,
+        yRb,
+        sb.point.z + sb.right.z * hb
+      );
+      const va = sa.s / 14;
+      const vb = sb.s / 14;
+      bucket.uv.push(0, va, 1, va, 0, vb, 1, vb);
+      bucket.alpha.push(a0, a0, a1, a1);
+      const v = bucket.cursor;
+      bucket.idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2);
+      bucket.cursor += 4;
+    };
+
+    const pushOutgoingGradientStrip = (
+      seg: TrackData,
+      bucketKey: keyof typeof roadMaterials,
+      seamS: number,
+      endS: number
+    ) => {
+      if (endS <= seamS + 0.5) return;
+      const bucket = transBuckets[bucketKey];
+
+      // Tiny full-opacity collar across seamS guarantees zero sub-pixel gap right where base buckets swap
+      const leadStart = Math.max(0, seamS - SURFACE_BLEND_LEAD_IN_M);
+      if (seamS - leadStart > 0.02) {
+        pushBlendQuad(
+          bucket,
+          getSampleAtS(seg, leadStart),
+          getSampleAtS(seg, seamS),
+          1.0,
+          1.0
+        );
+      }
+
+      const steps = SURFACE_BLEND_STEPS;
+      for (let st = 0; st < steps; st++) {
+        const t0 = st / steps;
+        const t1 = (st + 1) / steps;
+        const sa = getSampleAtS(seg, seamS + (endS - seamS) * t0);
+        const sb = getSampleAtS(seg, seamS + (endS - seamS) * t1);
+        const a0 = 1.0 - smoothstep01(t0);
+        const a1 = 1.0 - smoothstep01(t1);
+        pushBlendQuad(bucket, sa, sb, a0, a1);
+      }
+    };
+
+    for (const seg of allSegments) {
+      const transitions = collectSurfaceTransitions(
+        seg.samples,
+        seg.totalLength,
+        SURFACE_BLEND_SPAN_M
+      );
+      for (const tr of transitions) {
+        pushOutgoingGradientStrip(
+          seg,
+          getBucketKey(seg, tr.fromSurface),
+          tr.seamS,
+          tr.endS
+        );
+      }
+    }
+
+    (Object.keys(transBuckets) as (keyof typeof transBuckets)[]).forEach((key) => {
+      const b = transBuckets[key];
+      if (b.pos.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+      geo.setAttribute('transAlpha', new THREE.Float32BufferAttribute(b.alpha, 1));
+      geo.setIndex(b.idx);
+      geo.computeVertexNormals();
+      disposables.push(geo);
+      const m = new THREE.Mesh(geo, getTransMat(key));
+      m.name = `Road_Transition_${key}`;
+      m.userData.exportCategory = 'roads';
+      m.userData.bakeTransAlpha = true;
+      m.receiveShadow = true;
+      m.renderOrder = 1;
+      root.add(m);
+    });
+  }
+
+  if (shoulderPos.length > 0) {
+    const shMat = new THREE.MeshLambertMaterial({
+      map: textures.gravelRoad,
+      color: 0xc5ae89,
+    });
+    const shGeo = new THREE.BufferGeometry();
+    shGeo.setAttribute('position', new THREE.Float32BufferAttribute(shoulderPos, 3));
+    shGeo.setAttribute('uv', new THREE.Float32BufferAttribute(shoulderUv, 2));
+    shGeo.setIndex(shoulderIdx);
+    shGeo.computeVertexNormals();
+    disposables.push(shMat, shGeo);
+
+    const shMesh = new THREE.Mesh(shGeo, shMat);
+    shMesh.name = 'Road_Shoulders_And_Footpaths';
+    shMesh.userData.exportCategory = 'roads';
+    shMesh.receiveShadow = true;
+    root.add(shMesh);
+  }
+
+  // 2. Coarse Distant Macro Landscape Skirt (covers full 6 km x 4 km beneath streamed 250m chunks, audited strictly below all roads/river)
+  {
+    const macroGeo = new THREE.PlaneGeometry(
+      MACRO_WIDTH,
+      MACRO_DEPTH,
+      MACRO_SEGS_X,
+      MACRO_SEGS_Z
+    );
+    macroGeo.rotateX(-Math.PI / 2);
+    const pos = macroGeo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const uvs = new Float32Array(pos.count * 2);
+    const c = new THREE.Color();
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i);
+      const wz = pos.getZ(i);
+      uvs[i * 2] = wx / 22;
+      uvs[i * 2 + 1] = wz / 22;
+
+      const riv = sampleRiverDistance(wx, wz);
+      const hy = evaluateMacroMeshVertexY(wx, wz);
+      pos.setY(i, hy);
+
+      const reg = getRegionalWeights(wx, wz);
+      const n = smoothNoise(wx * 0.012, wz * 0.012);
+
+      if (riv.dist < riv.halfWidth + 28) c.setHex(0x847b6e);
+      else if (reg.mustang > 0.55) c.setHex(n > 0.45 ? 0xc7925e : 0xae7949);
+      else if (reg.rain > 0.5) c.setHex(n > 0.5 ? 0x3b7133 : 0x4d843c);
+      else c.setHex(n > 0.58 ? 0xd4a428 : 0x588a32);
+
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    macroGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    macroGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    macroGeo.computeVertexNormals();
+    const macroMat = new THREE.MeshStandardMaterial({
+      map: textures.terrainGround,
+      vertexColors: true,
+      roughness: 0.95,
+      flatShading: false,
+    });
+    disposables.push(macroGeo, macroMat);
+
+    const macroMesh = new THREE.Mesh(macroGeo, macroMat);
+    macroMesh.name = 'Macro_Landscape_Terrain';
+    macroMesh.userData.exportCategory = 'terrain';
+    root.add(macroMesh);
+  }
+
+  // 3. Continuous Blue-Green River Gorge + Braided Mustang River Channels (environment.png & map.png)
+  {
+    const riverMat = new THREE.MeshStandardMaterial({
+      map: textures.riverWater,
+      color: 0xffffff,
+      roughness: 0.16,
+      metalness: 0.28,
+    });
+    const spine = getRiverSpinePoints();
+    const rPos: number[] = [];
+    const rUv: number[] = [];
+    const rIdx: number[] = [];
+    let rv = 0;
+
+    // Main river ribbon
+    for (let i = 0; i < spine.length - 1; i++) {
+      const a = spine[i];
+      const b = spine[i + 1];
+      const tx = b.x - a.x;
+      const tz = b.z - a.z;
+      const len = Math.hypot(tx, tz) || 1;
+      const rx = -tz / len;
+      const rz = tx / len;
+      const hwA = a.isBraided ? 18 : a.halfWidth * 0.72;
+      const hwB = b.isBraided ? 18 : b.halfWidth * 0.72;
+      const v0 = i * 0.85;
+      const v1 = (i + 1) * 0.85;
+
+      rPos.push(
+        a.x - rx * hwA,
+        a.y,
+        a.z - rz * hwA,
+        a.x + rx * hwA,
+        a.y,
+        a.z + rz * hwA,
+        b.x - rx * hwB,
+        b.y,
+        b.z - rz * hwB,
+        b.x + rx * hwB,
+        b.y,
+        b.z + rz * hwB
+      );
+      rUv.push(0, v0, 1, v0, 0, v1, 1, v1);
+      rIdx.push(rv, rv + 1, rv + 2, rv + 1, rv + 3, rv + 2);
+      rv += 4;
+
+      // Secondary braided river stream in Wind Valley
+      if (a.isBraided && b.isBraided) {
+        const shiftA = Math.sin(i * 0.55) * 42 + 24;
+        const shiftB = Math.sin((i + 1) * 0.55) * 42 + 24;
+        const bw = 11;
+        rPos.push(
+          a.x + rx * (shiftA - bw),
+          a.y + 0.08,
+          a.z + rz * (shiftA - bw),
+          a.x + rx * (shiftA + bw),
+          a.y + 0.08,
+          a.z + rz * (shiftA + bw),
+          b.x + rx * (shiftB - bw),
+          b.y + 0.08,
+          b.z + rz * (shiftB - bw),
+          b.x + rx * (shiftB + bw),
+          b.y + 0.08,
+          b.z + rz * (shiftB + bw)
+        );
+        rUv.push(0, v0, 1, v0, 0, v1, 1, v1);
+        rIdx.push(rv, rv + 1, rv + 2, rv + 1, rv + 3, rv + 2);
+        rv += 4;
+      }
+    }
+
+    const rGeo = new THREE.BufferGeometry();
+    rGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
+    rGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
+    rGeo.setIndex(rIdx);
+    rGeo.computeVertexNormals();
+    disposables.push(riverMat, rGeo);
+    const riverMesh = new THREE.Mesh(rGeo, riverMat);
+    riverMesh.name = 'River_Gorge_And_Streams';
+    riverMesh.userData.exportCategory = 'terrain';
+    root.add(riverMesh);
+  }
+
+  // 4. Steel Truss Gorge Bridge, Village Entry Gates, Location Boards, Start Gantries, Animated Nepal Flags & High-Voltage Grid
+  const animatedFlags: AnimatedNepalFlagRig[] = [];
+  {
+    const ridge = getSegmentData('ridge_road');
+    if (ridge.bridgeRange) {
+      const { startS, endS } = ridge.bridgeRange;
+      const midS = (startS + endS) * 0.5;
+      const midSample = getSampleAtS(ridge, midS);
+      const bridgeLen = endS - startS + 6;
+      const bridge = createSteelBridge(bridgeLen, midSample.width, textures);
+      bridge.name = 'Bridge_Gorge_SteelTruss';
+      bridge.userData.exportCategory = 'bridges';
+      placeOnSample(bridge, midSample, 0, -0.02);
+      root.add(bridge);
+    }
+
+    // Prayer flags across village gates, passes, bridge approach, and settlements
+    let prayerIndex = 0;
+    const addPrayerSpan = (seg: TrackData, s: number, span: number) => {
+      const flags = createPrayerFlags(span);
+      flags.name = `PrayerFlags_${seg.id}_${++prayerIndex}`;
+      flags.userData.exportCategory = 'props';
+      placeOnSample(flags, getSampleAtS(seg, s));
+      root.add(flags);
+    };
+
+    addPrayerSpan(ridge, 46, 12);
+    addPrayerSpan(ridge, 330, 12);
+    addPrayerSpan(ridge, 610, 12);
+    addPrayerSpan(ridge, ridge.totalLength * 0.39, 13);
+    addPrayerSpan(ridge, 1795, 12);
+    addPrayerSpan(ridge, 2690, 12);
+
+    const rain = getSegmentData('after_the_rain');
+    addPrayerSpan(rain, 95, 12);
+    addPrayerSpan(rain, rain.totalLength * 0.45, 12);
+    addPrayerSpan(rain, rain.totalLength - 180, 12);
+
+    const wind = getSegmentData('wind_valley');
+    addPrayerSpan(wind, 85, 14);
+    addPrayerSpan(wind, 1180, 14);
+    addPrayerSpan(wind, wind.totalLength - 110, 13);
+
+    const connNorth = getSegmentData('connector_north');
+    addPrayerSpan(connNorth, connNorth.totalLength * 0.48, 12);
+
+    // Lighter tubular Rally Start Gantries (visually distinct from Dandagaun masonry village gate)
+    const ridgeGantry = createRallyStartGantry(textures, ridge.samples[0].width);
+    ridgeGantry.name = 'StartGantry_Bhaktapur';
+    ridgeGantry.userData.exportCategory = 'props';
+    placeOnSample(ridgeGantry, getSampleAtS(ridge, 22), 0, -0.05);
+    root.add(ridgeGantry);
+
+    const rainGantry = createRallyStartGantry(textures, rain.samples[0].width);
+    rainGantry.name = 'StartGantry_Pokhara';
+    rainGantry.userData.exportCategory = 'props';
+    placeOnSample(rainGantry, getSampleAtS(rain, 14), 0, -0.05);
+    root.add(rainGantry);
+
+    const windGantry = createRallyStartGantry(textures, wind.samples[0].width);
+    windGantry.name = 'StartGantry_Mustang';
+    windGantry.userData.exportCategory = 'props';
+    placeOnSample(windGantry, getSampleAtS(wind, 14), 0, -0.05);
+    root.add(windGantry);
+
+    // Readable Village Location Boards angled slightly toward oncoming drivers
+    const placeBoard = (seg: TrackData, s: number, lat: number, tex: THREE.CanvasTexture, name: string) => {
+      const samp = getSampleAtS(seg, s);
+      const board = createLocationBoard(tex);
+      board.name = name;
+      board.userData.exportCategory = 'signboards';
+      placeOnSample(board, samp, lat, 0);
+      board.rotation.y += lat > 0 ? -0.32 : 0.32;
+      root.add(board);
+    };
+    placeBoard(ridge, 38, 6.6, textures.dandagaunBoard, 'Signboard_Katunje');
+    placeBoard(rain, 26, 6.4, textures.pakhobariBoard, 'Signboard_Pokhara_Start');
+    placeBoard(rain, 535, 6.5, textures.pakhobariBoard, 'Signboard_Pokhara_Town');
+    placeBoard(wind, 28, 7.0, textures.hawakholaBoard, 'Signboard_Mustang_Start');
+
+    // Authentic Animated Nepal National Flags at Workshop, Temples, Pulbazaar & Pakhobari
+    let flagIdx = 0;
+    const addNepalFlagAt = (seg: TrackData, s: number, lat: number, h: number, scale: number, rotOff: number) => {
+      const rig = createNepalFlagRig(textures, h, scale);
+      rig.group.name = `NepalFlag_${seg.id}_${++flagIdx}`;
+      rig.group.userData.exportCategory = 'props';
+      placeOnSample(rig.group, getSampleAtS(seg, s), lat, -0.05);
+      rig.group.rotation.y += rotOff;
+      root.add(rig.group);
+      animatedFlags.push(rig);
+    };
+    addNepalFlagAt(ridge, 4, -9.2, 5.9, 1.0, -0.24);
+    addNepalFlagAt(ridge, 28, -7.8, 6.2, 1.05, -0.32);
+    addNepalFlagAt(ridge, 646, 8.2, 6.4, 0.95, 0.35);
+    addNepalFlagAt(ridge, 1185, -8.0, 6.5, 1.0, -0.35);
+    addNepalFlagAt(ridge, 2720, 7.5, 6.4, 1.0, 0.35);
+    addNepalFlagAt(rain, rain.totalLength * 0.44, -7.4, 6.2, 0.95, -0.3);
+    addNepalFlagAt(wind, wind.totalLength - 48, 7.8, 6.2, 0.95, 0.3);
+
+    // Tall Galvanized Lattice Transmission Towers on opposite gorge & ridge crests with high-voltage span wires
+    const towerPositions = [
+      { x: -460, z: 390, h: 42 },
+      { x: 390, z: 620, h: 40 },
+      { x: -1580, z: 920, h: 38 },
+      { x: -1020, z: 540, h: 40 },
+    ];
+    const towers: { pos: THREE.Vector3; h: number; yaw: number }[] = [];
+    const wireYaw = Math.atan2(390 - -460, 620 - 390) + Math.PI * 0.5;
+    for (let ti = 0; ti < towerPositions.length; ti++) {
+      const tp = towerPositions[ti];
+      const ty = terrainHeightAt(tp.x, tp.z) - 0.6;
+      const tower = createTransmissionTower(tp.h);
+      tower.name = `TransmissionTower_${ti + 1}`;
+      tower.userData.exportCategory = 'utilities';
+      tower.position.set(tp.x, ty, tp.z);
+      tower.rotation.y = ti < 2 ? wireYaw : Math.atan2(-1020 - -1580, 540 - 920) + Math.PI * 0.5;
+      root.add(tower);
+      towers.push({ pos: new THREE.Vector3(tp.x, ty, tp.z), h: tp.h, yaw: tower.rotation.y });
+    }
+
+    // Catenary high-voltage span conductors between transmission tower pairs
+    const hvPoints: number[] = [];
+    const armDefs = [
+      { yFrac: 0.74, span: 6.2 },
+      { yFrac: 0.89, span: 4.6 },
+    ];
+    for (const [idxA, idxB] of [[0, 1], [2, 3]]) {
+      const tA = towers[idxA];
+      const tB = towers[idxB];
+      const rightVec = new THREE.Vector3(Math.cos(tA.yaw), 0, -Math.sin(tA.yaw));
+      for (const arm of armDefs) {
+        for (const side of [-1, 1]) {
+          const p1 = tA.pos
+            .clone()
+            .addScaledVector(rightVec, arm.span * side)
+            .add(new THREE.Vector3(0, tA.h * arm.yFrac - 1.3, 0));
+          const p2 = tB.pos
+            .clone()
+            .addScaledVector(rightVec, arm.span * side)
+            .add(new THREE.Vector3(0, tB.h * arm.yFrac - 1.3, 0));
+          const segs = 12;
+          for (let i = 0; i < segs; i++) {
+            const u0 = i / segs;
+            const u1 = (i + 1) / segs;
+            const sag0 = Math.sin(u0 * Math.PI) * 24;
+            const sag1 = Math.sin(u1 * Math.PI) * 24;
+            hvPoints.push(
+              THREE.MathUtils.lerp(p1.x, p2.x, u0),
+              THREE.MathUtils.lerp(p1.y, p2.y, u0) - sag0,
+              THREE.MathUtils.lerp(p1.z, p2.z, u0),
+              THREE.MathUtils.lerp(p1.x, p2.x, u1),
+              THREE.MathUtils.lerp(p1.y, p2.y, u1) - sag1,
+              THREE.MathUtils.lerp(p1.z, p2.z, u1)
+            );
+          }
+        }
+      }
+    }
+    const hvGeo = new THREE.BufferGeometry();
+    hvGeo.setAttribute('position', new THREE.Float32BufferAttribute(hvPoints, 3));
+    const hvMat = new THREE.LineBasicMaterial({ color: 0x1e293b });
+    disposables.push(hvGeo, hvMat);
+    const hvLines = new THREE.LineSegments(hvGeo, hvMat);
+    hvLines.name = 'HV_Powerlines';
+    hvLines.userData.exportCategory = 'utilities';
+    hvLines.userData.wireRadius = 0.09;
+    root.add(hvLines);
+  }
+
+  // 5. Layered Forested Ridges, Overlapping Blue Hills & Northern Snow-Covered Himalayan Skyline
+  {
+    const hillGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x3e714f,
+      roughness: 0.92,
+      flatShading: true,
+    });
+    const hillSageMat = new THREE.MeshStandardMaterial({
+      color: 0x4e847e,
+      roughness: 0.9,
+      flatShading: true,
+    });
+    const hillBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x5b89ad,
+      roughness: 0.88,
+      flatShading: true,
+    });
+    const horizonMountainMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.04,
+      flatShading: true,
+      fog: false,
+    });
+    disposables.push(hillGreenMat, hillSageMat, hillBlueMat, horizonMountainMat);
+
+    // Outer forested & misty blue ridgelines placed strictly outside the 6 km x 4 km playable basin
+    for (let i = 0; i < 36; i++) {
+      const ang = (i / 36) * Math.PI * 2;
+      const ring = i % 2;
+      const distX = (ring === 0 ? 3950 : 4750) + (i % 3) * 260;
+      const distZ = (ring === 0 ? 2950 : 3620) + (i % 2) * 260;
+      const h = (ring === 0 ? 340 : 520) + (i % 4) * 85;
+      const mat =
+        ring === 1 ? hillBlueMat : Math.sin(ang) < 0 ? hillSageMat : hillGreenMat;
+      const ridgeGeo = new THREE.ConeGeometry(700 + (i % 3) * 140, h, 6);
+      disposables.push(ridgeGeo);
+      const ridge = new THREE.Mesh(ridgeGeo, mat);
+      ridge.name = `Outer_Ridge_${String(i + 1).padStart(2, '0')}`;
+      ridge.userData.exportCategory = 'terrain';
+      ridge.position.set(Math.cos(ang) * distX, h * 0.36, Math.sin(ang) * distZ);
+      ridge.rotation.y = i * 0.55;
+      root.add(ridge);
+    }
+
+    // Northern layered misty blue foothills bridging playable terrain to the snowy Himalayan skyline
+    for (let i = 0; i < 12; i++) {
+      const fx = -3100 + i * 560;
+      const fz = -2550 - (i % 2) * 320;
+      const fh = 320 + (i % 3) * 85;
+      const foothillGeo = new THREE.ConeGeometry(620 + (i % 2) * 120, fh, 6);
+      disposables.push(foothillGeo);
+      const foothill = new THREE.Mesh(
+        foothillGeo,
+        i % 2 === 0 ? hillSageMat : hillBlueMat
+      );
+      foothill.name = `Northern_Foothill_${String(i + 1).padStart(2, '0')}`;
+      foothill.userData.exportCategory = 'terrain';
+      foothill.position.set(fx, fh * 0.34, fz);
+      foothill.rotation.y = i * 0.9;
+      root.add(foothill);
+    }
+
+    const createHorizonPeakGeometry = (
+      radius: number,
+      height: number,
+      radialSegments: number
+    ) => {
+      const geo = new THREE.ConeGeometry(radius, height, radialSegments, 4, false);
+      const pos = geo.attributes.position;
+      const colors = new Float32Array(pos.count * 3);
+      const rockCol = new THREE.Color(0x496d99);
+      const midCol = new THREE.Color(0x7c9cbe);
+      const snowCol = new THREE.Color(0xf8fcff);
+      const cTmp = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const hFrac = Math.max(0, Math.min(1, (y + height * 0.5) / height));
+        if (hFrac >= 0.6) {
+          cTmp.copy(snowCol);
+        } else if (hFrac >= 0.42) {
+          cTmp.lerpColors(midCol, snowCol, (hFrac - 0.42) / 0.18);
+        } else {
+          cTmp.lerpColors(rockCol, midCol, hFrac / 0.42);
+        }
+        colors[i * 3] = cTmp.r;
+        colors[i * 3 + 1] = cTmp.g;
+        colors[i * 3 + 2] = cTmp.b;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      return geo;
+    };
+
+    // Grand snow-capped Himalayan skyline massifs across the northern (-Z) horizon (single-mesh vertex-colored -> zero Z-fighting)
+    const peaks = [
+      { x: -3250, z: -3350, r: 780, h: 920 },
+      { x: -2350, z: -3480, r: 860, h: 1120 },
+      { x: -1450, z: -3600, r: 920, h: 1280 },
+      { x: -450, z: -3680, r: 980, h: 1380 },
+      { x: 520, z: -3580, r: 930, h: 1290 },
+      { x: 1480, z: -3500, r: 880, h: 1180 },
+      { x: 2450, z: -3380, r: 840, h: 1050 },
+      { x: 3280, z: -3240, r: 760, h: 900 },
+    ];
+    for (let idx = 0; idx < peaks.length; idx++) {
+      const pk = peaks[idx];
+      const peakGeo = createHorizonPeakGeometry(pk.r, pk.h, 7);
+      disposables.push(peakGeo);
+      const peakMesh = new THREE.Mesh(peakGeo, horizonMountainMat);
+      peakMesh.name = `Himalayan_Peak_${String(idx + 1).padStart(2, '0')}`;
+      peakMesh.userData.exportCategory = 'terrain';
+      peakMesh.position.set(pk.x, pk.h * 0.42 + 40, pk.z);
+      peakMesh.rotation.y = pk.x * 0.005;
+      root.add(peakMesh);
+
+      const shoulderGeo = createHorizonPeakGeometry(pk.r * 0.62, pk.h * 0.72, 6);
+      disposables.push(shoulderGeo);
+      const shoulder = new THREE.Mesh(shoulderGeo, horizonMountainMat);
+      shoulder.name = `Himalayan_Shoulder_${String(idx + 1).padStart(2, '0')}`;
+      shoulder.userData.exportCategory = 'terrain';
+      shoulder.position.set(
+        pk.x + (idx % 2 === 0 ? 440 : -440),
+        pk.h * 0.34 + 30,
+        pk.z + 240
+      );
+      shoulder.rotation.y = idx * 0.7;
+      root.add(shoulder);
+    }
+  }
+
+  // 5b. Moving Himalayan Sky Dome, Sun Disc & Halo, and Stylized Drifting 3D Clouds
+  const skyDomeGeo = new THREE.SphereGeometry(5200, 28, 16);
+  const skyDomeMat = new THREE.MeshBasicMaterial({
+    map: textures.skyCloudLayer,
+    color: 0xffffff,
+    side: THREE.BackSide,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+  });
+  disposables.push(skyDomeGeo, skyDomeMat);
+  const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+  skyDome.name = 'Dynamic_SkyDome';
+  skyDome.userData.exportExclude = true;
+  skyDome.renderOrder = -10;
+  root.add(skyDome);
+
+  // Visible cinematic sun disc & soft outer atmospheric glow anchored to sky dome
+  const sunGroup = new THREE.Group();
+  sunGroup.name = 'Dynamic_SunGroup';
+  sunGroup.userData.exportExclude = true;
+  const sunCoreGeo = new THREE.CircleGeometry(145, 24);
+  const sunCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xfff3d1,
+    transparent: true,
+    opacity: 1,
+    fog: false,
+    depthWrite: false,
+  });
+  const sunCoreMesh = new THREE.Mesh(sunCoreGeo, sunCoreMat);
+  sunGroup.add(sunCoreMesh);
+
+  const sunHaloGeo = new THREE.CircleGeometry(420, 24);
+  const sunHaloMat = new THREE.MeshBasicMaterial({
+    color: 0xffd194,
+    transparent: true,
+    opacity: 0.34,
+    fog: false,
+    depthWrite: false,
+  });
+  const sunHaloMesh = new THREE.Mesh(sunHaloGeo, sunHaloMat);
+  sunHaloMesh.position.z = -12;
+  sunGroup.add(sunHaloMesh);
+  sunGroup.renderOrder = -9;
+  disposables.push(sunCoreGeo, sunCoreMat, sunHaloGeo, sunHaloMat);
+  root.add(sunGroup);
+
+  // Textured Lunar Disc & Soft Cool Glow for Twilight/Night Skies
+  const moonGroup = new THREE.Group();
+  moonGroup.name = 'Dynamic_MoonGroup';
+  moonGroup.userData.exportExclude = true;
+  const moonDiscGeo = new THREE.CircleGeometry(210, 32);
+  const moonDiscMat = new THREE.MeshBasicMaterial({
+    map: textures.moonSurface,
+    color: 0xf8fafc,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonDiscMesh = new THREE.Mesh(moonDiscGeo, moonDiscMat);
+  moonGroup.add(moonDiscMesh);
+
+  const moonInnerGlowGeo = new THREE.CircleGeometry(305, 28);
+  const moonInnerGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xbfdbfe,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonInnerGlow = new THREE.Mesh(moonInnerGlowGeo, moonInnerGlowMat);
+  moonInnerGlow.position.z = -10;
+  moonGroup.add(moonInnerGlow);
+
+  const moonOuterGlowGeo = new THREE.CircleGeometry(470, 28);
+  const moonOuterGlowMat = new THREE.MeshBasicMaterial({
+    color: 0x60a5fa,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonOuterGlow = new THREE.Mesh(moonOuterGlowGeo, moonOuterGlowMat);
+  moonOuterGlow.position.z = -20;
+  moonGroup.add(moonOuterGlow);
+  moonGroup.renderOrder = -8;
+  moonGroup.visible = false;
+  disposables.push(
+    moonDiscGeo,
+    moonDiscMat,
+    moonInnerGlowGeo,
+    moonInnerGlowMat,
+    moonOuterGlowGeo,
+    moonOuterGlowMat
+  );
+  root.add(moonGroup);
+
+  // Night Starfield Dome
+  const starCount = 420;
+  const starPos = new Float32Array(starCount * 3);
+  const starCol = new Float32Array(starCount * 3);
+  const sColor = new THREE.Color();
+  for (let i = 0; i < starCount; i++) {
+    const theta = ((i * 2.399963) % (Math.PI * 2));
+    const u = 0.08 + ((i * 0.6180339) % 0.88); // elevation sin(phi) from 5° to 75°
+    const r = 4560;
+    const horiz = Math.sqrt(Math.max(0, 1 - u * u)) * r;
+    starPos[i * 3] = Math.cos(theta) * horiz;
+    starPos[i * 3 + 1] = u * r;
+    starPos[i * 3 + 2] = Math.sin(theta) * horiz;
+    const tint = i % 5 === 0 ? 0xfef3c7 : i % 3 === 0 ? 0xbfdbfe : 0xf8fafc;
+    sColor.setHex(tint);
+    starCol[i * 3] = sColor.r;
+    starCol[i * 3 + 1] = sColor.g;
+    starCol[i * 3 + 2] = sColor.b;
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
+  const starMat = new THREE.PointsMaterial({
+    size: 28,
+    sizeAttenuation: true,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const starPoints = new THREE.Points(starGeo, starMat);
+  starPoints.name = 'Dynamic_Starfield';
+  starPoints.userData.exportExclude = true;
+  starPoints.renderOrder = -9;
+  starPoints.visible = false;
+  disposables.push(starGeo, starMat);
+  root.add(starPoints);
+
+  interface DriftingCloud {
+    group: THREE.Group;
+    offsetX: number;
+    baseY: number;
+    offsetZ: number;
+    speedX: number;
+    speedZ: number;
+    bobPhase: number;
+  }
+  const driftingClouds: DriftingCloud[] = [];
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fbff,
+    emissive: 0xdbeafe,
+    emissiveIntensity: 0.38,
+    roughness: 0.88,
+    flatShading: true,
+    fog: false,
+    transparent: true,
+    opacity: 0.92,
+  });
+  {
+    const puffGeo = new THREE.DodecahedronGeometry(1, 0);
+    disposables.push(cloudMat, puffGeo);
+
+    for (let i = 0; i < 36; i++) {
+      const cg = new THREE.Group();
+      cg.name = `Dynamic_Cloud_${i + 1}`;
+      cg.userData.exportExclude = true;
+      const puffCount = 3 + (i % 3);
+      for (let p = 0; p < puffCount; p++) {
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
+        const rx = 26 + ((i * 11 + p * 7) % 24);
+        const ry = 10 + ((i + p) % 3) * 4.5;
+        const rz = 19 + ((i * 5 + p * 9) % 16);
+        puff.scale.set(rx, ry, rz);
+        puff.position.set(
+          (p - (puffCount - 1) * 0.5) * 28,
+          p === 1 ? 6.0 : ((p % 2) - 0.5) * 3.5,
+          ((p % 2) - 0.5) * 11
+        );
+        cg.add(puff);
+      }
+
+      const ox = -2400 + ((i * 613) % 4800);
+      const oz = -2400 + ((i * 467) % 4800);
+      const by = 148 + ((i * 47) % 185);
+      const scaleMult = 0.85 + (i % 4) * 0.24;
+      cg.scale.setScalar(scaleMult);
+      cg.position.set(ox, by, oz);
+      cg.rotation.y = (i * 0.7) % Math.PI;
+      root.add(cg);
+
+      driftingClouds.push({
+        group: cg,
+        offsetX: ox,
+        baseY: by,
+        offsetZ: oz,
+        speedX: 16 + (i % 5) * 3.8,
+        speedZ: -3.2 + (i % 4) * 1.4,
+        bobPhase: i * 0.85,
+      });
+    }
+  }
+
+  // 5c. Birds Flying Across the Sky (periodic valley-corridor flocks visible near driver & garage skyline)
+  interface BirdMember {
+    pivot: THREE.Group;
+    leftWing: THREE.Mesh;
+    rightWing: THREE.Mesh;
+    localX: number;
+    localY: number;
+    localZ: number;
+    flapPhase: number;
+  }
+  interface SkyFlockPass {
+    flockGroup: THREE.Group;
+    birds: BirdMember[];
+    anchorX: number;
+    anchorZ: number;
+    lastCycleIdx: number;
+    relStartX: number;
+    startY: number;
+    relStartZ: number;
+    relEndX: number;
+    endY: number;
+    relEndZ: number;
+    arcLateral: number;
+    cycleSec: number;
+    activeSec: number;
+    phaseOffset: number;
+  }
+  const skyFlocks: SkyFlockPass[] = [];
+  {
+    const birdMat = new THREE.MeshStandardMaterial({
+      color: 0x171a21,
+      roughness: 0.75,
+      flatShading: true,
+    });
+    const wingGeo = new THREE.BoxGeometry(1.45, 0.08, 0.42);
+    const bodyGeo = new THREE.ConeGeometry(0.18, 0.96, 5);
+    bodyGeo.rotateX(Math.PI / 2);
+    disposables.push(birdMat, wingGeo, bodyGeo);
+
+    const flockDefs = [
+      {
+        relStartX: -260,
+        startY: 126,
+        relStartZ: 110,
+        relEndX: 280,
+        endY: 152,
+        relEndZ: -260,
+        arcLateral: 65,
+        cycleSec: 22,
+        activeSec: 16,
+        phaseOffset: 2,
+        count: 5,
+      },
+      {
+        relStartX: 290,
+        startY: 142,
+        relStartZ: 60,
+        relEndX: -250,
+        endY: 168,
+        relEndZ: -290,
+        arcLateral: -75,
+        cycleSec: 25,
+        activeSec: 17,
+        phaseOffset: 10,
+        count: 4,
+      },
+      {
+        relStartX: -190,
+        startY: 134,
+        relStartZ: -310,
+        relEndX: 310,
+        endY: 160,
+        relEndZ: -80,
+        arcLateral: 55,
+        cycleSec: 28,
+        activeSec: 18,
+        phaseOffset: 16,
+        count: 6,
+      },
+      {
+        relStartX: -320,
+        startY: 154,
+        relStartZ: -120,
+        relEndX: 190,
+        endY: 180,
+        relEndZ: -360,
+        arcLateral: -85,
+        cycleSec: 30,
+        activeSec: 19,
+        phaseOffset: 21,
+        count: 4,
+      },
+      {
+        relStartX: 160,
+        startY: 128,
+        relStartZ: -220,
+        relEndX: -290,
+        endY: 158,
+        relEndZ: -95,
+        arcLateral: 70,
+        cycleSec: 26,
+        activeSec: 17,
+        phaseOffset: 6,
+        count: 5,
+      },
+    ];
+
+    flockDefs.forEach((def, fi) => {
+      const flockGroup = new THREE.Group();
+      flockGroup.name = `Dynamic_BirdFlock_${fi + 1}`;
+      flockGroup.userData.exportExclude = true;
+      const birds: BirdMember[] = [];
+      for (let i = 0; i < def.count; i++) {
+        const pivot = new THREE.Group();
+        const body = new THREE.Mesh(bodyGeo, birdMat);
+        pivot.add(body);
+        const leftWing = new THREE.Mesh(wingGeo, birdMat);
+        leftWing.position.x = -0.72;
+        pivot.add(leftWing);
+        const rightWing = new THREE.Mesh(wingGeo, birdMat);
+        rightWing.position.x = 0.72;
+        pivot.add(rightWing);
+        pivot.scale.setScalar(1.45 + (i === 0 ? 0.16 : 0));
+
+        // Natural V-formation offsets
+        const side = i === 0 ? 0 : i % 2 === 1 ? -1 : 1;
+        const rank = Math.ceil(i / 2);
+        const localX = side * rank * 5.8;
+        const localY = (i % 2) * 1.4 - rank * 0.4;
+        const localZ = -rank * 4.8;
+        pivot.position.set(localX, localY, localZ);
+        flockGroup.add(pivot);
+        birds.push({
+          pivot,
+          leftWing,
+          rightWing,
+          localX,
+          localY,
+          localZ,
+          flapPhase: fi * 1.9 + i * 0.85,
+        });
+      }
+      root.add(flockGroup);
+      skyFlocks.push({
+        flockGroup,
+        birds,
+        anchorX: -2220,
+        anchorZ: 1120,
+        lastCycleIdx: -1,
+        relStartX: def.relStartX,
+        startY: def.startY,
+        relStartZ: def.relStartZ,
+        relEndX: def.relEndX,
+        endY: def.endY,
+        relEndZ: def.relEndZ,
+        arcLateral: def.arcLateral,
+        cycleSec: def.cycleSec,
+        activeSec: def.activeSec,
+        phaseOffset: def.phaseOffset,
+      });
+    });
+  }
+
+  // 6. Permanent Stage Start Markers (visible in Free Roam so driver can spot stage entrances)
+  const startBeaconGroup = new THREE.Group();
+  startBeaconGroup.name = 'StageStartBeacons';
+  startBeaconGroup.userData.exportExclude = true;
+  root.add(startBeaconGroup);
+  for (const evId of STAGE_EVENT_IDS) {
+    const seg = getSegmentData(evId);
+    const samp = seg.samples[0];
+    const halfW = samp.width * 0.5 + 0.85;
+    const markerColor =
+      evId === 'ridge_road' ? 0xf59e0b : evId === 'after_the_rain' ? 0x14b8a6 : 0xef4444;
+    const mat = new THREE.MeshStandardMaterial({ color: markerColor, roughness: 0.45 });
+    disposables.push(mat);
+
+    const g = new THREE.Group();
+    placeOnSample(g, samp, 0, 0);
+    [-halfW, halfW].forEach((px) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 3.6, 8), mat);
+      pole.position.set(px, 1.8, 0);
+      g.add(pole);
+    });
+    startBeaconGroup.add(g);
+  }
+
+  // 7. Dynamic Checkpoint Gates & Championship Finish Line Arch for Active Timed Stage
+  const activeGatesGroup = new THREE.Group();
+  activeGatesGroup.name = 'Dynamic_ActiveStageGates';
+  activeGatesGroup.userData.exportExclude = true;
+  root.add(activeGatesGroup);
+  const gatePostMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45 });
+  const gatePostCapMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.7,
+    roughness: 0.3,
+  });
+  disposables.push(gatePostMat, gatePostCapMat);
+
+  const setActiveStageGates = (eventId: EventId | null) => {
+    while (activeGatesGroup.children.length > 0) {
+      const child = activeGatesGroup.children[0];
+      activeGatesGroup.remove(child);
+    }
+    if (!eventId) return;
+
+    const track = getSegmentData(eventId);
+    track.checkpoints.forEach((cp, idx) => {
+      const samp = getSampleAtS(track, cp.s);
+      const isFinish = idx === track.checkpoints.length - 1;
+      if (isFinish) {
+        const finishArch = createFinishLineArch(textures, samp.width);
+        placeOnSample(finishArch, samp, 0, -0.02);
+        activeGatesGroup.add(finishArch);
+        return;
+      }
+
+      const halfW = samp.width * 0.5 + 0.55;
+      const gate = new THREE.Group();
+      placeOnSample(gate, samp, 0, 0);
+
+      [-halfW, halfW].forEach((gx) => {
+        const pole = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.11, 0.14, 2.7, 8),
+          gatePostMat
+        );
+        pole.position.set(gx, 1.35, 0);
+        gate.add(pole);
+
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 6), gatePostCapMat);
+        cap.position.set(gx, 2.78, 0);
+        gate.add(cap);
+      });
+
+      activeGatesGroup.add(gate);
+    });
+  };
+
+  setActiveStageGates(career.selectedEvent);
+
+  const _cloudSpan = 4800;
+  const _cloudHalf = 2400;
+  const _sunDirNorm = new THREE.Vector3(0.7, 0.35, -0.3).normalize();
+  const _moonDirNorm = new THREE.Vector3(-0.35, 0.32, -0.88).normalize();
+
+  const updateAnimatedProps = (
+    elapsedSec: number,
+    focusX = 0,
+    focusZ = 0,
+    options?: SkyAnimationOptions
+  ) => {
+    // Move sky dome & drift sky clouds noticeably across the sky
+    skyDome.position.set(focusX, 0, focusZ);
+    skyDome.rotation.y = elapsedSec * 0.008;
+    textures.skyCloudLayer.offset.x = (elapsedSec * 0.011) % 1;
+    if (options?.skyTintColor) {
+      skyDomeMat.color.copy(options.skyTintColor);
+    }
+
+    // Update visible sun disc & sunset/morning atmospheric halo
+    if (options?.sunDirection) {
+      _sunDirNorm.copy(options.sunDirection).normalize();
+    }
+    const sunOpacity = options?.sunOpacity ?? 1;
+    sunGroup.visible = sunOpacity > 0.02;
+    if (sunGroup.visible) {
+      sunGroup.position.set(
+        focusX + _sunDirNorm.x * 4300,
+        _sunDirNorm.y * 4300,
+        focusZ + _sunDirNorm.z * 4300
+      );
+      sunGroup.lookAt(focusX, 80, focusZ);
+      if (options?.sunCoreColor) sunCoreMat.color.copy(options.sunCoreColor);
+      if (options?.sunHaloColor) sunHaloMat.color.copy(options.sunHaloColor);
+      sunCoreMat.opacity = sunOpacity;
+      if (typeof options?.sunHaloOpacity === 'number') {
+        sunHaloMat.opacity = options.sunHaloOpacity * sunOpacity;
+      }
+    }
+
+    // Update textured Moon & glow halo
+    if (options?.moonDirection) {
+      _moonDirNorm.copy(options.moonDirection).normalize();
+    }
+    const moonOpacity = options?.moonOpacity ?? 0;
+    moonGroup.visible = moonOpacity > 0.02;
+    if (moonGroup.visible) {
+      moonGroup.position.set(
+        focusX + _moonDirNorm.x * 4100,
+        _moonDirNorm.y * 4100,
+        focusZ + _moonDirNorm.z * 4100
+      );
+      moonGroup.lookAt(focusX, 60, focusZ);
+      moonDiscMat.opacity = moonOpacity;
+      moonInnerGlowMat.opacity = moonOpacity * 0.16;
+      moonOuterGlowMat.opacity = moonOpacity * 0.08;
+    }
+
+    // Update Night Starfield
+    const starOpacity = options?.starOpacity ?? 0;
+    starPoints.visible = starOpacity > 0.02;
+    if (starPoints.visible) {
+      starPoints.position.set(focusX, 0, focusZ);
+      starPoints.rotation.y = elapsedSec * 0.002;
+      starMat.opacity = starOpacity * 0.92;
+    }
+
+    if (typeof options?.streetLightLevel === 'number') {
+      chunkManager.setStreetLightLevel(options.streetLightLevel);
+    }
+
+    if (options?.cloudDiffuseColor) cloudMat.color.copy(options.cloudDiffuseColor);
+    if (options?.cloudEmissiveColor) cloudMat.emissive.copy(options.cloudEmissiveColor);
+    if (typeof options?.cloudEmissiveIntensity === 'number') {
+      cloudMat.emissiveIntensity = options.cloudEmissiveIntensity;
+    }
+
+    // Drift 3D clouds cleanly within visible valley ring around driver
+    for (let c = 0; c < driftingClouds.length; c++) {
+      const cl = driftingClouds[c];
+      const lx =
+        ((((cl.offsetX + elapsedSec * cl.speedX + _cloudHalf) % _cloudSpan) + _cloudSpan) %
+          _cloudSpan) -
+        _cloudHalf;
+      const lz =
+        ((((cl.offsetZ + elapsedSec * cl.speedZ + _cloudHalf) % _cloudSpan) + _cloudSpan) %
+          _cloudSpan) -
+        _cloudHalf;
+      const wy = cl.baseY + Math.sin(elapsedSec * 0.35 + cl.bobPhase) * 4.2;
+      cl.group.position.set(focusX + lx, wy, focusZ + lz);
+    }
+
+    // Animate waving Nepal flags
+    for (let f = 0; f < animatedFlags.length; f++) {
+      const rig = animatedFlags[f];
+      const pos = rig.clothMesh.geometry.attributes.position;
+      const base = rig.basePositions;
+      const arr = pos.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        const bx = base[i];
+        const by = base[i + 1];
+        const hoistWeight = Math.max(0, bx / 1.55);
+        arr[i + 2] =
+          Math.sin(bx * 4.1 - elapsedSec * 5.2 + by * 1.4 + f * 1.3) *
+          0.16 *
+          hoistWeight;
+        arr[i + 1] =
+          by + Math.cos(bx * 3.0 - elapsedSec * 3.8 + f) * 0.03 * hoistWeight;
+      }
+      pos.needsUpdate = true;
+    }
+
+    // Birds flying across valley sky — each flock latches onto local valley origin when its pass begins
+    for (let fi = 0; fi < skyFlocks.length; fi++) {
+      const fl = skyFlocks[fi];
+      const totalElapsed = elapsedSec + fl.phaseOffset;
+      const cycleIdx = Math.floor(totalElapsed / fl.cycleSec);
+      const cyclePos = totalElapsed - cycleIdx * fl.cycleSec;
+      if (cycleIdx !== fl.lastCycleIdx) {
+        fl.lastCycleIdx = cycleIdx;
+        fl.anchorX = focusX;
+        fl.anchorZ = focusZ;
+      }
+      if (cyclePos > fl.activeSec) {
+        fl.flockGroup.visible = false;
+        continue;
+      }
+      fl.flockGroup.visible = true;
+      const u = cyclePos / fl.activeSec;
+      const du = 0.01;
+      const sx = fl.anchorX + fl.relStartX;
+      const sz = fl.anchorZ + fl.relStartZ;
+      const ex = fl.anchorX + fl.relEndX;
+      const ez = fl.anchorZ + fl.relEndZ;
+      const evalPos = (t: number) => {
+        const dx = ex - sx;
+        const dz = ez - sz;
+        const len = Math.hypot(dx, dz) || 1;
+        const nx = -dz / len;
+        const nz = dx / len;
+        const arc = Math.sin(t * Math.PI) * fl.arcLateral;
+        return {
+          x: sx + dx * t + nx * arc,
+          y: fl.startY + (fl.endY - fl.startY) * t + Math.sin(t * Math.PI) * 16,
+          z: sz + dz * t + nz * arc,
+        };
+      };
+      const p0 = evalPos(u);
+      const p1 = evalPos(Math.min(1, u + du));
+      fl.flockGroup.position.set(p0.x, p0.y, p0.z);
+      fl.flockGroup.rotation.y = Math.atan2(p1.x - p0.x, p1.z - p0.z);
+
+      for (let bi = 0; bi < fl.birds.length; bi++) {
+        const bird = fl.birds[bi];
+        const glideEnvelope = Math.max(
+          0.18,
+          Math.sin(elapsedSec * 0.75 + bird.flapPhase) * 0.55 + 0.55
+        );
+        const flap =
+          Math.sin(elapsedSec * 5.6 + bird.flapPhase) * 0.48 * glideEnvelope;
+        bird.leftWing.rotation.z = flap;
+        bird.rightWing.rotation.z = -flap;
+        bird.pivot.position.y =
+          bird.localY + Math.sin(elapsedSec * 1.5 + bird.flapPhase) * 0.45;
+      }
+    }
+  };
+
+  return {
+    root,
+    chunkManager,
+    terrainColliderHeightAt: terrainHeightAt,
+    setActiveStageGates,
+    updateAnimatedProps,
+    dispose: () => {
+      chunkManager.dispose();
+      disposables.forEach((d) => d.dispose());
+    },
+  };
+}

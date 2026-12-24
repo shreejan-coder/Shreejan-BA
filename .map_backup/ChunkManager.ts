@@ -1,0 +1,1558 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  ensureBuildingLayout,
+  isNearBuildingExclusion,
+  type BuildingPlacement,
+} from './buildingLayout';
+import {
+  createChautara,
+  createDistantHouse,
+  createDistantVillageCluster,
+  createMustangHouse,
+  createNepaliPagodaTemple,
+  createNepaliStupaChorten,
+  createOchreFarmhouse,
+  createRoadsidePasal,
+  createShrijanKiranaHouse,
+  createStoneCottage,
+  createTeaShop,
+  createTree,
+  createTwoStoreyMasonryHome,
+  createVillageHouse,
+  createWorkshopBuilding,
+} from './models';
+import {
+  createKatunjeBlueGlassBuilding,
+  createKatunjeBlueShed,
+  createKatunjeFarmPlot,
+  createKatunjeRowShophouse,
+  createKatunjeSalmonHouse,
+  createKatunjeWhiteVilla,
+} from './katunjeModels';
+import {
+  INHABITED_UTILITY_RUNS,
+  RETAINING_WALL_EDGE_OFFSET,
+  STREET_LAMP_EDGE_OFFSET,
+  UTILITY_POLE_EDGE_OFFSET,
+  getBollardPlacementForSlice,
+  getStreetLampParamsForSeg,
+  getStreetLampSide,
+} from './obstacles';
+import { evaluateChunkTerrainVertexY, sampleChunkTriangleHeightAt } from './roadAudit';
+import {
+  getNearestRoadDistance,
+  getRegionalWeights,
+  getRoadSurfaceY,
+  sampleNaturalTerrainHeightAt,
+  sampleRiverDistance,
+  smoothNoise,
+  terrainHeightAt,
+} from './terrainHeight';
+import type { ProceduralTextureSet } from './textures';
+import { getAllSegments, getSegmentData } from './tracks';
+import { computeGroundedTreePlacement } from './treeGrounding';
+import { RALLY_TUNING } from './tuning';
+import type { CareerState, SegmentId, TrackData, TrackSample } from './types';
+
+function createMergedPineGeometry(): THREE.BufferGeometry {
+  const t1 = new THREE.ConeGeometry(1.75, 2.7, 6);
+  t1.translate(0, 1.85, 0);
+  const t2 = new THREE.ConeGeometry(1.32, 2.3, 6);
+  t2.rotateY(0.52);
+  t2.translate(0, 3.15, 0);
+  const t3 = new THREE.ConeGeometry(0.86, 1.85, 6);
+  t3.rotateY(1.04);
+  t3.translate(0, 4.3, 0);
+  const merged = mergeGeometries([t1, t2, t3], false);
+  t1.dispose();
+  t2.dispose();
+  t3.dispose();
+  return merged ?? new THREE.ConeGeometry(1.65, 3.8, 6);
+}
+
+function createMergedBroadleafGeometry(): THREE.BufferGeometry {
+  const c1 = new THREE.DodecahedronGeometry(1.65, 0);
+  c1.scale(1.12, 0.85, 1.12);
+  c1.translate(0, 3.0, 0);
+  const c2 = new THREE.DodecahedronGeometry(1.15, 0);
+  c2.scale(1.05, 0.82, 1.05);
+  c2.translate(0.95, 2.65, 0.45);
+  const c3 = new THREE.DodecahedronGeometry(1.08, 0);
+  c3.scale(1.05, 0.82, 1.05);
+  c3.translate(-0.85, 2.75, -0.55);
+  const merged = mergeGeometries([c1, c2, c3], false);
+  c1.dispose();
+  c2.dispose();
+  c3.dispose();
+  return merged ?? new THREE.DodecahedronGeometry(1.85, 0);
+}
+
+function createMergedBlossomGeometry(): THREE.BufferGeometry {
+  const b1 = new THREE.DodecahedronGeometry(0.68, 0);
+  b1.translate(0.45, 3.65, 0.25);
+  const b2 = new THREE.DodecahedronGeometry(0.58, 0);
+  b2.translate(-0.65, 3.35, -0.35);
+  const b3 = new THREE.DodecahedronGeometry(0.54, 0);
+  b3.translate(0.15, 3.25, -0.75);
+  const merged = mergeGeometries([b1, b2, b3], false);
+  b1.dispose();
+  b2.dispose();
+  b3.dispose();
+  return merged ?? new THREE.DodecahedronGeometry(0.7, 0);
+}
+
+interface ChunkRoadSlice {
+  segmentId: SegmentId;
+  index: number;
+  sample: TrackSample;
+}
+
+interface StreamedChunk {
+  key: string;
+  cx: number;
+  cz: number;
+  group: THREE.Group;
+  disposables: { dispose: () => void }[];
+}
+
+interface SharedChunkAssets {
+  terrainMat: THREE.MeshStandardMaterial;
+  wallMat: THREE.MeshStandardMaterial;
+  ditchMat: THREE.MeshStandardMaterial;
+  culvertMat: THREE.MeshStandardMaterial;
+  bollardGeo: THREE.BoxGeometry;
+  bollardMat: THREE.MeshStandardMaterial;
+  culvertGeo: THREE.BoxGeometry;
+  rockGeo: THREE.DodecahedronGeometry;
+  rockMat: THREE.MeshStandardMaterial;
+  trunkGeo: THREE.CylinderGeometry;
+  trunkMat: THREE.MeshStandardMaterial;
+  broadleafGeo: THREE.BufferGeometry;
+  broadleafMat: THREE.MeshStandardMaterial;
+  pineGeo: THREE.BufferGeometry;
+  pineMat: THREE.MeshStandardMaterial;
+  blossomGeo: THREE.BufferGeometry;
+  blossomMat: THREE.MeshStandardMaterial;
+  scrubGeo: THREE.DodecahedronGeometry;
+  scrubMat: THREE.MeshStandardMaterial;
+  grassGeo: THREE.DodecahedronGeometry;
+  grassMat: THREE.MeshStandardMaterial;
+  flowerGeo: THREE.DodecahedronGeometry;
+  flowerMat: THREE.MeshStandardMaterial;
+  poleGeo: THREE.CylinderGeometry;
+  poleMat: THREE.MeshStandardMaterial;
+  armGeo: THREE.BoxGeometry;
+  armMat: THREE.MeshStandardMaterial;
+  wireMat: THREE.LineBasicMaterial;
+  streetPostGeo: THREE.CylinderGeometry;
+  streetPostMat: THREE.MeshStandardMaterial;
+  streetArmGeo: THREE.BoxGeometry;
+  streetHeadGeo: THREE.BoxGeometry;
+  streetBulbGeo: THREE.BoxGeometry;
+  streetBulbMat: THREE.MeshStandardMaterial;
+  streetPoolGeo: THREE.PlaneGeometry;
+  streetPoolMat: THREE.MeshBasicMaterial;
+}
+
+interface UtilityPoleNode {
+  x: number;
+  y: number;
+  z: number;
+  topY: number;
+  rightX: number;
+  rightZ: number;
+  yaw: number;
+  s: number;
+  segmentId: SegmentId;
+  runIndex: number;
+}
+
+export interface StreetLampNode {
+  baseX: number;
+  baseY: number;
+  baseZ: number;
+  armX: number;
+  armZ: number;
+  headX: number;
+  headY: number;
+  headZ: number;
+  poolX: number;
+  poolZ: number;
+  groundY: number;
+  yaw: number;
+  slopePitch: number;
+  segmentId: SegmentId;
+}
+
+export class ChunkManager {
+  public readonly root = new THREE.Group();
+  private chunkSize = RALLY_TUNING.chunkSize;
+  private chunks = new Map<string, StreamedChunk>();
+  private roadByChunk = new Map<string, ChunkRoadSlice[]>();
+  private utilityRuns: UtilityPoleNode[][] = [];
+  private streetLamps: StreetLampNode[] = [];
+  private assets: SharedChunkAssets;
+  private textures: ProceduralTextureSet;
+  private career: CareerState;
+  private isSoftwareGl: boolean;
+  private isMobilePerf: boolean;
+  private lowQualityMode = false;
+
+  constructor(
+    textures: ProceduralTextureSet,
+    career: CareerState,
+    isSoftwareGl: boolean,
+    isMobilePerf = false
+  ) {
+    this.textures = textures;
+    this.career = career;
+    this.isSoftwareGl = isSoftwareGl;
+    this.isMobilePerf = isMobilePerf;
+    this.lowQualityMode = isSoftwareGl;
+    this.root.name = 'World_Chunks';
+
+    this.assets = {
+      terrainMat: new THREE.MeshStandardMaterial({
+        map: textures.terrainGround,
+        vertexColors: true,
+        roughness: 0.93,
+        metalness: 0.0,
+        flatShading: false,
+      }),
+      wallMat: new THREE.MeshStandardMaterial({
+        map: textures.stoneWall,
+        color: 0xd9cbb6,
+        roughness: 0.92,
+        side: THREE.DoubleSide,
+      }),
+      ditchMat: new THREE.MeshStandardMaterial({
+        map: textures.stoneWall,
+        color: 0x9b8e7c,
+        roughness: 0.94,
+      }),
+      culvertMat: new THREE.MeshStandardMaterial({
+        color: 0xb7aa96,
+        roughness: 0.9,
+      }),
+      bollardGeo: new THREE.BoxGeometry(0.32, 0.88, 0.32),
+      bollardMat: new THREE.MeshStandardMaterial({
+        map: textures.bollardStripe,
+        roughness: 0.65,
+      }),
+      culvertGeo: new THREE.BoxGeometry(1.05, 0.22, 1.35),
+      rockGeo: new THREE.DodecahedronGeometry(0.45, 0),
+      rockMat: new THREE.MeshStandardMaterial({
+        color: 0x8d8273,
+        roughness: 0.94,
+        flatShading: true,
+      }),
+      trunkGeo: new THREE.CylinderGeometry(0.18, 0.4, 5.2, 6).translate(0, -0.35, 0),
+      trunkMat: new THREE.MeshStandardMaterial({
+        color: 0x5b4230,
+        roughness: 0.92,
+      }),
+      broadleafGeo: createMergedBroadleafGeometry(),
+      broadleafMat: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.86,
+        flatShading: true,
+      }),
+      pineGeo: createMergedPineGeometry(),
+      pineMat: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.88,
+        flatShading: true,
+      }),
+      blossomGeo: createMergedBlossomGeometry(),
+      blossomMat: new THREE.MeshStandardMaterial({
+        color: 0xd9322c,
+        roughness: 0.72,
+        flatShading: true,
+      }),
+      scrubGeo: new THREE.DodecahedronGeometry(0.95, 0),
+      scrubMat: new THREE.MeshStandardMaterial({
+        color: 0x827b4b,
+        roughness: 0.94,
+        flatShading: true,
+      }),
+      grassGeo: new THREE.DodecahedronGeometry(0.55, 0),
+      grassMat: new THREE.MeshStandardMaterial({
+        color: 0x629634,
+        roughness: 0.88,
+        flatShading: true,
+      }),
+      flowerGeo: new THREE.DodecahedronGeometry(0.32, 0),
+      flowerMat: new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.72,
+        flatShading: true,
+      }),
+      poleGeo: new THREE.CylinderGeometry(0.09, 0.14, 8.8, 6),
+      poleMat: new THREE.MeshStandardMaterial({
+        color: 0x5c4738,
+        roughness: 0.88,
+      }),
+      armGeo: new THREE.BoxGeometry(1.7, 0.12, 0.12),
+      armMat: new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        roughness: 0.5,
+        metalness: 0.55,
+      }),
+      wireMat: new THREE.LineBasicMaterial({
+        color: 0x1e293b,
+      }),
+      streetPostGeo: new THREE.CylinderGeometry(0.065, 0.105, 6.4, 6),
+      streetPostMat: new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.5,
+        metalness: 0.58,
+      }),
+      streetArmGeo: new THREE.BoxGeometry(1.45, 0.09, 0.1),
+      streetHeadGeo: new THREE.BoxGeometry(0.58, 0.14, 0.34),
+      streetBulbGeo: new THREE.BoxGeometry(0.46, 0.08, 0.24),
+      streetBulbMat: new THREE.MeshStandardMaterial({
+        color: 0x94a3b8,
+        emissive: 0xffb347,
+        emissiveIntensity: 0,
+        roughness: 0.25,
+      }),
+      streetPoolGeo: (() => {
+        const g = new THREE.PlaneGeometry(11.5, 11.5);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      })(),
+      streetPoolMat: new THREE.MeshBasicMaterial({
+        map: textures.streetLightPool,
+        color: 0xffd185,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    };
+
+    this.indexRoadSlicesByChunk();
+    this.buildUtilityRuns();
+    this.buildStreetLamps();
+  }
+
+  public setLowQuality(low: boolean): void {
+    this.lowQualityMode = low;
+  }
+
+  public setCareer(career: CareerState): void {
+    this.career = career;
+  }
+
+  public getLoadedChunkCount(): number {
+    return this.chunks.size;
+  }
+
+  public getStreetLamps(): readonly StreetLampNode[] {
+    return this.streetLamps;
+  }
+
+  public setStreetLightLevel(level: number): void {
+    const clamped = Math.max(0, Math.min(1, level));
+    if (clamped <= 0.01) {
+      this.assets.streetBulbMat.color.setHex(0x94a3b8);
+      this.assets.streetBulbMat.emissiveIntensity = 0;
+      this.assets.streetPoolMat.opacity = 0;
+    } else {
+      this.assets.streetBulbMat.color.setHex(0xfff5d6);
+      this.assets.streetBulbMat.emissiveIntensity = clamped * 2.6;
+      this.assets.streetPoolMat.opacity = clamped * 0.45;
+    }
+  }
+
+  private indexRoadSlicesByChunk(): void {
+    const segments = getAllSegments();
+    for (const seg of segments) {
+      for (let i = 0; i < seg.samples.length - 1; i++) {
+        const p = seg.samples[i].point;
+        const cx = Math.floor(p.x / this.chunkSize);
+        const cz = Math.floor(p.z / this.chunkSize);
+        const key = `${cx},${cz}`;
+        let list = this.roadByChunk.get(key);
+        if (!list) {
+          list = [];
+          this.roadByChunk.set(key, list);
+        }
+        list.push({ segmentId: seg.id, index: i, sample: seg.samples[i] });
+      }
+    }
+  }
+
+  private buildUtilityRuns(): void {
+    this.utilityRuns = INHABITED_UTILITY_RUNS.map((run, runIndex) => {
+      const seg: TrackData = getSegmentData(run.segmentId);
+      const nodes: UtilityPoleNode[] = [];
+      for (let s = run.startS; s <= run.endS; s += run.spacing) {
+        if (run.segmentId === 'ridge_road' && s >= 42 && s <= 66) continue;
+        const samp = seg.samples.find((p) => p.s >= s) ?? seg.samples[0];
+        if (samp.surface === 'bridge') continue;
+        // Place solid roadside utility pole right along edge corridor
+        const poleSide = run.segmentId === 'ridge_road' && s < 260 ? 1 : -1;
+        const lat = (samp.width * 0.5 + UTILITY_POLE_EDGE_OFFSET) * poleSide;
+        const wx = samp.point.x + samp.right.x * lat;
+        const wz = samp.point.z + samp.right.z * lat;
+        const baseY =
+          Math.min(
+            sampleChunkTriangleHeightAt(wx, wz, 32),
+            terrainHeightAt(wx, wz)
+          ) - 0.18;
+        nodes.push({
+          x: wx,
+          y: baseY,
+          z: wz,
+          topY: baseY + 8.35,
+          rightX: samp.right.x,
+          rightZ: samp.right.z,
+          yaw: Math.atan2(-samp.tangent.x, -samp.tangent.z),
+          s,
+          segmentId: run.segmentId,
+          runIndex,
+        });
+      }
+      return nodes;
+    });
+  }
+
+  private buildStreetLamps(): void {
+    const lamps: StreetLampNode[] = [];
+    for (const seg of getAllSegments()) {
+      const { spacing, startS, endS } = getStreetLampParamsForSeg(seg);
+      for (let s = startS; s < endS; s += spacing) {
+        if (seg.id === 'ridge_road' && s >= 42 && s <= 66) continue; // Keep Dandagaun village gate unobstructed
+        const samp = seg.samples.find((p) => p.s >= s) ?? seg.samples[0];
+        if (samp.surface === 'bridge') continue;
+
+        const halfW = samp.width * 0.5;
+        const lampSide = getStreetLampSide(seg.id, s, samp.wallSide);
+        const postLat = (halfW + STREET_LAMP_EDGE_OFFSET) * lampSide;
+        const armLat = (halfW + STREET_LAMP_EDGE_OFFSET - 0.62) * lampSide;
+        const headLat = (halfW + 0.15) * lampSide;
+        const poolLat = halfW * 0.36 * lampSide;
+
+        const baseX = samp.point.x + samp.right.x * postLat;
+        const baseZ = samp.point.z + samp.right.z * postLat;
+        const armX = samp.point.x + samp.right.x * armLat;
+        const armZ = samp.point.z + samp.right.z * armLat;
+        const headX = samp.point.x + samp.right.x * headLat;
+        const headZ = samp.point.z + samp.right.z * headLat;
+        const poolX = samp.point.x + samp.right.x * poolLat;
+        const poolZ = samp.point.z + samp.right.z * poolLat;
+
+        const roadEdgeY = getRoadSurfaceY(samp, halfW * lampSide);
+        const terrY = Math.min(sampleChunkTriangleHeightAt(baseX, baseZ, 32), terrainHeightAt(baseX, baseZ));
+        const baseY = Math.min(roadEdgeY - 0.08, terrY) - 0.1;
+        const headY = roadEdgeY + 6.05;
+        const groundY = getRoadSurfaceY(samp, poolLat) + 0.065;
+        const yaw = Math.atan2(-samp.tangent.x, -samp.tangent.z);
+
+        lamps.push({
+          baseX,
+          baseY,
+          baseZ,
+          armX,
+          armZ,
+          headX,
+          headY,
+          headZ,
+          poolX,
+          poolZ,
+          groundY,
+          yaw,
+          slopePitch: Math.atan(samp.slope),
+          segmentId: seg.id,
+        });
+      }
+    }
+    this.streetLamps = lamps;
+  }
+
+  public warmUp(carX: number, carZ: number): void {
+    this.update(carX, carZ, 0, 0, 0, true);
+  }
+
+  public clearAll(): void {
+    for (const chunk of this.chunks.values()) {
+      this.root.remove(chunk.group);
+      chunk.disposables.forEach((d) => d.dispose());
+    }
+    this.chunks.clear();
+  }
+
+  public update(
+    carX: number,
+    carZ: number,
+    vx: number,
+    vz: number,
+    speed: number,
+    forceAll = false
+  ): void {
+    const radius =
+      this.isSoftwareGl || this.lowQualityMode
+        ? RALLY_TUNING.streamRadiusSoftwareGl
+        : this.isMobilePerf
+          ? RALLY_TUNING.streamRadiusMobile
+          : RALLY_TUNING.streamRadiusDesktop;
+    const unloadRadius = radius + 160;
+
+    // Preload ahead along velocity vector when moving fast
+    let aheadX = carX;
+    let aheadZ = carZ;
+    if (speed > 6) {
+      const look = Math.min(1, speed / 32) * RALLY_TUNING.preloadLookAheadDist;
+      aheadX += (vx / speed) * look;
+      aheadZ += (vz / speed) * look;
+    }
+
+    const minCx = Math.max(
+      -13,
+      Math.floor((Math.min(carX, aheadX) - radius) / this.chunkSize)
+    );
+    const maxCx = Math.min(
+      12,
+      Math.floor((Math.max(carX, aheadX) + radius) / this.chunkSize)
+    );
+    const minCz = Math.max(
+      -9,
+      Math.floor((Math.min(carZ, aheadZ) - radius) / this.chunkSize)
+    );
+    const maxCz = Math.min(
+      8,
+      Math.floor((Math.max(carZ, aheadZ) + radius) / this.chunkSize)
+    );
+
+    // Unload distant chunks
+    for (const [key, chunk] of this.chunks) {
+      const centerX = (chunk.cx + 0.5) * this.chunkSize;
+      const centerZ = (chunk.cz + 0.5) * this.chunkSize;
+      const dCar = Math.hypot(centerX - carX, centerZ - carZ);
+      const dAhead = Math.hypot(centerX - aheadX, centerZ - aheadZ);
+      if (dCar > unloadRadius && dAhead > unloadRadius) {
+        this.root.remove(chunk.group);
+        chunk.disposables.forEach((d) => d.dispose());
+        this.chunks.delete(key);
+      }
+    }
+
+    // Collect needed chunks sorted nearest-first
+    const needed: { cx: number; cz: number; dist: number; key: string }[] = [];
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const key = `${cx},${cz}`;
+        if (this.chunks.has(key)) continue;
+        const centerX = (cx + 0.5) * this.chunkSize;
+        const centerZ = (cz + 0.5) * this.chunkSize;
+        const dCar = Math.hypot(centerX - carX, centerZ - carZ);
+        const dAhead = Math.hypot(centerX - aheadX, centerZ - aheadZ);
+        const minD = Math.min(dCar, dAhead);
+        if (dCar <= radius || dAhead <= radius * 0.78) {
+          needed.push({ cx, cz, dist: minD, key });
+        }
+      }
+    }
+
+    needed.sort((a, b) => a.dist - b.dist);
+    // Cap incremental streaming builds to at most 1 chunk per frame to prevent gameplay freezes
+    const maxBuilds = forceAll ? needed.length : 1;
+    for (let i = 0; i < Math.min(maxBuilds, needed.length); i++) {
+      const item = needed[i];
+      const built = this.buildChunk(item.cx, item.cz, item.key);
+      this.chunks.set(item.key, built);
+      this.root.add(built.group);
+    }
+  }
+
+  public buildChunkForExport(
+    cx: number,
+    cz: number,
+    options?: { terrainOnly?: boolean }
+  ): { group: THREE.Group; disposables: { dispose: () => void }[] } {
+    const built = this.buildChunk(cx, cz, `${cx},${cz}`, options);
+    return { group: built.group, disposables: built.disposables };
+  }
+
+  public getChunkSize(): number {
+    return this.chunkSize;
+  }
+
+  private buildChunk(
+    cx: number,
+    cz: number,
+    key: string,
+    exportOptions?: { terrainOnly?: boolean }
+  ): StreamedChunk {
+    const group = new THREE.Group();
+    group.name = `Chunk_${cx}_${cz}`;
+    group.userData.chunkCoords = { cx, cz };
+    const disposables: { dispose: () => void }[] = [];
+    const size = this.chunkSize;
+    const minX = cx * size;
+    const maxX = minX + size;
+    const minZ = cz * size;
+    const maxZ = minZ + size;
+    const centerX = minX + size * 0.5;
+    const centerZ = minZ + size * 0.5;
+
+    // 1. High-resolution Contoured Terrain Tile using cross-boundary audited clamping
+    const segs = this.lowQualityMode || this.isMobilePerf ? 32 : 44;
+    const terrGeo = new THREE.PlaneGeometry(size, size, segs, segs);
+    terrGeo.rotateX(-Math.PI / 2);
+
+    const pos = terrGeo.attributes.position;
+    const cols = segs + 1;
+    const terrHeights = new Float32Array(pos.count);
+    const colors = new Float32Array(pos.count * 3);
+    const uvs = new Float32Array(pos.count * 2);
+    const c = new THREE.Color();
+    const roadSlices = this.roadByChunk.get(key) ?? [];
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i) + centerX;
+      const wz = pos.getZ(i) + centerZ;
+      pos.setX(i, wx);
+      pos.setZ(i, wz);
+      uvs[i * 2] = wx / 16;
+      uvs[i * 2 + 1] = wz / 16;
+
+      const hy = evaluateChunkTerrainVertexY(wx, wz, segs);
+      pos.setY(i, hy);
+      terrHeights[i] = hy;
+
+      const reg = getRegionalWeights(wx, wz);
+      const riv = sampleRiverDistance(wx, wz);
+      const n = smoothNoise(wx * 0.025, wz * 0.025);
+      const nearRoadDist = getNearestRoadDistance(wx, wz);
+
+      if (riv.dist < riv.halfWidth + 24 && hy < riv.riverY + 5.5) {
+        c.setHex(riv.isBraided ? 0xa39c93 : 0x857c6e);
+      } else if (riv.dist < riv.halfWidth + 46 && hy < riv.riverY + 26 && reg.mustang <= 0.55) {
+        c.setHex(n > 0.5 ? 0x72685b : 0x625a4f); // rocky river gorge canyon cliff walls
+      } else if (reg.mustang > 0.55) {
+        c.setHex(n > 0.48 ? 0xc9935c : 0xae7949);
+      } else if (reg.rain > 0.5) {
+        const terraceFrac = ((hy / 3.6) % 1 + 1) % 1;
+        if (terraceFrac > 0.78) c.setHex(0x526348);
+        else c.setHex(n > 0.52 ? 0x3b7133 : 0x4d843c);
+      } else {
+        // Mid-hills Ridge Road & opposite gorge terraces: lush meadow greens & golden harvest plots
+        const band = Math.floor(hy / 4.0);
+        const frac = ((hy / 4.0) % 1 + 1) % 1;
+        const plotGold = smoothNoise(Math.floor(wx / 60) * 0.7 + band * 0.37, Math.floor(wz / 60) * 0.7);
+        if (frac > 0.73) {
+          c.setHex(0x756752); // warm stone terrace riser
+        } else if (
+          nearRoadDist > 11 &&
+          hy > 36 &&
+          hy < 126 &&
+          (Math.abs(band) % 2 === 1 ? plotGold > 0.34 : plotGold > 0.62)
+        ) {
+          c.setHex(n > 0.52 ? 0xe3b133 : 0xd09b22); // sunlit golden harvest terrace
+        } else {
+          c.setHex(n > 0.48 ? 0x649936 : 0x50812c);
+        }
+      }
+
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+
+    const sampleLocalChunkHeight = (wx: number, wz: number): number => {
+      if (wx >= minX && wx < maxX && wz >= minZ && wz < maxZ) {
+        const fx = ((wx - minX) / size) * segs;
+        const fz = ((wz - minZ) / size) * segs;
+        const ix = Math.min(segs - 1, Math.max(0, Math.floor(fx)));
+        const iz = Math.min(segs - 1, Math.max(0, Math.floor(fz)));
+        const u = fx - ix;
+        const v = fz - iz;
+        const h00 = terrHeights[iz * cols + ix];
+        const h10 = terrHeights[iz * cols + ix + 1];
+        const h01 = terrHeights[(iz + 1) * cols + ix];
+        const h11 = terrHeights[(iz + 1) * cols + ix + 1];
+        if (u + v <= 1) {
+          return h00 + u * (h10 - h00) + v * (h01 - h00);
+        }
+        return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+      }
+      return sampleChunkTriangleHeightAt(wx, wz, segs);
+    };
+
+    terrGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    terrGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    terrGeo.computeVertexNormals();
+    disposables.push(terrGeo);
+
+    const terrMesh = new THREE.Mesh(terrGeo, this.assets.terrainMat);
+    terrMesh.name = `Terrain_Tile_${cx}_${cz}`;
+    terrMesh.userData.exportCategory = 'terrain';
+    terrMesh.receiveShadow = true;
+    group.add(terrMesh);
+
+    if (exportOptions?.terrainOnly) {
+      return { key, cx, cz, group, disposables };
+    }
+
+    // 2. Road-associated Chunk Details: Deep Retaining Walls, Uphill Drains, Cut Rock Crags, Culverts & Bollards
+    const dummy = new THREE.Object3D();
+    if (roadSlices.length > 0) {
+      const wallPos: number[] = [];
+      const wallUv: number[] = [];
+      const wallIdx: number[] = [];
+      let wallV = 0;
+
+      const ditchPos: number[] = [];
+      const ditchUv: number[] = [];
+      const ditchIdx: number[] = [];
+      let ditchV = 0;
+
+      const culvertTransforms: { x: number; y: number; z: number; yaw: number }[] = [];
+      const bollardTransforms: { x: number; y: number; z: number; yaw: number }[] = [];
+      const rockTransforms: {
+        x: number;
+        y: number;
+        z: number;
+        sx: number;
+        sy: number;
+        sz: number;
+        ry: number;
+      }[] = [];
+
+      for (const slice of roadSlices) {
+        const seg = getSegmentData(slice.segmentId);
+        const a = seg.samples[slice.index];
+        const b = seg.samples[slice.index + 1];
+        if (!b || a.surface === 'bridge' || b.surface === 'bridge') continue;
+
+        const ha = a.width * 0.5;
+        const hb = b.width * 0.5;
+        const va = a.s / 12;
+        const vb = b.s / 12;
+        const yawA = Math.atan2(-a.tangent.x, -a.tangent.z);
+
+        // Coursed Stone Retaining Wall supporting roadbed from BELOW with a low 0.26m parapet curb
+        if (a.wallSide !== 0) {
+          const ws = a.wallSide;
+          const wOffA = (ha + RETAINING_WALL_EDGE_OFFSET) * ws;
+          const wOffB = (hb + RETAINING_WALL_EDGE_OFFSET) * ws;
+          const topCurb = 0.26;
+          const wallBottom = seg.theme === 'mustang_valley' ? 5.5 : 10.5;
+
+          wallPos.push(
+            a.point.x + a.right.x * (wOffA + ws * 0.45),
+            a.point.y - wallBottom,
+            a.point.z + a.right.z * (wOffA + ws * 0.45),
+            a.point.x + a.right.x * wOffA,
+            a.point.y + topCurb,
+            a.point.z + a.right.z * wOffA,
+            b.point.x + b.right.x * (wOffB + ws * 0.45),
+            b.point.y - wallBottom,
+            b.point.z + b.right.z * (wOffB + ws * 0.45),
+            b.point.x + b.right.x * wOffB,
+            b.point.y + topCurb,
+            b.point.z + b.right.z * wOffB
+          );
+          wallUv.push(va, 0, va, 2.5, vb, 0, vb, 2.5);
+          if (ws === 1) {
+            wallIdx.push(wallV, wallV + 2, wallV + 1, wallV + 1, wallV + 2, wallV + 3);
+          } else {
+            wallIdx.push(wallV, wallV + 1, wallV + 2, wallV + 1, wallV + 3, wallV + 2);
+          }
+          wallV += 4;
+        }
+
+        // Stone-lined Uphill Drainage Ditch + Culvert Slabs + Cut-Bank Crag Rocks
+        if (a.ditchSide !== 0) {
+          const ds = a.ditchSide;
+          const dInA = (ha + 1.05) * ds;
+          const dOutA = (ha + 2.05) * ds;
+          const dInB = (hb + 1.05) * ds;
+          const dOutB = (hb + 2.05) * ds;
+
+          ditchPos.push(
+            a.point.x + a.right.x * dInA,
+            a.point.y - 0.28,
+            a.point.z + a.right.z * dInA,
+            a.point.x + a.right.x * dOutA,
+            a.point.y - 0.14,
+            a.point.z + a.right.z * dOutA,
+            b.point.x + b.right.x * dInB,
+            b.point.y - 0.28,
+            b.point.z + b.right.z * dInB,
+            b.point.x + b.right.x * dOutB,
+            b.point.y - 0.14,
+            b.point.z + b.right.z * dOutB
+          );
+          ditchUv.push(0, va, 1, va, 0, vb, 1, vb);
+          if (ds === 1) {
+            ditchIdx.push(ditchV, ditchV + 1, ditchV + 2, ditchV + 1, ditchV + 3, ditchV + 2);
+          } else {
+            ditchIdx.push(ditchV, ditchV + 2, ditchV + 1, ditchV + 1, ditchV + 2, ditchV + 3);
+          }
+          ditchV += 4;
+
+          if (slice.index % 14 === 5) {
+            const cLat = (ha + 1.48) * ds;
+            culvertTransforms.push({
+              x: a.point.x + a.right.x * cLat,
+              y: a.point.y - 0.08,
+              z: a.point.z + a.right.z * cLat,
+              yaw: yawA,
+            });
+          }
+
+          // Cut-rock crags firmly embedded into the rendered uphill cut slope, never inside buildings
+          if (!this.lowQualityMode && slice.index % 4 === 1) {
+            const cLat = (ha + 3.9 + (slice.index % 3) * 0.7) * ds;
+            const crx = a.point.x + a.right.x * cLat;
+            const crz = a.point.z + a.right.z * cLat;
+            if (!isNearBuildingExclusion(crx, crz, sampleNaturalTerrainHeightAt, 1.2)) {
+              const groundY = sampleLocalChunkHeight(crx, crz);
+              const cry = Math.max(a.point.y + 0.16, groundY - 0.24);
+              rockTransforms.push({
+                x: crx,
+                y: cry,
+                z: crz,
+                sx: 1.5 + (slice.index % 3) * 0.65,
+                sy: 1.05 + (slice.index % 2) * 0.65,
+                sz: 1.4 + ((slice.index + 1) % 3) * 0.6,
+                ry: slice.index * 0.7,
+              });
+            }
+          }
+        }
+
+        // Rhythmic roadside white-and-black bollards aligned 1:1 with solid obstacle colliders
+        const bollardPos = getBollardPlacementForSlice(seg, slice.index);
+        if (bollardPos) {
+          bollardTransforms.push({
+            x: bollardPos.x,
+            y: bollardPos.y + 0.38,
+            z: bollardPos.z,
+            yaw: bollardPos.yaw,
+          });
+        }
+
+        // Loose chunky gravel stones seated cleanly along both verges, excluded near houses/temples
+        if (!this.lowQualityMode && a.surface === 'gravel' && slice.index % 3 === 0) {
+          for (const side of [-1, 1]) {
+            const lat = (ha + 0.56 + ((slice.index * 7) % 8) * 0.11) * side;
+            const rx = a.point.x + a.right.x * lat;
+            const rz = a.point.z + a.right.z * lat;
+            if (isNearBuildingExclusion(rx, rz, sampleNaturalTerrainHeightAt, 1.0)) {
+              continue;
+            }
+            const vergeY = Math.min(a.point.y - 0.04, sampleLocalChunkHeight(rx, rz) + 0.02);
+            rockTransforms.push({
+              x: rx,
+              y: vergeY,
+              z: rz,
+              sx: 0.42 + ((slice.index * 3) % 5) * 0.16,
+              sy: 0.24 + ((slice.index * 5) % 3) * 0.12,
+              sz: 0.42 + ((slice.index * 7) % 4) * 0.15,
+              ry: slice.index * 0.9 + side,
+            });
+          }
+        }
+      }
+
+      if (wallPos.length > 0) {
+        const wGeo = new THREE.BufferGeometry();
+        wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPos, 3));
+        wGeo.setAttribute('uv', new THREE.Float32BufferAttribute(wallUv, 2));
+        wGeo.setIndex(wallIdx);
+        wGeo.computeVertexNormals();
+        disposables.push(wGeo);
+        const wallMesh = new THREE.Mesh(wGeo, this.assets.wallMat);
+        wallMesh.name = `Retaining_Wall_${cx}_${cz}`;
+        wallMesh.userData.exportCategory = 'walls_and_gates';
+        wallMesh.castShadow = !this.isSoftwareGl && !this.isMobilePerf;
+        wallMesh.receiveShadow = true;
+        group.add(wallMesh);
+      }
+
+      if (ditchPos.length > 0) {
+        const dGeo = new THREE.BufferGeometry();
+        dGeo.setAttribute('position', new THREE.Float32BufferAttribute(ditchPos, 3));
+        dGeo.setAttribute('uv', new THREE.Float32BufferAttribute(ditchUv, 2));
+        dGeo.setIndex(ditchIdx);
+        dGeo.computeVertexNormals();
+        disposables.push(dGeo);
+        const ditchMesh = new THREE.Mesh(dGeo, this.assets.ditchMat);
+        ditchMesh.name = `Drainage_Ditch_${cx}_${cz}`;
+        ditchMesh.userData.exportCategory = 'roads';
+        ditchMesh.receiveShadow = true;
+        group.add(ditchMesh);
+      }
+
+      if (culvertTransforms.length > 0) {
+        const cInst = new THREE.InstancedMesh(
+          this.assets.culvertGeo,
+          this.assets.culvertMat,
+          culvertTransforms.length
+        );
+        cInst.name = `Culverts_${cx}_${cz}`;
+        cInst.userData.exportRole = 'culvert';
+        culvertTransforms.forEach((ct, idx) => {
+          dummy.position.set(ct.x, ct.y, ct.z);
+          dummy.rotation.set(0, ct.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          cInst.setMatrixAt(idx, dummy.matrix);
+        });
+        cInst.instanceMatrix.needsUpdate = true;
+        cInst.computeBoundingSphere();
+        group.add(cInst);
+      }
+
+      if (bollardTransforms.length > 0) {
+        const bInst = new THREE.InstancedMesh(
+          this.assets.bollardGeo,
+          this.assets.bollardMat,
+          bollardTransforms.length
+        );
+        bInst.name = `Bollards_${cx}_${cz}`;
+        bInst.userData.exportRole = 'bollard';
+        bollardTransforms.forEach((bt, idx) => {
+          dummy.position.set(bt.x, bt.y, bt.z);
+          dummy.rotation.set(0, bt.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          bInst.setMatrixAt(idx, dummy.matrix);
+        });
+        bInst.instanceMatrix.needsUpdate = true;
+        bInst.computeBoundingSphere();
+        bInst.castShadow = !this.isSoftwareGl && !this.isMobilePerf;
+        group.add(bInst);
+      }
+
+      if (rockTransforms.length > 0) {
+        const rInst = new THREE.InstancedMesh(
+          this.assets.rockGeo,
+          this.assets.rockMat,
+          rockTransforms.length
+        );
+        rInst.name = `Rocks_${cx}_${cz}`;
+        rInst.userData.exportRole = 'rock';
+        rockTransforms.forEach((rt, idx) => {
+          dummy.position.set(rt.x, rt.y, rt.z);
+          dummy.rotation.set(0, rt.ry, 0);
+          dummy.scale.set(rt.sx, rt.sy, rt.sz);
+          dummy.updateMatrix();
+          rInst.setMatrixAt(idx, dummy.matrix);
+        });
+        rInst.instanceMatrix.needsUpdate = true;
+        rInst.computeBoundingSphere();
+        group.add(rInst);
+      }
+    }
+
+    // 3. Local Roadside Utility Poles, Crossarms, Overhead Sagging Conductors & House Service Drops
+    {
+      const polesInChunk: UtilityPoleNode[] = [];
+      const wireVerts: number[] = [];
+
+      for (const run of this.utilityRuns) {
+        for (let i = 0; i < run.length; i++) {
+          const p = run[i];
+          if (p.x >= minX && p.x < maxX && p.z >= minZ && p.z < maxZ) {
+            polesInChunk.push(p);
+            if (i + 1 < run.length) {
+              const nextP = run[i + 1];
+              for (const armOff of [-0.65, 0.65]) {
+                const ax0 = p.x + p.rightX * armOff;
+                const az0 = p.z + p.rightZ * armOff;
+                const ax1 = nextP.x + nextP.rightX * armOff;
+                const az1 = nextP.z + nextP.rightZ * armOff;
+                const subSegs = 4;
+                for (let k = 0; k < subSegs; k++) {
+                  const u0 = k / subSegs;
+                  const u1 = (k + 1) / subSegs;
+                  const sag0 = Math.sin(u0 * Math.PI) * 0.85;
+                  const sag1 = Math.sin(u1 * Math.PI) * 0.85;
+                  wireVerts.push(
+                    THREE.MathUtils.lerp(ax0, ax1, u0),
+                    THREE.MathUtils.lerp(p.topY, nextP.topY, u0) - sag0,
+                    THREE.MathUtils.lerp(az0, az1, u0),
+                    THREE.MathUtils.lerp(ax0, ax1, u1),
+                    THREE.MathUtils.lerp(p.topY, nextP.topY, u1) - sag1,
+                    THREE.MathUtils.lerp(az0, az1, u1)
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (polesInChunk.length > 0) {
+        const poleInst = new THREE.InstancedMesh(
+          this.assets.poleGeo,
+          this.assets.poleMat,
+          polesInChunk.length
+        );
+        poleInst.name = `UtilityPoles_${cx}_${cz}`;
+        poleInst.userData.exportRole = 'utility_pole';
+        const armInst = new THREE.InstancedMesh(
+          this.assets.armGeo,
+          this.assets.armMat,
+          polesInChunk.length
+        );
+        armInst.name = `UtilityCrossarms_${cx}_${cz}`;
+        armInst.userData.exportRole = 'utility_arm';
+        polesInChunk.forEach((p, idx) => {
+          dummy.position.set(p.x, p.y + 4.1, p.z);
+          dummy.rotation.set(0, p.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          poleInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(p.x, p.topY, p.z);
+          dummy.updateMatrix();
+          armInst.setMatrixAt(idx, dummy.matrix);
+        });
+        poleInst.instanceMatrix.needsUpdate = true;
+        armInst.instanceMatrix.needsUpdate = true;
+        poleInst.computeBoundingSphere();
+        armInst.computeBoundingSphere();
+        group.add(poleInst, armInst);
+      }
+
+      // House service drops within inhabited chunks
+      const ridge = getSegmentData('ridge_road');
+      if (polesInChunk.length > 0 && polesInChunk[0].segmentId === 'ridge_road') {
+        const addServiceDrop = (poleIdx: number, houseS: number, houseLat: number, roofH: number) => {
+          const run = this.utilityRuns[0];
+          const p = run[poleIdx];
+          if (!p || p.x < minX || p.x >= maxX || p.z < minZ || p.z >= maxZ) return;
+          const hs = ridge.samples.find((s) => s.s >= houseS) ?? ridge.samples[0];
+          const hx = hs.point.x + hs.right.x * houseLat;
+          const hz = hs.point.z + hs.right.z * houseLat;
+          const hy = Math.max(hs.point.y, terrainHeightAt(hx, hz)) + roofH;
+          const midX = (p.x + hx) * 0.5;
+          const midY = (p.topY + hy) * 0.5 - 0.45;
+          const midZ = (p.z + hz) * 0.5;
+          wireVerts.push(p.x, p.topY, p.z, midX, midY, midZ, midX, midY, midZ, hx, hy, hz);
+        };
+        addServiceDrop(0, 12, -8.5, 3.6);
+        addServiceDrop(1, 46, 9.2, 4.1);
+        addServiceDrop(2, 70.5, -11.4, 5.4);
+        addServiceDrop(2, 100, 8.8, 2.8);
+      }
+
+      if (wireVerts.length > 0) {
+        const wGeo = new THREE.BufferGeometry();
+        wGeo.setAttribute('position', new THREE.Float32BufferAttribute(wireVerts, 3));
+        disposables.push(wGeo);
+        const wireLines = new THREE.LineSegments(wGeo, this.assets.wireMat);
+        wireLines.name = `UtilityWires_${cx}_${cz}`;
+        wireLines.userData.exportCategory = 'utilities';
+        wireLines.userData.wireRadius = 0.025;
+        group.add(wireLines);
+      }
+
+      // 3b. Roadside Street Lamps, Glowing Lantern Heads & Warm Light Pools
+      const lampsInChunk = this.streetLamps.filter(
+        (lp) => lp.baseX >= minX && lp.baseX < maxX && lp.baseZ >= minZ && lp.baseZ < maxZ
+      );
+      if (lampsInChunk.length > 0) {
+        const postInst = new THREE.InstancedMesh(
+          this.assets.streetPostGeo,
+          this.assets.streetPostMat,
+          lampsInChunk.length
+        );
+        postInst.name = `StreetLampPosts_${cx}_${cz}`;
+        postInst.userData.exportRole = 'streetlamp_post';
+        const sArmInst = new THREE.InstancedMesh(
+          this.assets.streetArmGeo,
+          this.assets.streetPostMat,
+          lampsInChunk.length
+        );
+        sArmInst.name = `StreetLampArms_${cx}_${cz}`;
+        sArmInst.userData.exportRole = 'streetlamp_arm';
+        const headInst = new THREE.InstancedMesh(
+          this.assets.streetHeadGeo,
+          this.assets.streetPostMat,
+          lampsInChunk.length
+        );
+        headInst.name = `StreetLampHeads_${cx}_${cz}`;
+        headInst.userData.exportRole = 'streetlamp_head';
+        const bulbInst = new THREE.InstancedMesh(
+          this.assets.streetBulbGeo,
+          this.assets.streetBulbMat,
+          lampsInChunk.length
+        );
+        bulbInst.name = `StreetLampBulbs_${cx}_${cz}`;
+        bulbInst.userData.exportRole = 'streetlamp_bulb';
+        const poolInst = new THREE.InstancedMesh(
+          this.assets.streetPoolGeo,
+          this.assets.streetPoolMat,
+          lampsInChunk.length
+        );
+        poolInst.name = `StreetLampLightPools_${cx}_${cz}`;
+        poolInst.userData.exportExclude = true;
+
+        lampsInChunk.forEach((lp, idx) => {
+          const postH = Math.max(4.6, lp.headY + 0.18 - lp.baseY);
+          dummy.position.set(lp.baseX, lp.baseY + postH * 0.5, lp.baseZ);
+          dummy.rotation.set(0, lp.yaw, 0);
+          dummy.scale.set(1, postH / 6.4, 1);
+          dummy.updateMatrix();
+          postInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.armX, lp.headY + 0.14, lp.armZ);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          sArmInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.headX, lp.headY + 0.08, lp.headZ);
+          dummy.updateMatrix();
+          headInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.headX, lp.headY - 0.01, lp.headZ);
+          dummy.updateMatrix();
+          bulbInst.setMatrixAt(idx, dummy.matrix);
+
+          dummy.position.set(lp.poolX, lp.groundY, lp.poolZ);
+          dummy.rotation.order = 'YXZ';
+          dummy.rotation.set(lp.slopePitch, lp.yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          dummy.rotation.order = 'XYZ';
+          poolInst.setMatrixAt(idx, dummy.matrix);
+        });
+
+        [postInst, sArmInst, headInst, bulbInst, poolInst].forEach((inst) => {
+          inst.instanceMatrix.needsUpdate = true;
+          inst.computeBoundingSphere();
+        });
+        poolInst.renderOrder = 2;
+        group.add(postInst, sArmInst, headInst, bulbInst, poolInst);
+      }
+    }
+
+    // 4. Lush Himalayan Forest Groves, 3-Tiered Pines, Broadleaf & Laligurans Rhododendron Trees
+    {
+      const clusterCenters = this.lowQualityMode ? 40 : this.isMobilePerf ? 44 : 62;
+      const pinePts: { x: number; y: number; z: number; s: number; trunkScaleY: number; ry: number; color: number }[] = [];
+      const broadPts: { x: number; y: number; z: number; s: number; trunkScaleY: number; ry: number; color: number; rhodo: boolean }[] = [];
+      const scrubPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
+      const grassPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
+      const flowerPts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
+
+      const leafShades = [0x5d8d32, 0x72a338, 0x4d7827, 0x7ea83d];
+      const pineShades = [0x366128, 0x427030, 0x2c5220];
+      const flowerShades = [0xfacc15, 0xf97316, 0xe11d48, 0xfde047];
+
+      const isVegetationBlocked = (wx: number, wz: number): boolean => {
+        const riv = sampleRiverDistance(wx, wz);
+        if (riv.dist < riv.halfWidth + 9) return true;
+        // Keep all driving corridors & shoulders clear while letting trees line nearby slopes
+        if (getNearestRoadDistance(wx, wz, 32) < 10.9) return true;
+        if (isNearBuildingExclusion(wx, wz, sampleNaturalTerrainHeightAt, 1.0)) return true;
+        // Preserve Dandagaun plaza & Workshop courtyard + Ridge Hairpin center island
+        if (Math.hypot(wx + 2212, wz - 1120) < 28) return true;
+        if (Math.hypot(wx + 1020, wz - 876) < 44) return true;
+        return false;
+      };
+
+      for (let cIdx = 0; cIdx < clusterCenters; cIdx++) {
+        const h1 = Math.abs(Math.sin((cx * 73 + cz * 37 + cIdx * 19) * 12.9898) * 43758.5) % 1;
+        const h2 = Math.abs(Math.sin((cx * 41 + cz * 97 + cIdx * 53) * 78.233) * 19341.7) % 1;
+        const anchorX = minX + 12 + h1 * (size - 24);
+        const anchorZ = minZ + 12 + h2 * (size - 24);
+        const reg = getRegionalWeights(anchorX, anchorZ);
+
+        const members = reg.mustang > 0.55 ? 3 : reg.rain > 0.4 ? 7 : 6;
+        for (let m = 0; m < members; m++) {
+          const ang = cIdx * 2.1 + m * 1.65;
+          const rad = m === 0 ? 0 : 4.0 + (m % 3) * 3.4;
+          const wx = anchorX + Math.cos(ang) * rad;
+          const wz = anchorZ + Math.sin(ang) * rad;
+          if (wx < minX + 5 || wx >= maxX - 5 || wz < minZ + 5 || wz >= maxZ - 5) continue;
+          if (isVegetationBlocked(wx, wz)) continue;
+
+          const groundY = sampleLocalChunkHeight(wx, wz);
+          const dxSlope =
+            Math.abs(
+              sampleLocalChunkHeight(wx + 1.8, wz) -
+                sampleLocalChunkHeight(wx - 1.8, wz)
+            ) / 3.6;
+          const dzSlope =
+            Math.abs(
+              sampleLocalChunkHeight(wx, wz + 1.8) -
+                sampleLocalChunkHeight(wx, wz - 1.8)
+            ) / 3.6;
+          const localSlope = Math.hypot(dxSlope, dzSlope);
+          if (localSlope > 1.48) continue;
+
+          const scale = 0.92 + ((cIdx + m) % 4) * 0.26;
+          const ry = cIdx * 1.1 + m * 0.8;
+          const treeScale =
+            reg.mustang > 0.55
+              ? scale * 0.92
+              : reg.rain > 0.45 && (cIdx + m) % 3 !== 0
+                ? scale * 1.15
+                : (cIdx + m) % 3 === 0 && !(reg.rain > 0.45)
+                  ? scale * 1.05
+                  : scale;
+
+          const grounded = computeGroundedTreePlacement({
+            centerY: groundY,
+            northY: sampleLocalChunkHeight(wx, wz + 1.35),
+            southY: sampleLocalChunkHeight(wx, wz - 1.35),
+            eastY: sampleLocalChunkHeight(wx + 1.35, wz),
+            westY: sampleLocalChunkHeight(wx - 1.35, wz),
+            scale: treeScale,
+          });
+          const wy = grounded.wy;
+
+          if (reg.mustang > 0.55) {
+            scrubPts.push({ x: wx, y: Math.max(groundY - 0.04, wy - 0.08), z: wz, s: treeScale, ry });
+          } else if (reg.rain > 0.45) {
+            if ((cIdx + m) % 3 !== 0) {
+              pinePts.push({
+                x: wx,
+                y: wy,
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: pineShades[(cIdx + m) % pineShades.length],
+              });
+            } else {
+              broadPts.push({
+                x: wx,
+                y: wy,
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: leafShades[(cIdx + m) % leafShades.length],
+                rhodo: (cIdx + m) % 3 === 1,
+              });
+            }
+          } else {
+            if ((cIdx + m) % 3 === 0) {
+              pinePts.push({
+                x: wx,
+                y: wy,
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: pineShades[(cIdx + m) % pineShades.length],
+              });
+            } else {
+              broadPts.push({
+                x: wx,
+                y: wy,
+                z: wz,
+                s: treeScale,
+                trunkScaleY: grounded.trunkScaleY,
+                ry,
+                color: leafShades[(cIdx + m) % leafShades.length],
+                rhodo: (cIdx + m) % 3 === 1,
+              });
+            }
+            // Add clearing-edge grass tufts & wildflower blooms around trees
+            if (!this.lowQualityMode && m < 2) {
+              const gx = wx + Math.cos(ang + 1.1) * 2.8;
+              const gz = wz + Math.sin(ang + 1.1) * 2.8;
+              if (!isVegetationBlocked(gx, gz)) {
+                const gy = sampleLocalChunkHeight(gx, gz) + 0.02;
+                grassPts.push({
+                  x: gx,
+                  y: gy,
+                  z: gz,
+                  s: 0.9,
+                  ry: ang,
+                });
+                if ((cIdx + m) % 2 === 0) {
+                  flowerPts.push({
+                    x: gx + 0.65,
+                    y: gy + 0.08,
+                    z: gz - 0.45,
+                    s: 0.85,
+                    ry: ang * 1.3,
+                    color: flowerShades[(cIdx + m) % flowerShades.length],
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const totalTrunks = pinePts.length + broadPts.length;
+      if (totalTrunks > 0) {
+        const trunkInst = new THREE.InstancedMesh(
+          this.assets.trunkGeo,
+          this.assets.trunkMat,
+          totalTrunks
+        );
+        trunkInst.name = `TreeTrunks_${cx}_${cz}`;
+        trunkInst.userData.exportRole = 'tree_trunk';
+        trunkInst.userData.pineCount = pinePts.length;
+        trunkInst.userData.broadCount = broadPts.length;
+        let idx = 0;
+        for (const pt of [...pinePts, ...broadPts]) {
+          dummy.position.set(pt.x, pt.y, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.set(pt.s, pt.trunkScaleY, pt.s);
+          dummy.updateMatrix();
+          trunkInst.setMatrixAt(idx++, dummy.matrix);
+        }
+        trunkInst.instanceMatrix.needsUpdate = true;
+        trunkInst.computeBoundingSphere();
+        group.add(trunkInst);
+      }
+
+      const col = new THREE.Color();
+      if (pinePts.length > 0) {
+        const pineInst = new THREE.InstancedMesh(
+          this.assets.pineGeo,
+          this.assets.pineMat,
+          pinePts.length
+        );
+        pineInst.name = `TreePineCanopies_${cx}_${cz}`;
+        pineInst.userData.exportRole = 'tree_pine';
+        pinePts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.setScalar(pt.s);
+          dummy.updateMatrix();
+          pineInst.setMatrixAt(idx, dummy.matrix);
+          pineInst.setColorAt(idx, col.setHex(pt.color));
+        });
+        pineInst.instanceMatrix.needsUpdate = true;
+        if (pineInst.instanceColor) pineInst.instanceColor.needsUpdate = true;
+        pineInst.computeBoundingSphere();
+        group.add(pineInst);
+      }
+
+      if (broadPts.length > 0) {
+        const broadInst = new THREE.InstancedMesh(
+          this.assets.broadleafGeo,
+          this.assets.broadleafMat,
+          broadPts.length
+        );
+        broadInst.name = `TreeBroadleafCanopies_${cx}_${cz}`;
+        broadInst.userData.exportRole = 'tree_broadleaf';
+        const rhodoList = broadPts.filter((p) => p.rhodo);
+        const rhodoBroadIndices: number[] = [];
+        broadPts.forEach((pt, idx) => {
+          if (pt.rhodo) rhodoBroadIndices.push(idx);
+          dummy.position.set(pt.x, pt.y, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.setScalar(pt.s);
+          dummy.updateMatrix();
+          broadInst.setMatrixAt(idx, dummy.matrix);
+          broadInst.setColorAt(idx, col.setHex(pt.color));
+        });
+        broadInst.instanceMatrix.needsUpdate = true;
+        if (broadInst.instanceColor) broadInst.instanceColor.needsUpdate = true;
+        broadInst.computeBoundingSphere();
+        group.add(broadInst);
+
+        if (rhodoList.length > 0) {
+          const rhodoInst = new THREE.InstancedMesh(
+            this.assets.blossomGeo,
+            this.assets.blossomMat,
+            rhodoList.length
+          );
+          rhodoInst.name = `TreeRhododendronBlossoms_${cx}_${cz}`;
+          rhodoInst.userData.exportRole = 'tree_blossom';
+          rhodoInst.userData.rhodoBroadIndices = rhodoBroadIndices;
+          rhodoList.forEach((pt, idx) => {
+            dummy.position.set(pt.x, pt.y, pt.z);
+            dummy.rotation.set(0, pt.ry, 0);
+            dummy.scale.setScalar(pt.s);
+            dummy.updateMatrix();
+            rhodoInst.setMatrixAt(idx, dummy.matrix);
+          });
+          rhodoInst.instanceMatrix.needsUpdate = true;
+          rhodoInst.computeBoundingSphere();
+          group.add(rhodoInst);
+        }
+      }
+
+      if (scrubPts.length > 0) {
+        const scrubInst = new THREE.InstancedMesh(
+          this.assets.scrubGeo,
+          this.assets.scrubMat,
+          scrubPts.length
+        );
+        scrubInst.name = `ShrubsMustang_${cx}_${cz}`;
+        scrubInst.userData.exportRole = 'shrub';
+        scrubPts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y + 0.65 * pt.s, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.set(pt.s * 1.2, pt.s * 0.78, pt.s * 1.2);
+          dummy.updateMatrix();
+          scrubInst.setMatrixAt(idx, dummy.matrix);
+        });
+        scrubInst.instanceMatrix.needsUpdate = true;
+        scrubInst.computeBoundingSphere();
+        group.add(scrubInst);
+      }
+
+      if (grassPts.length > 0) {
+        const grassInst = new THREE.InstancedMesh(
+          this.assets.grassGeo,
+          this.assets.grassMat,
+          grassPts.length
+        );
+        grassInst.name = `GrassTufts_${cx}_${cz}`;
+        grassInst.userData.exportRole = 'grass';
+        grassPts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y + 0.25 * pt.s, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.set(pt.s * 1.1, pt.s * 0.6, pt.s * 1.1);
+          dummy.updateMatrix();
+          grassInst.setMatrixAt(idx, dummy.matrix);
+        });
+        grassInst.instanceMatrix.needsUpdate = true;
+        grassInst.computeBoundingSphere();
+        group.add(grassInst);
+      }
+
+      if (flowerPts.length > 0) {
+        const flowerInst = new THREE.InstancedMesh(
+          this.assets.flowerGeo,
+          this.assets.flowerMat,
+          flowerPts.length
+        );
+        flowerInst.name = `Wildflowers_${cx}_${cz}`;
+        flowerInst.userData.exportRole = 'flower';
+        flowerPts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y + 0.22 * pt.s, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.set(pt.s * 1.2, pt.s * 0.72, pt.s * 1.2);
+          dummy.updateMatrix();
+          flowerInst.setMatrixAt(idx, dummy.matrix);
+          flowerInst.setColorAt(idx, col.setHex(pt.color));
+        });
+        flowerInst.instanceMatrix.needsUpdate = true;
+        if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+        flowerInst.computeBoundingSphere();
+        group.add(flowerInst);
+      }
+    }
+
+    // 5. Chunked Hero Landmarks, Clustered Nepali Towns & Distant Valley Settlements
+    this.populateLandmarksInChunk(cx, cz, sampleLocalChunkHeight, group, disposables);
+
+    return { key, cx, cz, group, disposables };
+  }
+
+  private createLandmarkObject(placement: BuildingPlacement): THREE.Object3D {
+    switch (placement.kind) {
+      case 'workshop':
+        return createWorkshopBuilding(this.textures, this.career);
+      case 'tea_shop':
+        return createTeaShop(this.textures);
+      case 'ochre_farmhouse':
+        return createOchreFarmhouse(this.textures);
+      case 'stone_cottage':
+        return createStoneCottage(this.textures);
+      case 'two_storey_home':
+        return createTwoStoreyMasonryHome(this.textures, placement.withScooter);
+      case 'village_house':
+        return createVillageHouse(this.textures, placement.variant);
+      case 'mustang_house':
+        return createMustangHouse(placement.variant);
+      case 'pagoda_temple':
+        return createNepaliPagodaTemple(this.textures, placement.variant);
+      case 'stupa_chorten':
+        return createNepaliStupaChorten(placement.variant);
+      case 'chautara':
+        return createChautara(this.textures);
+      case 'roadside_pasal':
+        return createRoadsidePasal(this.textures, placement.variant);
+      case 'shrijan_house':
+        return createShrijanKiranaHouse(this.textures);
+      case 'katunje_row_house':
+        return createKatunjeRowShophouse(this.textures, placement.variant);
+      case 'katunje_blue_glass':
+        return createKatunjeBlueGlassBuilding(this.textures, placement.variant);
+      case 'katunje_white_villa':
+        return createKatunjeWhiteVilla(this.textures, placement.variant);
+      case 'katunje_salmon_house':
+        return createKatunjeSalmonHouse(this.textures);
+      case 'katunje_farm_plot':
+        return createKatunjeFarmPlot(this.textures, placement.variant);
+      case 'katunje_blue_shed':
+        return createKatunjeBlueShed(this.textures);
+      case 'distant_cluster':
+        return createDistantVillageCluster(placement.variant);
+      case 'distant_house':
+        return createDistantHouse(placement.variant);
+    }
+  }
+
+  private populateLandmarksInChunk(
+    cx: number,
+    cz: number,
+    sampleLocalHeight: (wx: number, wz: number) => number,
+    group: THREE.Group,
+    disposables: { dispose: () => void }[]
+  ): void {
+    const minX = cx * this.chunkSize;
+    const maxX = minX + this.chunkSize;
+    const minZ = cz * this.chunkSize;
+    const maxZ = minZ + this.chunkSize;
+    const inChunk = (x: number, z: number) =>
+      x >= minX && x < maxX && z >= minZ && z < maxZ;
+
+    const collectGeometries = (obj: THREE.Object3D) => {
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.geometry) {
+          disposables.push(child.geometry);
+        }
+      });
+    };
+
+    const placements = ensureBuildingLayout(sampleNaturalTerrainHeightAt);
+    for (let i = 0; i < placements.length; i++) {
+      const b = placements[i];
+      if (!inChunk(b.x, b.z)) continue;
+      const obj = this.createLandmarkObject(b);
+      obj.name = `${b.kind}_${b.id}`;
+      obj.userData.exportCategory = 'buildings';
+      obj.userData.exportBuildingKind = b.kind;
+      obj.userData.exportBuildingId = b.id;
+      obj.position.set(b.x, b.padY, b.z);
+      obj.rotation.y = b.yaw;
+      collectGeometries(obj);
+      group.add(obj);
+    }
+
+    // Signature red-blossomed spreading landmark tree at (-1020, 876) inside Ridge Road hairpin
+    if (inChunk(-1020, 876)) {
+      const hpTree = createTree('hairpin_flowering');
+      hpTree.name = 'Landmark_Hairpin_Flowering_Tree';
+      hpTree.userData.exportCategory = 'vegetation';
+      hpTree.position.set(-1020, sampleLocalHeight(-1020, 876) - 0.18, 876);
+      hpTree.scale.setScalar(1.24);
+      collectGeometries(hpTree);
+      group.add(hpTree);
+    }
+  }
+
+  public dispose(): void {
+    this.clearAll();
+    Object.values(this.assets).forEach((asset) => {
+      if (asset && typeof asset.dispose === 'function') {
+        asset.dispose();
+      }
+    });
+  }
+}
