@@ -447,7 +447,6 @@ export class RallyEngine {
   private nitroPickupMat: THREE.MeshBasicMaterial | null = null;
   private nitroPickupRingMat: THREE.MeshBasicMaterial | null = null;
   private playerNitroFlames: THREE.Group | null = null;
-  private playerNitroLight: THREE.PointLight | null = null;
   private nitroFlameGeo: THREE.BufferGeometry | null = null;
   private nitroFlameMat: THREE.ShaderMaterial | null = null;
 
@@ -1207,20 +1206,15 @@ export class RallyEngine {
         uniform float uIntensity;
         varying vec2 vUv;
         void main() {
-          // vUv.y = 0 at exhaust tip, 1 at tail tip; vUv.x = 0.5 center axis
+          // Lightweight stylized anime exhaust flame (soft glowing core + tapered outer edge)
           float t = clamp(vUv.y, 0.0, 1.0);
           float x = abs(vUv.x - 0.5) * 2.0;
-          float width = mix(0.42, 0.06, pow(t, 0.78));
-          float pulse = 0.86 + 0.14 * sin(uTime * 38.0 - t * 14.0);
-          float radial = exp(-pow(x / max(width * pulse, 0.04), 2.0) * 2.2);
-          float axial = smoothstep(0.0, 0.08, t) * pow(1.0 - t, 1.35);
-          // Shock diamonds along core axis
-          float diamonds = pow(max(0.0, sin(t * 22.0 - uTime * 32.0)), 3.0) * (1.0 - t) * 0.55;
-          float coreMask = exp(-pow(x / max(width * 0.42, 0.03), 2.0) * 2.5) * pow(1.0 - t, 1.9);
-          float alpha = clamp((radial * axial * 1.15 + coreMask * 0.9) * uIntensity, 0.0, 1.0);
-          vec3 coreCol = vec3(0.92, 0.98, 1.0);
-          vec3 col = mix(uColor, coreCol, clamp(coreMask * 0.95 + diamonds * 0.5, 0.0, 1.0));
-          gl_FragColor = vec4(col * (1.25 + diamonds * 0.8), alpha);
+          float width = mix(0.46, 0.07, t);
+          float body = smoothstep(width, width * 0.15, x) * smoothstep(0.0, 0.08, t) * (1.0 - t);
+          float core = smoothstep(width * 0.45, 0.0, x) * pow(1.0 - t, 1.6);
+          float flicker = 0.90 + 0.10 * sin(uTime * 34.0 - t * 10.0);
+          vec3 col = mix(uColor, vec3(0.92, 0.98, 1.0), clamp(core * 1.15, 0.0, 1.0));
+          gl_FragColor = vec4(col, clamp((body * 0.82 + core * 0.75) * flicker * uIntensity, 0.0, 0.95));
         }
       `,
     });
@@ -1263,10 +1257,6 @@ export class RallyEngine {
       flame.renderOrder = 6;
       flamesGroup.add(flame);
     }
-    const nitroLight = new THREE.PointLight(0x38bdf8, 0, 5.5, 2.0);
-    nitroLight.position.set(0, 0.36, 2.35);
-    flamesGroup.add(nitroLight);
-    this.playerNitroLight = nitroLight;
     rig.bodyGroup.add(flamesGroup);
     this.playerNitroFlames = flamesGroup;
   }
@@ -1760,9 +1750,9 @@ export class RallyEngine {
       cloudOpacity:
         weather === 'clear'
           ? preset.activePhaseId === 'night'
-            ? 0.22
-            : 0.92
-          : 0.84,
+            ? 0.16
+            : 0.78
+          : 0.76,
     };
   }
 
@@ -3563,16 +3553,9 @@ export class RallyEngine {
         this.nitroFlameMat.uniforms.uIntensity.value = 0.92 + (this.car.nitroStage - 1) * 0.14;
         for (const child of this.playerNitroFlames.children) {
           if (child instanceof THREE.Mesh) {
-            child.scale.set(1 + (this.car.nitroStage - 1) * 0.16, 1 + (this.car.nitroStage - 1) * 0.16, flicker);
+            child.scale.set(1 + (this.car.nitroStage - 1) * 0.14, 1 + (this.car.nitroStage - 1) * 0.14, flicker);
           }
         }
-        if (this.playerNitroLight) {
-          const allowLight = !this.isSoftwareGl && this.graphicsSettings.nitroEffectsQuality !== 'low';
-          this.playerNitroLight.color.setHex(tierColor);
-          this.playerNitroLight.intensity = allowLight ? (2.2 + Math.random() * 0.9 + (this.car.nitroStage - 1) * 0.8) : 0;
-        }
-      } else if (this.playerNitroLight) {
-        this.playerNitroLight.intensity = 0;
       }
     }
     if (this.screen === 'title') {
