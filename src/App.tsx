@@ -2169,12 +2169,15 @@ export default function App() {
       : mobileControlsConfig.inputMode === 'desktop'
         ? false
         : autoTouchActive);
-  const touchControlsVisible = screen === 'playing' && touchHudActive && !editingTouchLayout;
+  const touchControlsVisible =
+    screen === 'playing' && touchHudActive && !editingTouchLayout && !settingsOpen;
 
   return (
     <main
       ref={appShellRef}
-      className="relative w-full h-full overflow-hidden bg-stone-950 select-none"
+      className={`relative w-full h-full overflow-hidden bg-stone-950 ${
+        screen === 'playing' ? 'gameplay-container' : ''
+      }`}
     >
       {/* Isolated WebGL canvas container */}
       <div

@@ -86,27 +86,61 @@ function isFoliageMaterialName(name: string): boolean {
   return /leave|leaf|blossom|petal|bush|foliage|canopy/i.test(name);
 }
 
-function attachVegetationWindShader(
+function attachVegetationFoliageShader(
   mat: THREE.MeshStandardMaterial,
   windUniform: { value: number },
+  sunDirUniform: { value: THREE.Vector3 },
   swayAmp: number,
   cacheKey: string,
-  minSwayY: number
+  minSwayY: number,
+  isSakura: boolean
 ): void {
+  const sssColor = isSakura ? 'vec3(1.0, 0.78, 0.86)' : 'vec3(0.56, 0.78, 0.34)';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
+    shader.uniforms.uSunDir = sunDirUniform;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uWindTime;`)
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWindTime;
+        varying float vCanopyMask;
+        varying vec3 vVegWorldPos;`
+      )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        float swayMask = clamp((position.y - ${minSwayY.toFixed(2)}) * 0.45, 0.0, 1.4);
+        float swayMask = clamp((position.y - ${minSwayY.toFixed(2)}) * 0.38, 0.0, 1.35);
+        vCanopyMask = clamp((position.y - ${(minSwayY * 0.92).toFixed(2)}) * 0.52, 0.0, 1.0);
         float phase = position.x * 0.72 + position.z * 0.68;
         #ifdef USE_INSTANCING
           phase += instanceMatrix[3].x * 0.19 + instanceMatrix[3].z * 0.21;
         #endif
-        transformed.x += sin(uWindTime * 1.65 + phase) * ${swayAmp.toFixed(3)} * swayMask;
-        transformed.z += cos(uWindTime * 1.3 + phase * 1.1) * ${(swayAmp * 0.55).toFixed(3)} * swayMask;`
+        transformed.x += sin(uWindTime * 1.55 + phase) * ${swayAmp.toFixed(3)} * swayMask;
+        transformed.z += cos(uWindTime * 1.22 + phase * 1.1) * ${(swayAmp * 0.55).toFixed(3)} * swayMask;
+        vec4 vegWp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          vegWp = instanceMatrix * vegWp;
+        #endif
+        vegWp = modelMatrix * vegWp;
+        vVegWorldPos = vegWp.xyz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uSunDir;
+        varying float vCanopyMask;
+        varying vec3 vVegWorldPos;`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `// Subtle painterly backlighting on upper foliage crown only (trunks stay matte/grounded)
+        vec3 vegViewDir = normalize(cameraPosition - vVegWorldPos);
+        float sunHeight = clamp(uSunDir.y * 2.2 + 0.18, 0.0, 1.0);
+        float backLit = pow(clamp(dot(-vegViewDir, normalize(uSunDir)), 0.0, 1.0), 3.0);
+        gl_FragColor.rgb += ${sssColor} * (backLit * 0.14 * vCanopyMask * sunHeight);
+        #include <dithering_fragment>`
       );
   };
   mat.customProgramCacheKey = () => cacheKey;
@@ -176,6 +210,7 @@ function tuneGlbMaterial(
   srcMat: THREE.Material,
   kind: 'green' | 'sakura' | 'bush',
   windUniform: { value: number },
+  sunDirUniform: { value: THREE.Vector3 },
   maxAnisotropy: number,
   cachePrefix: string
 ): {
@@ -185,10 +220,10 @@ function tuneGlbMaterial(
 } {
   const std = srcMat instanceof THREE.MeshStandardMaterial ? srcMat : null;
   const matName = srcMat.name || '';
-  const isFoliage =
-    isFoliageMaterialName(matName) ||
-    kind === 'bush' ||
-    (std ? std.transparent || std.alphaTest > 0 : false);
+  const hasAlphaCutout =
+    isFoliageMaterialName(matName) || (std ? std.transparent || std.alphaTest > 0 : false);
+  // All 5 approved anime GLBs use stylized foliage canopies with baked RGB textures (or alpha cards)
+  const isFoliage = true;
 
   const map = std?.map ?? null;
   if (map) {
@@ -205,31 +240,33 @@ function tuneGlbMaterial(
     name: matName || `${cachePrefix}_mat`,
     map,
     color: baseColor,
-    roughness: isFoliage ? 0.92 : 0.96,
+    roughness: kind === 'sakura' ? 0.8 : 0.86,
     metalness: 0.0,
-    envMapIntensity: isFoliage ? 0.2 : 0.12,
+    envMapIntensity: kind === 'sakura' ? 0.16 : 0.14,
     side: THREE.DoubleSide,
-    // Convert alphaMode: BLEND foliage into crisp alpha cutout to fix sorting & cast leaf shadows
     transparent: false,
-    alphaTest: isFoliage ? (kind === 'sakura' ? 0.36 : 0.42) : 0.0,
+    alphaTest: hasAlphaCutout ? (kind === 'sakura' ? 0.36 : 0.42) : 0.0,
     depthWrite: true,
   });
 
   let depthMaterial: THREE.MeshDepthMaterial | undefined;
-  if (isFoliage && map) {
+  if (hasAlphaCutout && map) {
     depthMaterial = new THREE.MeshDepthMaterial({
       depthPacking: THREE.RGBADepthPacking,
       map,
       alphaTest: mat.alphaTest,
     });
-    attachVegetationWindShader(
-      mat,
-      windUniform,
-      kind === 'bush' ? 0.045 : 0.095,
-      `veg_wind_${cachePrefix}_${matName}`,
-      kind === 'bush' ? 0.08 : 1.5
-    );
   }
+
+  attachVegetationFoliageShader(
+    mat,
+    windUniform,
+    sunDirUniform,
+    kind === 'bush' ? 0.04 : 0.085,
+    `veg_anime_${cachePrefix}_${matName}`,
+    kind === 'bush' ? 0.12 : 2.1,
+    kind === 'sakura'
+  );
 
   return { material: mat, depthMaterial, isFoliage };
 }
@@ -240,6 +277,7 @@ function buildNormalizedVariant(
   targetHeight: number,
   kind: 'green' | 'sakura' | 'bush',
   windUniform: { value: number },
+  sunDirUniform: { value: THREE.Vector3 },
   maxAnisotropy: number,
   materialCache: Map<
     string,
@@ -299,14 +337,20 @@ function buildNormalizedVariant(
     const matKey = `${kind}_${srcMat.name || srcMat.uuid}`;
     let matInfo = materialCache.get(matKey);
     if (!matInfo) {
-      matInfo = tuneGlbMaterial(srcMat, kind, windUniform, maxAnisotropy, matKey);
+      matInfo = tuneGlbMaterial(
+        srcMat,
+        kind,
+        windUniform,
+        sunDirUniform,
+        maxAnisotropy,
+        matKey
+      );
       materialCache.set(matKey, matInfo);
     }
     const geo = normalizeGeometryForMerge(m.geometry);
     bakeMatrix.multiplyMatrices(scaleMatrix, shiftMatrix).multiply(m.matrixWorld);
     geo.applyMatrix4(bakeMatrix);
-    // Keep slightly buried flared roots only on trunks (never float above y=0)
-    geo.computeVertexNormals();
+    // Preserve exported GLB smooth normals (normalizeGeometryForMerge computes fallback normals only if missing)
 
     let bucket = grouped.get(matKey);
     if (!bucket) {
@@ -349,6 +393,7 @@ function buildNormalizedVariant(
 export class VegetationLibrary {
   private loader = new GLTFLoader();
   private windUniform: { value: number };
+  private sunDirUniform: { value: THREE.Vector3 };
   private maxAnisotropy: number;
   private disposed = false;
   private loadPromise: Promise<VegetationCatalogData> | null = null;
@@ -373,8 +418,14 @@ export class VegetationLibrary {
     triangleCount: 0,
   }));
 
-  constructor(windUniform: { value: number }, maxAnisotropy = 4) {
+  constructor(
+    windUniform: { value: number },
+    maxAnisotropy = 4,
+    sunDirUniform?: { value: THREE.Vector3 }
+  ) {
     this.windUniform = windUniform;
+    this.sunDirUniform =
+      sunDirUniform ?? { value: new THREE.Vector3(0.65, 0.5, 0.3).normalize() };
     this.maxAnisotropy = maxAnisotropy;
   }
 
@@ -412,6 +463,7 @@ export class VegetationLibrary {
                 targetH,
                 spec.kind,
                 this.windUniform,
+                this.sunDirUniform,
                 this.maxAnisotropy,
                 this.materialCache
               );

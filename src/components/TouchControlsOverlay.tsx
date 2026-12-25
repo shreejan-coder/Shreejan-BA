@@ -344,7 +344,9 @@ export function TouchControlsOverlay({
   return (
     <div
       data-testid={editMode ? 'touch-controls-editor' : 'touch-controls-overlay'}
-      className={`fixed inset-0 select-none ${
+      onContextMenu={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
+      className={`mobile-controls fixed inset-0 select-none ${
         editMode ? 'z-40 pointer-events-auto bg-black/55' : 'z-10 pointer-events-none'
       }`}
       style={{
@@ -469,13 +471,14 @@ export function TouchControlsOverlay({
         const h = Math.round(asset.baseHeightPx * totalScale);
         const pressed = isButtonPressed(id);
         const baseOpacity = layout.opacity ?? activeConfig.opacity;
+        const restingOpacity = Math.max(0.45, Math.min(0.92, baseOpacity + 0.14));
         const effectiveOpacity = editMode
-          ? Math.max(0.65, baseOpacity)
+          ? Math.max(0.7, baseOpacity)
           : pressed
-            ? Math.min(1, baseOpacity + 0.36)
+            ? 0.96
             : id === 'nitro' && !nitroReady
-              ? Math.max(0.18, baseOpacity * 0.6)
-              : baseOpacity;
+              ? Math.max(0.24, restingOpacity * 0.56)
+              : restingOpacity;
 
         const isSelected = editMode && selectedId === id;
         const isOverlapping = editMode && overlappingSet.has(id);
@@ -502,13 +505,13 @@ export function TouchControlsOverlay({
             }`}
             style={{
               ...CONTROL_BUTTON_STYLE,
-              left: `${layout.x * 100}%`,
-              top: `${layout.y * 100}%`,
+              left: `clamp(calc(env(safe-area-inset-left) + ${Math.ceil(w * 0.5 + 8)}px), ${layout.x * 100}%, calc(100% - env(safe-area-inset-right) - ${Math.ceil(w * 0.5 + 8)}px))`,
+              top: `clamp(calc(env(safe-area-inset-top) + ${Math.ceil(h * 0.5 + 8)}px), ${layout.y * 100}%, calc(100% - env(safe-area-inset-bottom) - ${Math.ceil(h * 0.5 + 8)}px))`,
               width: `${w}px`,
               height: `${h}px`,
               opacity: effectiveOpacity,
-              transform: `translate(-50%, -50%) scale(${pressed ? 0.94 : 1})`,
-              transition: editMode ? 'none' : 'transform 75ms ease-out, opacity 90ms ease-out',
+              transform: `translate(-50%, -50%) scale(${pressed ? 0.93 : 1})`,
+              transition: editMode ? 'none' : 'transform 70ms ease-out, opacity 85ms ease-out',
             }}
           >
             <img

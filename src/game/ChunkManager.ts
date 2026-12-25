@@ -17,7 +17,6 @@ import {
   createShrijanKiranaHouse,
   createStoneCottage,
   createTeaShop,
-  createTree,
   createTwoStoreyMasonryHome,
   createVillageHouse,
   createWorkshopBuilding,
@@ -56,134 +55,6 @@ import { RALLY_TUNING } from './tuning';
 import { getSakuraInfluenceAt } from './foliageParticles';
 import type { VegetationCatalogData, VegetationVariant } from './vegetationModels';
 import type { CareerState, SegmentId, TrackData, TrackSample } from './types';
-
-/**
- * Builds a slightly curved foliage card plane so angled cards never read razor-flat edge-on.
- */
-function createCurvedLeafCard(width: number, height: number, arch = 0.24): THREE.BufferGeometry {
-  const p = new THREE.PlaneGeometry(width, height, 2, 2);
-  const pos = p.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    const nx = pos.getX(i) / (width * 0.5);
-    const ny = pos.getY(i) / (height * 0.5);
-    pos.setZ(i, -(nx * nx + ny * ny) * arch);
-  }
-  p.computeVertexNormals();
-  return p;
-}
-
-/**
- * Branching organic broadleaf trunk with flared base extending below y=0 to grip slopes,
- * slight natural lean, and 4 forked primary limbs supporting painterly leaf cluster cards.
- */
-function createBranchingBroadleafTrunkGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const main = new THREE.CylinderGeometry(0.22, 0.42, 3.25, 6);
-  main.rotateZ(0.08);
-  main.translate(0.08, 0.95, 0);
-  parts.push(main);
-
-  const limbDefs = [
-    { ang: 0.2, tilt: 0.62, len: 2.3, rTop: 0.08, rBot: 0.16, y: 2.75 },
-    { ang: 1.85, tilt: 0.68, len: 2.15, rTop: 0.075, rBot: 0.15, y: 2.55 },
-    { ang: 3.35, tilt: 0.58, len: 2.25, rTop: 0.08, rBot: 0.15, y: 2.8 },
-    { ang: 4.9, tilt: 0.65, len: 2.0, rTop: 0.07, rBot: 0.14, y: 2.6 },
-  ];
-  for (const d of limbDefs) {
-    const br = new THREE.CylinderGeometry(d.rTop, d.rBot, d.len, 5);
-    br.translate(0, d.len * 0.42, 0);
-    br.rotateZ(-Math.cos(d.ang) * d.tilt);
-    br.rotateX(Math.sin(d.ang) * d.tilt);
-    br.translate(0.14, d.y - 0.35, 0);
-    parts.push(br);
-  }
-
-  const merged = mergeGeometries(parts, false);
-  parts.forEach((p) => p.dispose());
-  return merged ?? new THREE.CylinderGeometry(0.18, 0.4, 3.8, 6);
-}
-
-/**
- * Tall tapering Himalayan pine trunk extending slightly below y=0 for sloped hills.
- */
-function createBranchingPineTrunkGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const main = new THREE.CylinderGeometry(0.07, 0.34, 6.4, 6);
-  main.translate(0, 2.55, 0);
-  parts.push(main);
-  for (let i = 0; i < 4; i++) {
-    const ang = i * 1.57 + 0.4;
-    const stub = new THREE.CylinderGeometry(0.035, 0.075, 1.35, 4);
-    stub.rotateZ(-Math.cos(ang) * 1.15);
-    stub.rotateX(Math.sin(ang) * 1.15);
-    stub.translate(Math.cos(ang) * 0.45, 2.1 + i * 0.65, Math.sin(ang) * 0.45);
-    parts.push(stub);
-  }
-  const merged = mergeGeometries(parts, false);
-  parts.forEach((p) => p.dispose());
-  return merged ?? new THREE.CylinderGeometry(0.1, 0.34, 6.2, 6);
-}
-
-/**
- * Layered airy alpha-cutout broadleaf / sakura / rhododendron canopy built from angled curved cards.
- */
-function createAnimeCanopyCardsGeometry(seedOffset = 0): THREE.BufferGeometry {
-  const cards: THREE.BufferGeometry[] = [];
-  const clusterDefs = [
-    // Lower mid-fork fullness cards so canopies hug the branches organically (Refs 3, 4 & 5)
-    { x: 1.05, y: 3.18, z: -0.52, w: 2.75, h: 2.38, rx: 0.34, ry: 0.8 + seedOffset },
-    { x: -1.02, y: 3.12, z: 0.56, w: 2.68, h: 2.34, rx: -0.32, ry: 2.35 + seedOffset },
-    // Outer asymmetric branch-tip clusters matching Refs 3, 4 & 5
-    { x: 1.48, y: 3.82, z: 0.34, w: 3.28, h: 2.92, rx: 0.38, ry: 0.35 + seedOffset },
-    { x: -1.42, y: 3.72, z: -0.48, w: 3.18, h: 2.86, rx: -0.34, ry: 1.45 + seedOffset },
-    { x: 0.14, y: 3.62, z: 1.45, w: 3.1, h: 2.8, rx: 0.42, ry: 2.65 + seedOffset },
-    { x: -0.24, y: 3.92, z: -1.38, w: 3.04, h: 2.74, rx: -0.36, ry: 3.8 + seedOffset },
-    // Cross-planes adding full 360-degree layered depth
-    { x: 0.92, y: 4.45, z: -0.62, w: 3.18, h: 2.8, rx: 0.25, ry: 0.95 + seedOffset },
-    { x: -0.84, y: 4.35, z: 0.66, w: 3.14, h: 2.76, rx: -0.24, ry: 2.15 + seedOffset },
-    // Bright sunlit crown tuft
-    { x: 0.08, y: 5.18, z: 0.06, w: 3.55, h: 3.1, rx: 0.22, ry: 0.4 + seedOffset },
-    { x: -0.1, y: 5.14, z: -0.05, w: 3.38, h: 2.98, rx: -0.28, ry: 1.98 + seedOffset },
-    // Overhead soft canopy cap for top-down rally view (Ref 7)
-    { x: 0.0, y: 4.65, z: 0.0, w: 4.35, h: 4.0, rx: -1.28, ry: 0.35 + seedOffset },
-  ];
-  for (const d of clusterDefs) {
-    const c = createCurvedLeafCard(d.w, d.h, 0.28);
-    c.rotateX(d.rx);
-    c.rotateY(d.ry);
-    c.translate(d.x, d.y, d.z);
-    cards.push(c);
-  }
-  const merged = mergeGeometries(cards, false);
-  cards.forEach((c) => c.dispose());
-  return merged ?? new THREE.PlaneGeometry(3.2, 3.0);
-}
-
-/**
- * Tiered Himalayan pine needle fan layers (zero flat plastic cones).
- */
-function createAnimePineCardsGeometry(): THREE.BufferGeometry {
-  const cards: THREE.BufferGeometry[] = [];
-  const tiers = [
-    { y: 1.68, w: 4.1, h: 2.48, tilt: 0.26, count: 4 },
-    { y: 2.85, w: 3.45, h: 2.25, tilt: 0.22, count: 4 },
-    { y: 4.02, w: 2.7, h: 2.02, tilt: 0.18, count: 3 },
-    { y: 5.12, w: 1.85, h: 1.8, tilt: 0.12, count: 3 },
-  ];
-  tiers.forEach((t, tIdx) => {
-    for (let k = 0; k < t.count; k++) {
-      const ang = (k / t.count) * Math.PI + tIdx * 0.62;
-      const c = createCurvedLeafCard(t.w, t.h, 0.22);
-      c.rotateX(t.tilt);
-      c.rotateY(ang);
-      c.translate(0, t.y, 0);
-      cards.push(c);
-    }
-  });
-  const merged = mergeGeometries(cards, false);
-  cards.forEach((c) => c.dispose());
-  return merged ?? new THREE.PlaneGeometry(2.8, 3.8);
-}
 
 /**
  * Lightweight 2-plane crossed botanical card pivoted strictly at bottom-center (y = 0)
@@ -254,20 +125,6 @@ interface SharedChunkAssets {
   culvertGeo: THREE.BoxGeometry;
   rockGeo: THREE.DodecahedronGeometry;
   rockMat: THREE.MeshStandardMaterial;
-  trunkGeo: THREE.BufferGeometry;
-  pineTrunkGeo: THREE.BufferGeometry;
-  trunkMat: THREE.MeshStandardMaterial;
-  broadleafGeo: THREE.BufferGeometry;
-  broadleafMat: THREE.MeshStandardMaterial;
-  broadleafDepthMat: THREE.MeshDepthMaterial;
-  pineGeo: THREE.BufferGeometry;
-  pineMat: THREE.MeshStandardMaterial;
-  pineDepthMat: THREE.MeshDepthMaterial;
-  blossomGeo: THREE.BufferGeometry;
-  blossomMat: THREE.MeshStandardMaterial;
-  blossomDepthMat: THREE.MeshDepthMaterial;
-  rhodoMat: THREE.MeshStandardMaterial;
-  rhodoDepthMat: THREE.MeshDepthMaterial;
   scrubGeo: THREE.DodecahedronGeometry;
   scrubMat: THREE.MeshStandardMaterial;
   grassGeo: THREE.BufferGeometry;
@@ -337,6 +194,7 @@ export class ChunkManager {
   private isMobilePerf: boolean;
   private lowQualityMode = false;
   private windUniform = { value: 0 };
+  private sunDirUniform = { value: new THREE.Vector3(0.65, 0.5, 0.3).normalize() };
   private grassDensityScale = 1.0;
   private renderDistanceScale = 1.0;
   private foliageInstancedMeshes: Set<THREE.InstancedMesh> = new Set();
@@ -360,10 +218,11 @@ export class ChunkManager {
       terrainMat: new THREE.MeshStandardMaterial({
         map: textures.terrainGround,
         normalMap: textures.terrainNormal,
-        normalScale: new THREE.Vector2(0.24, 0.24),
+        normalScale: new THREE.Vector2(0.28, 0.28),
         vertexColors: true,
         roughness: 0.96,
         metalness: 0.0,
+        envMapIntensity: 0.14,
         flatShading: false,
       }),
       wallMat: new THREE.MeshStandardMaterial({
@@ -395,85 +254,13 @@ export class ChunkManager {
         roughness: 0.94,
         flatShading: true,
       }),
-      trunkGeo: createBranchingBroadleafTrunkGeometry(),
-      pineTrunkGeo: createBranchingPineTrunkGeometry(),
-      trunkMat: new THREE.MeshStandardMaterial({
-        map: textures.barkTexture,
-        color: 0xffffff,
-        roughness: 0.92,
-      }),
-      broadleafGeo: createAnimeCanopyCardsGeometry(0),
-      broadleafMat: (() => {
-        const m = new THREE.MeshStandardMaterial({
-          map: textures.broadleafLeafCard,
-          alphaTest: 0.42,
-          side: THREE.DoubleSide,
-          roughness: 0.86,
-          metalness: 0.0,
-        });
-        attachWindSwayShader(m, this.windUniform, 0.11, 'wind_broadleaf_card', 2.2);
-        return m;
-      })(),
-      broadleafDepthMat: new THREE.MeshDepthMaterial({
-        depthPacking: THREE.RGBADepthPacking,
-        map: textures.broadleafLeafCard,
-        alphaTest: 0.42,
-      }),
-      pineGeo: createAnimePineCardsGeometry(),
-      pineMat: (() => {
-        const m = new THREE.MeshStandardMaterial({
-          map: textures.pineNeedleCard,
-          alphaTest: 0.4,
-          side: THREE.DoubleSide,
-          roughness: 0.88,
-          metalness: 0.0,
-        });
-        attachWindSwayShader(m, this.windUniform, 0.08, 'wind_pine_card', 1.8);
-        return m;
-      })(),
-      pineDepthMat: new THREE.MeshDepthMaterial({
-        depthPacking: THREE.RGBADepthPacking,
-        map: textures.pineNeedleCard,
-        alphaTest: 0.4,
-      }),
-      blossomGeo: createAnimeCanopyCardsGeometry(0.85),
-      blossomMat: (() => {
-        const m = new THREE.MeshStandardMaterial({
-          map: textures.blossomLeafCard,
-          alphaTest: 0.42,
-          side: THREE.DoubleSide,
-          roughness: 0.82,
-          metalness: 0.0,
-        });
-        attachWindSwayShader(m, this.windUniform, 0.11, 'wind_blossom_card', 2.2);
-        return m;
-      })(),
-      blossomDepthMat: new THREE.MeshDepthMaterial({
-        depthPacking: THREE.RGBADepthPacking,
-        map: textures.blossomLeafCard,
-        alphaTest: 0.42,
-      }),
-      rhodoMat: (() => {
-        const m = new THREE.MeshStandardMaterial({
-          map: textures.rhodoLeafCard,
-          alphaTest: 0.42,
-          side: THREE.DoubleSide,
-          roughness: 0.82,
-          metalness: 0.0,
-        });
-        attachWindSwayShader(m, this.windUniform, 0.11, 'wind_rhodo_card', 2.2);
-        return m;
-      })(),
-      rhodoDepthMat: new THREE.MeshDepthMaterial({
-        depthPacking: THREE.RGBADepthPacking,
-        map: textures.rhodoLeafCard,
-        alphaTest: 0.42,
-      }),
-      scrubGeo: new THREE.DodecahedronGeometry(0.95, 0),
+      scrubGeo: new THREE.DodecahedronGeometry(0.95, 1),
       scrubMat: new THREE.MeshStandardMaterial({
-        color: 0x8a834e,
-        roughness: 0.94,
-        flatShading: true,
+        color: 0x8c8256,
+        roughness: 0.95,
+        metalness: 0.0,
+        envMapIntensity: 0.12,
+        flatShading: false,
       }),
       grassGeo: createCrossedBotanicalCardGeometry(1.22, 0.42),
       grassMat: (() => {
@@ -587,6 +374,14 @@ export class ChunkManager {
 
   public getWindUniform(): { value: number } {
     return this.windUniform;
+  }
+
+  public getSunDirUniform(): { value: THREE.Vector3 } {
+    return this.sunDirUniform;
+  }
+
+  public setSunDirection(dir: THREE.Vector3): void {
+    this.sunDirUniform.value.copy(dir).normalize();
   }
 
   public setVegetationData(data: VegetationCatalogData): void {
@@ -1466,7 +1261,6 @@ export class ChunkManager {
         color: number;
         variantIdx: number;
       };
-      const pinePts: TreePt[] = [];
       const broadPts: TreePt[] = [];
       const blossomPts: TreePt[] = [];
       const bushPts: TreePt[] = [];
@@ -1477,7 +1271,7 @@ export class ChunkManager {
       const fallenPetalPts: { x: number; y: number; z: number; s: number; ry: number; color: number }[] = [];
 
       const leafShades = [0xffffff, 0xf6fbf0, 0xedf6e8, 0xfbfdf4];
-      const pineShades = [0xffffff, 0xe7f2e3, 0xd8ead6];
+      const forestShades = [0xffffff, 0xe7f2e3, 0xd8ead6, 0xf0f6e8];
       const flowerShades = [0xfffef5, 0xf9faf0, 0xfdf2f6];
       const petalShades = [0xffc7d8, 0xffdbe7, 0xfff0f5, 0xf5b0c7];
 
@@ -1574,54 +1368,19 @@ export class ChunkManager {
               color: 0xffffff,
               variantIdx,
             });
-          } else if (reg.rain > 0.45) {
-            if (kindRoll < 5) {
-              pinePts.push({
-                x: wx,
-                y: wy,
-                z: wz,
-                s: treeScale,
-                trunkScaleY: grounded.trunkScaleY,
-                ry,
-                color: pineShades[(cIdx + m) % pineShades.length],
-                variantIdx,
-              });
-            } else {
-              broadPts.push({
-                x: wx,
-                y: Math.min(groundY, wy + 0.04),
-                z: wz,
-                s: treeScale,
-                trunkScaleY: grounded.trunkScaleY,
-                ry,
-                color: leafShades[(cIdx + m) % leafShades.length],
-                variantIdx,
-              });
-            }
           } else {
-            if (kindRoll < 2) {
-              pinePts.push({
-                x: wx,
-                y: wy,
-                z: wz,
-                s: treeScale,
-                trunkScaleY: grounded.trunkScaleY,
-                ry,
-                color: pineShades[(cIdx + m) % pineShades.length],
-                variantIdx,
-              });
-            } else {
-              broadPts.push({
-                x: wx,
-                y: Math.min(groundY, wy + 0.04),
-                z: wz,
-                s: treeScale,
-                trunkScaleY: grounded.trunkScaleY,
-                ry,
-                color: leafShades[(cIdx + m) % leafShades.length],
-                variantIdx,
-              });
-            }
+            // Route all forest trees strictly to the approved GLB anime green tree models
+            const shadePool = reg.rain > 0.45 ? forestShades : leafShades;
+            broadPts.push({
+              x: wx,
+              y: Math.min(groundY, wy + 0.04),
+              z: wz,
+              s: reg.rain > 0.45 && kindRoll < 4 ? treeScale * 1.12 : treeScale,
+              trunkScaleY: grounded.trunkScaleY,
+              ry,
+              color: shadePool[(cIdx + m) % shadePool.length],
+              variantIdx,
+            });
           }
 
           // Irregular small bush clusters anchored naturally around trees & hillsides (never in Mustang desert)
@@ -1932,110 +1691,7 @@ export class ChunkManager {
         );
       }
 
-      // Safe temporary fallback ONLY while GLBs are still fetching or if a GLB failed to load
-      const fallbackBroadTrees: TreePt[] = [
-        ...(hasGlbGreen ? [] : broadPts),
-        ...(hasGlbSakura ? [] : blossomPts),
-      ];
-      if (fallbackBroadTrees.length > 0) {
-        const bTrunkInst = new THREE.InstancedMesh(
-          this.assets.trunkGeo,
-          this.assets.trunkMat,
-          fallbackBroadTrees.length
-        );
-        bTrunkInst.name = `TreeTrunksBroad_${cx}_${cz}`;
-        bTrunkInst.userData.exportRole = 'tree_trunk';
-        fallbackBroadTrees.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y, pt.z);
-          dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.set(pt.s, pt.trunkScaleY, pt.s);
-          dummy.updateMatrix();
-          bTrunkInst.setMatrixAt(idx, dummy.matrix);
-        });
-        bTrunkInst.instanceMatrix.needsUpdate = true;
-        bTrunkInst.computeBoundingSphere();
-        bTrunkInst.castShadow = castOrganicShadow;
-        group.add(bTrunkInst);
-      }
-
-      if (pinePts.length > 0) {
-        const pTrunkInst = new THREE.InstancedMesh(
-          this.assets.pineTrunkGeo,
-          this.assets.trunkMat,
-          pinePts.length
-        );
-        pTrunkInst.name = `TreeTrunksPine_${cx}_${cz}`;
-        pTrunkInst.userData.exportRole = 'tree_trunk';
-        pinePts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y, pt.z);
-          dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.set(pt.s, pt.trunkScaleY, pt.s);
-          dummy.updateMatrix();
-          pTrunkInst.setMatrixAt(idx, dummy.matrix);
-        });
-        pTrunkInst.instanceMatrix.needsUpdate = true;
-        pTrunkInst.computeBoundingSphere();
-        pTrunkInst.castShadow = castOrganicShadow;
-        group.add(pTrunkInst);
-      }
-
-      const addCanopyInst = (
-        name: string,
-        role: string,
-        pts: TreePt[],
-        geo: THREE.BufferGeometry,
-        mat: THREE.MeshStandardMaterial,
-        depthMat: THREE.MeshDepthMaterial
-      ) => {
-        if (pts.length === 0) return;
-        const inst = new THREE.InstancedMesh(geo, mat, pts.length);
-        inst.name = name;
-        inst.userData.exportRole = role;
-        pts.forEach((pt, idx) => {
-          dummy.position.set(pt.x, pt.y, pt.z);
-          dummy.rotation.set(0, pt.ry, 0);
-          dummy.scale.setScalar(pt.s);
-          dummy.updateMatrix();
-          inst.setMatrixAt(idx, dummy.matrix);
-          inst.setColorAt(idx, col.setHex(pt.color));
-        });
-        inst.instanceMatrix.needsUpdate = true;
-        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-        inst.computeBoundingSphere();
-        inst.castShadow = castOrganicShadow;
-        inst.receiveShadow = true;
-        if (castOrganicShadow) inst.customDepthMaterial = depthMat;
-        group.add(inst);
-      };
-
-      addCanopyInst(
-        `TreePineCanopies_${cx}_${cz}`,
-        'tree_pine',
-        pinePts,
-        this.assets.pineGeo,
-        this.assets.pineMat,
-        this.assets.pineDepthMat
-      );
-      if (!hasGlbGreen) {
-        addCanopyInst(
-          `TreeBroadleafCanopies_${cx}_${cz}`,
-          'tree_broadleaf',
-          broadPts,
-          this.assets.broadleafGeo,
-          this.assets.broadleafMat,
-          this.assets.broadleafDepthMat
-        );
-      }
-      if (!hasGlbSakura) {
-        addCanopyInst(
-          `TreeBlossomCanopies_${cx}_${cz}`,
-          'tree_blossom',
-          blossomPts,
-          this.assets.blossomGeo,
-          this.assets.blossomMat,
-          this.assets.blossomDepthMat
-        );
-      }
+      // All trees and bushes strictly use the 5 approved GLB anime vegetation assets (zero procedural tree fallbacks)
 
       if (scrubPts.length > 0) {
         const scrubInst = new THREE.InstancedMesh(
@@ -2247,42 +1903,50 @@ export class ChunkManager {
       obj.rotation.y = b.yaw;
       collectGeometries(obj);
       group.add(obj);
-    }
 
-    // Signature sakura landmark tree at (-1020, 876) inside Ridge Road hairpin (uses imported GLB when loaded)
-    if (inChunk(-1020, 876)) {
-      const groundY = sampleLocalHeight(-1020, 876) - 0.06;
-      if (this.vegData && this.vegData.sakuraTrees.length > 0) {
-        const sakuraVariant = this.vegData.sakuraTrees[2 % this.vegData.sakuraTrees.length];
-        const hpGroup = new THREE.Group();
-        hpGroup.name = 'Landmark_Hairpin_Sakura_Tree';
-        hpGroup.userData.exportCategory = 'vegetation';
-        const castLandmarkShadow = !this.isSoftwareGl && !this.isMobilePerf;
-        for (const part of sakuraVariant.parts) {
+      // Mount an approved GLB anime green tree centered atop every chautara stone platform
+      if (b.kind === 'chautara' && this.vegData && this.vegData.greenTrees.length > 0) {
+        const chVariant = this.vegData.greenTrees[i % this.vegData.greenTrees.length];
+        const chTree = new THREE.Group();
+        chTree.name = `Chautara_Glb_Tree_${b.id}`;
+        chTree.userData.exportCategory = 'vegetation';
+        const castChShadow = !this.isSoftwareGl && !this.isMobilePerf;
+        for (const part of chVariant.parts) {
           const m = new THREE.Mesh(part.geometry, part.material);
-          m.castShadow = castLandmarkShadow;
+          m.castShadow = castChShadow;
           m.receiveShadow = true;
-          if (castLandmarkShadow && part.depthMaterial) {
+          if (castChShadow && part.depthMaterial) {
             m.customDepthMaterial = part.depthMaterial;
           }
-          hpGroup.add(m);
+          chTree.add(m);
         }
-        hpGroup.position.set(-1020, groundY, 876);
-        hpGroup.scale.setScalar(1.38);
-        group.add(hpGroup);
-      } else {
-        const hpTree = createTree('hairpin_flowering', {
-          rhodoLeafCard: this.textures.rhodoLeafCard,
-          broadleafLeafCard: this.textures.broadleafLeafCard,
-          barkTexture: this.textures.barkTexture,
-        });
-        hpTree.name = 'Landmark_Hairpin_Flowering_Tree';
-        hpTree.userData.exportCategory = 'vegetation';
-        hpTree.position.set(-1020, groundY - 0.12, 876);
-        hpTree.scale.setScalar(1.24);
-        collectGeometries(hpTree);
-        group.add(hpTree);
+        chTree.position.set(b.x, b.padY + 0.72, b.z);
+        chTree.rotation.y = b.yaw + 0.6;
+        chTree.scale.setScalar(1.08);
+        group.add(chTree);
       }
+    }
+
+    // Signature sakura landmark tree at (-1020, 876) inside Ridge Road hairpin (approved GLB only)
+    if (inChunk(-1020, 876) && this.vegData && this.vegData.sakuraTrees.length > 0) {
+      const groundY = sampleLocalHeight(-1020, 876) - 0.06;
+      const sakuraVariant = this.vegData.sakuraTrees[2 % this.vegData.sakuraTrees.length];
+      const hpGroup = new THREE.Group();
+      hpGroup.name = 'Landmark_Hairpin_Sakura_Tree';
+      hpGroup.userData.exportCategory = 'vegetation';
+      const castLandmarkShadow = !this.isSoftwareGl && !this.isMobilePerf;
+      for (const part of sakuraVariant.parts) {
+        const m = new THREE.Mesh(part.geometry, part.material);
+        m.castShadow = castLandmarkShadow;
+        m.receiveShadow = true;
+        if (castLandmarkShadow && part.depthMaterial) {
+          m.customDepthMaterial = part.depthMaterial;
+        }
+        hpGroup.add(m);
+      }
+      hpGroup.position.set(-1020, groundY, 876);
+      hpGroup.scale.setScalar(1.38);
+      group.add(hpGroup);
     }
   }
 

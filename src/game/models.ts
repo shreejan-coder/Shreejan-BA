@@ -3107,11 +3107,6 @@ export function createChautara(textures: ProceduralTextureSet): THREE.Group {
     roughness: 0.92,
   });
   const copingMat = getLandmarkMat('chautara_coping', { color: 0x9ca3af, roughness: 0.88 });
-  const trunkMat = getLandmarkMat('chautara_trunk', { color: 0x5c4330, roughness: 0.92 });
-  const leafMats = [
-    getLandmarkMat('chautara_leaf0', { color: 0x4d7c2b, roughness: 0.84, flatShading: true }),
-    getLandmarkMat('chautara_leaf1', { color: 0x659235, roughness: 0.84, flatShading: true }),
-  ];
 
   // Deep square dry-stone plinth & flat slate resting rim
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(4.4, 6.8, 4.4), stoneMat);
@@ -3131,31 +3126,6 @@ export function createChautara(textures: ProceduralTextureSet): THREE.Group {
     step.position.set(0, 0.22 - s * 0.22, 2.45 + s * 0.42);
     g.add(step);
   }
-
-  // Pipal / Banyan tree rising from center of stone platform
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.82, 3.8, 7), trunkMat);
-  trunk.position.y = 2.45;
-  trunk.castShadow = true;
-  g.add(trunk);
-
-  const crownOffsets: [number, number, number, number][] = [
-    [0, 5.4, 0, 2.8],
-    [1.8, 4.6, 1.2, 2.1],
-    [-1.9, 4.7, 1.1, 2.0],
-    [1.4, 4.5, -1.6, 2.0],
-    [-1.5, 4.8, -1.5, 2.1],
-  ];
-  crownOffsets.forEach(([cx, cy, cz, rad], idx) => {
-    const puff = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(rad, 0),
-      leafMats[idx % leafMats.length]
-    );
-    puff.position.set(cx, cy, cz);
-    puff.scale.set(1.25, 0.68, 1.25);
-    puff.castShadow = true;
-    puff.receiveShadow = true;
-    g.add(puff);
-  });
 
   // Small vermilion shrine marker stone on resting rim
   const shrine = new THREE.Mesh(

@@ -1,6 +1,6 @@
 # Drift Race Nepal — Development Progress Report
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
 
 ## Current Status
 - **Road Geometry, Smooth Turning & Vehicle Jump Glitch Fix (Priority 1)**: **COMPLETE & VERIFIED** — Upgraded all 5 road segments to centripetal Catmull-Rom (`alpha = 0.5`) with smoothed elevation/banking, rounded the `ridge_road` upper hairpin switchback, tucked inner shoulder seams cleanly beneath the road deck to eliminate corner folding/z-fighting, and smoothed/speed-gated low-speed crest airtime in `src/game/physics.ts`. All segments report `foldRoad=0`, `foldShoulder=0`, `foldWall=0`, `maxSlopeJump<=0.0061`, `maxBankJump<=0.0033`, and low-speed (~25 km/h) hairpin traversal stays grounded (`maxAbsVy < 1.5`).
@@ -55,3 +55,23 @@ Last updated: 2026-12-24
     - `.playwright-cli/v5-mustang.png` — Clean Mustang desert canyon with grounded scrub (zero floating bushes).
     - `.playwright-cli/v5-settings-gfx.png` — Clean 4-preset Graphics settings tab (`HIGH` populates all `High` / `100%` / `115%` values accurately, zero Bloom option).
 
+## Last Turn — Old Tree Removal, New Mobile Controls, Anime Lighting/Clouds & Simplified Graphics UI
+- **Status**: **COMPLETE & VERIFIED**
+- **Old Procedural Trees Removed** (`src/game/ChunkManager.ts`, `src/game/models.ts`, `src/game/foliageParticles.ts`, `src/game/vegetationModels.ts`):
+  - Removed all procedural tree geometry/material paths (`createTree` calls, pine stick-branch trunks, scalloped flat leaf cards, and the blocky flat-shaded chautara tree canopy while preserving the stone chautara plinth, steps, and shrine).
+  - Mounted approved GLB green anime trees centered atop chautara platforms; preserved original exported GLB normals (removed unconditional `geo.computeVertexNormals()` on non-indexed geometry) and kept opaque RGB GLB textures intact with matte roughness (`0.80–0.86`), gentle wind sway, and subtle crown backlighting translucency.
+  - Disabled falling green leaves completely; pink sakura petals emit strictly inside cherry blossom zones.
+- **New Mobile Control Icons & Scoped Touch CSS** (`public/assets/controls/*.png`, `src/game/mobileControls.ts`, `src/components/TouchControlsOverlay.tsx`, `src/index.css`, `src/App.tsx`):
+  - Sliced all 8 transparent painterly matte dark-grey buttons from the uploaded sprite sheet (`steer_left`, `steer_right`, `btn_drift`, `pause`, `camera`, `nitro`, `pedal_brake`, `pedal_gas`) with crisp de-fringed edges and matched aspect ratios.
+  - Scoped `user-select: none`, `-webkit-touch-callout: none`, drag/tap-highlight rules strictly to active gameplay (`.gameplay-container`, `.mobile-controls`) so menus, lobby text, room codes, inputs, and chat remain selectable.
+- **Anime Rendering, Shadows, Sky & Clouds** (`src/game/timeCycle.ts`, `src/game/worldBuilder.ts`, `src/game/skyShader.ts`, `src/game/RallyEngine.ts`):
+  - Upgraded `driftingClouds` from faceted dodecahedrons to smooth semi-transparent `SphereGeometry(1, 14, 10)` puffs matching the dual-layer painterly sky shader.
+  - Upgraded the Himalayan river to an animated stylized flow shader with ripples, Fresnel sky reflection, sun sparkle, and shoreline foam; replaced bright yellow distant hill tones with soft painterly greens.
+  - Upgraded GPU shadows to `PCFSoftShadowMap` with refined bias/normalBias/radius.
+  - Lifted shadow fill and horizon light in `morning`, `afternoon`, and `golden_hour` presets to eliminate crushed black hillside shadows while keeping `morning` sun elevation below one-third of `afternoon` (`timeCycle.test.ts` passes).
+- **Simplified Graphics Settings** (`src/game/graphicsSettings.ts`, `src/components/SettingsModal.tsx`):
+  - Added `'auto'` preset alongside `Low / Medium / High / Ultra`, and simplified the Graphics tab strictly to presets, Resolution Scale, FPS Limit, Auto Optimization, and Show FPS (no Bloom toggle).
+- **Verification**:
+  - `npx --yes tsx --test src/game/*.test.ts`: **97 / 97 PASS** (including `timeCycle.test.ts` 3/3 after lighting polish).
+  - Playwright captures verified with 0 console/page errors across `.playwright-cli/desktop_afternoon_v2.png`, `.playwright-cli/mobile_morning_v2.png`, and `.playwright-cli/desktop_golden_hour_v2.png` (plus earlier Graphics Settings and 8/8 touch icon checks).
+  - **Note**: Physical iPhone Safari touch/selection behavior could not be tested directly in the headless Linux container environment.

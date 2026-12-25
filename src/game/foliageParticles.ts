@@ -78,7 +78,6 @@ export class FoliageParticleSystem {
   private color = new THREE.Color();
 
   private static readonly PETAL_COLORS = [0xfbb6cd, 0xf89ebe, 0xfdd1df, 0xf58db2];
-  private static readonly LEAF_COLORS = [0x649142, 0x537d38, 0x78a34d, 0x466d32];
 
   constructor() {
     // Small delicate flat matte petal/leaf quad (no glossy decals, no white dots)
@@ -148,8 +147,13 @@ export class FoliageParticleSystem {
     }
 
     const sakuraInf = getSakuraInfluenceAt(focusX, focusZ);
-    const petalChance = sakuraInf > 0.08 ? Math.min(0.88, 0.35 + sakuraInf * 0.55) : 0.0;
-    const spawnDensity = sakuraInf > 0.08 ? 1.0 : 0.32; // subtle occasional leaves in forests, richer in sakura areas
+    if (sakuraInf <= 0.08) {
+      // Falling green leaves disabled; emit delicate petals strictly inside cherry blossom zones
+      this.mesh.count = 0;
+      return;
+    }
+
+    const spawnDensity = Math.min(1.0, 0.35 + sakuraInf * 0.65);
     const desiredCount = Math.max(8, Math.floor(this.activeCap * spawnDensity));
     this.mesh.count = desiredCount;
 
@@ -172,13 +176,12 @@ export class FoliageParticleSystem {
         Math.abs(p.z - focusZ) > spanXZ;
 
       if (outOfRange) {
-        const isPetal = Math.random() < petalChance;
-        p.isPetal = isPetal;
+        p.isPetal = true;
         p.x = focusX + (Math.random() - 0.5) * spanXZ * 1.85;
         p.z = focusZ + (Math.random() - 0.5) * spanXZ * 1.85;
         p.y = focusY + 4 + Math.random() * heightSpan;
         p.vx = 0.55 + Math.random() * 0.9;
-        p.vy = isPetal ? -(0.65 + Math.random() * 0.55) : -(0.95 + Math.random() * 0.75);
+        p.vy = -(0.62 + Math.random() * 0.52);
         p.vz = -0.35 + Math.random() * 0.7;
         p.rx = Math.random() * Math.PI * 2;
         p.ry = Math.random() * Math.PI * 2;
@@ -186,10 +189,8 @@ export class FoliageParticleSystem {
         p.vrx = (Math.random() - 0.5) * 2.4;
         p.vry = (Math.random() - 0.5) * 1.8;
         p.vrz = (Math.random() - 0.5) * 2.2;
-        p.scale = isPetal ? 0.85 + Math.random() * 0.55 : 1.05 + Math.random() * 0.55;
-        const palette = isPetal
-          ? FoliageParticleSystem.PETAL_COLORS
-          : FoliageParticleSystem.LEAF_COLORS;
+        p.scale = 0.85 + Math.random() * 0.55;
+        const palette = FoliageParticleSystem.PETAL_COLORS;
         this.mesh.setColorAt(
           i,
           this.color.setHex(palette[Math.floor(Math.random() * palette.length)])

@@ -1,11 +1,12 @@
 export type GraphicsPresetId =
+  | 'auto'
   | 'low'
   | 'medium'
   | 'high'
   | 'ultra'
   | 'custom';
 
-export type CoreGraphicsPresetId = Exclude<GraphicsPresetId, 'custom'>;
+export type CoreGraphicsPresetId = Exclude<GraphicsPresetId, 'auto' | 'custom'>;
 
 export type QualityTier = 'low' | 'medium' | 'high';
 export type ShadowQualityTier = 'off' | 'contact' | 'low' | 'medium' | 'high' | 'ultra';
@@ -57,6 +58,7 @@ export interface GraphicsPresetMeta {
 }
 
 export const GRAPHICS_PRESETS_META: GraphicsPresetMeta[] = [
+  { id: 'auto', label: 'Auto', shortDesc: 'Automatically selects the best preset for your device' },
   { id: 'low', label: 'Low', shortDesc: 'Best FPS for older phones & integrated GPUs' },
   { id: 'medium', label: 'Medium', shortDesc: 'Balanced visual quality & smooth speed' },
   { id: 'high', label: 'High', shortDesc: 'Lush foliage, crisp shadows & reflections' },
@@ -194,7 +196,7 @@ export interface HardwareCapabilityReport {
   isMobileViewport: boolean;
   devicePixelRatio: number;
   gpuRenderer: string;
-  recommendedPreset: Exclude<GraphicsPresetId, 'custom'>;
+  recommendedPreset: CoreGraphicsPresetId;
 }
 
 export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): HardwareCapabilityReport {
@@ -251,7 +253,7 @@ export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): Hardw
   const isMobileViewport =
     hasCoarse || Math.min(window.innerWidth || 1280, window.innerHeight || 720) < 620;
 
-  let recommendedPreset: Exclude<GraphicsPresetId, 'custom'> = 'high';
+  let recommendedPreset: CoreGraphicsPresetId = 'high';
 
   if (isSoftwareGl) {
     recommendedPreset = 'medium';
@@ -290,7 +292,15 @@ export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): Hardw
   };
 }
 
-export function getPresetSettings(preset: Exclude<GraphicsPresetId, 'custom'>): GraphicsSettings {
+export function getPresetSettings(preset: Exclude<GraphicsPresetId, 'custom'>, report?: HardwareCapabilityReport): GraphicsSettings {
+  if (preset === 'auto') {
+    const hw = report ?? probeHardwareCapabilities();
+    return {
+      ...GRAPHICS_PRESET_CONFIGS[hw.recommendedPreset],
+      preset: 'auto',
+      autoOptimize: true,
+    };
+  }
   return { ...GRAPHICS_PRESET_CONFIGS[preset] };
 }
 
@@ -328,7 +338,7 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
       : rawPreset === 'cinematic'
         ? 'ultra'
         : rawPreset;
-  const validPreset: GraphicsPresetId[] = ['low', 'medium', 'high', 'ultra', 'custom'];
+  const validPreset: GraphicsPresetId[] = ['auto', 'low', 'medium', 'high', 'ultra', 'custom'];
   const preset = validPreset.includes(migratedPreset as GraphicsPresetId)
     ? (migratedPreset as GraphicsPresetId)
     : fallback.preset;
@@ -388,7 +398,7 @@ export const GRAPHICS_STORAGE_KEY = 'danda_rally_graphics_v1';
 
 export function loadGraphicsSettings(report?: HardwareCapabilityReport): GraphicsSettings {
   const hw = report ?? probeHardwareCapabilities();
-  const defaultPreset = getPresetSettings(hw.recommendedPreset);
+  const defaultPreset = getPresetSettings('auto', hw);
   if (typeof window === 'undefined') return defaultPreset;
   try {
     const raw = window.localStorage.getItem(GRAPHICS_STORAGE_KEY);

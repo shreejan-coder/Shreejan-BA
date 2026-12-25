@@ -560,7 +560,9 @@ export class RallyEngine {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.style.display = 'block';
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = this.isSoftwareGl
+      ? THREE.PCFShadowMap
+      : THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -610,9 +612,9 @@ export class RallyEngine {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 340;
-    this.sunLight.shadow.bias = -0.00025;
-    this.sunLight.shadow.normalBias = 0.012;
-    this.sunLight.shadow.radius = 1.35;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = this.isSoftwareGl ? 1.2 : 2.0;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -803,7 +805,8 @@ export class RallyEngine {
 
     this.vegLibrary = new VegetationLibrary(
       this.world.chunkManager.getWindUniform(),
-      this.renderer.capabilities.getMaxAnisotropy()
+      this.renderer.capabilities.getMaxAnisotropy(),
+      this.world.chunkManager.getSunDirUniform()
     );
     void this.vegLibrary.loadAll((data) => {
       if (!this.disposed) {

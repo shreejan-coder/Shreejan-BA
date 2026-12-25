@@ -579,8 +579,8 @@ export function buildHighlandsWorld(
 
       if (riv.dist < riv.halfWidth + 28) c.setHex(0x847b6e);
       else if (reg.mustang > 0.55) c.setHex(n > 0.45 ? 0xc7925e : 0xae7949);
-      else if (reg.rain > 0.5) c.setHex(n > 0.5 ? 0x3b7133 : 0x4d843c);
-      else c.setHex(n > 0.58 ? 0xd4a428 : 0x588a32);
+      else if (reg.rain > 0.5) c.setHex(n > 0.5 ? 0x3b713a : 0x4b8242);
+      else c.setHex(n > 0.58 ? 0x5d8d45 : n > 0.34 ? 0x4c7c3b : 0x3f6b38);
 
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
@@ -593,7 +593,9 @@ export function buildHighlandsWorld(
     const macroMat = new THREE.MeshStandardMaterial({
       map: textures.terrainGround,
       vertexColors: true,
-      roughness: 0.95,
+      roughness: 0.96,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
       flatShading: false,
     });
     disposables.push(macroGeo, macroMat);
@@ -604,13 +606,81 @@ export function buildHighlandsWorld(
     root.add(macroMesh);
   }
 
-  // 3. Continuous Blue-Green River Gorge + Braided Mustang River Channels (environment.png & map.png)
+  // 3. Continuous Stylized Himalayan River Gorge + Braided Mustang Channels (animated ripples, Fresnel & foam)
+  const riverUniforms = {
+    uTime: { value: 0 },
+    uWaterMap: { value: textures.riverWater },
+    uSunDir: { value: new THREE.Vector3(0.65, 0.5, 0.3).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff4d6) },
+    uSkyTop: { value: new THREE.Color(0x2d74c4) },
+    uSkyHorizon: { value: new THREE.Color(0xd4ebfa) },
+    uDeepColor: { value: new THREE.Color(0x1f5f73) },
+    uShallowColor: { value: new THREE.Color(0x3a929e) },
+  };
   {
-    const riverMat = new THREE.MeshStandardMaterial({
-      map: textures.riverWater,
-      color: 0xffffff,
-      roughness: 0.16,
-      metalness: 0.28,
+    const riverMat = new THREE.ShaderMaterial({
+      uniforms: riverUniforms,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        varying vec3 vNormalW;
+        void main() {
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          vNormalW = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform sampler2D uWaterMap;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform vec3 uSkyTop;
+        uniform vec3 uSkyHorizon;
+        uniform vec3 uDeepColor;
+        uniform vec3 uShallowColor;
+        varying vec2 vUv;
+        varying vec3 vWorldPos;
+        varying vec3 vNormalW;
+
+        void main() {
+          vec2 flowA = vec2(vUv.x * 1.4 + sin(vUv.y * 0.7 - uTime * 0.65) * 0.04, vUv.y * 0.32 - uTime * 0.22);
+          vec2 flowB = vec2(vUv.x * 2.1 - sin(vUv.y * 0.9 - uTime * 0.45) * 0.03, vUv.y * 0.54 - uTime * 0.31);
+          vec3 texA = texture2D(uWaterMap, flowA).rgb;
+          vec3 texB = texture2D(uWaterMap, flowB).rgb;
+          float ripple = (dot(texA, vec3(0.333)) + dot(texB, vec3(0.333))) * 0.5;
+
+          float edgeDist = min(vUv.x, 1.0 - vUv.x);
+          float shallowMask = 1.0 - smoothstep(0.0, 0.28, edgeDist);
+          vec3 baseWater = mix(uDeepColor, uShallowColor, shallowMask * 0.78 + ripple * 0.22);
+
+          // Fresnel sky reflection
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          vec3 rippleN = normalize(vNormalW + vec3((texA.r - 0.5) * 0.16, 0.0, (texB.g - 0.5) * 0.16));
+          float fresnel = pow(1.0 - max(dot(viewDir, rippleN), 0.0), 3.4);
+          vec3 skyRefl = mix(uSkyHorizon, uSkyTop, clamp(viewDir.y * 1.6 + 0.15, 0.0, 1.0));
+          vec3 col = mix(baseWater, skyRefl, clamp(fresnel * 0.62 + 0.08, 0.0, 0.72));
+
+          // Crisp anime sun sparkle along flow ripples
+          vec3 halfV = normalize(normalize(uSunDir) + viewDir);
+          float spec = pow(max(dot(rippleN, halfV), 0.0), 56.0) * smoothstep(0.36, 0.72, ripple);
+          col += uSunColor * spec * 0.48;
+
+          // Subtle animated shoreline foam & riffle crests
+          float foamBand = (1.0 - smoothstep(0.01, 0.13, edgeDist));
+          float foamNoise = smoothstep(0.46, 0.72, sin(vUv.y * 4.2 - uTime * 2.1 + vUv.x * 11.0) * 0.25 + ripple * 0.85);
+          col = mix(col, vec3(0.86, 0.94, 0.97), foamBand * foamNoise * 0.62);
+
+          // Gentle distance aerial haze blend toward horizon sky
+          float dist = length(cameraPosition - vWorldPos);
+          float fogF = 1.0 - exp(-pow(dist * 0.00038, 2.0));
+          col = mix(col, uSkyHorizon, clamp(fogF, 0.0, 0.88));
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
     });
     const spine = getRiverSpinePoints();
     const rPos: number[] = [];
@@ -1141,15 +1211,15 @@ export function buildHighlandsWorld(
   const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xf8fbff,
     emissive: 0xdbeafe,
-    emissiveIntensity: 0.38,
-    roughness: 0.88,
-    flatShading: true,
+    emissiveIntensity: 0.5,
+    roughness: 0.94,
+    flatShading: false,
     fog: false,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.72,
   });
   {
-    const puffGeo = new THREE.DodecahedronGeometry(1, 0);
+    const puffGeo = new THREE.SphereGeometry(1, 14, 10);
     disposables.push(cloudMat, puffGeo);
 
     for (let i = 0; i < 36; i++) {
@@ -1473,10 +1543,18 @@ export function buildHighlandsWorld(
     }
     chunkManager.setWindTime(elapsedSec);
 
+    // Animate river flow & sync atmospheric Fresnel sky reflections
+    riverUniforms.uTime.value = elapsedSec;
+    if (options?.skyTopColor) riverUniforms.uSkyTop.value.copy(options.skyTopColor);
+    if (options?.skyHorizonColor) riverUniforms.uSkyHorizon.value.copy(options.skyHorizonColor);
+    if (options?.sunCoreColor) riverUniforms.uSunColor.value.copy(options.sunCoreColor);
+
     // Update visible sun disc & sunset/morning atmospheric halo
     if (options?.sunDirection) {
       _sunDirNorm.copy(options.sunDirection).normalize();
       skyUniforms.uSunDir.value.copy(_sunDirNorm);
+      riverUniforms.uSunDir.value.copy(_sunDirNorm);
+      chunkManager.setSunDirection(_sunDirNorm);
     }
     const sunOpacity = options?.sunOpacity ?? 1;
     sunGroup.visible = sunOpacity > 0.02;
