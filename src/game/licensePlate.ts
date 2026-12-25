@@ -7,6 +7,7 @@ export interface PlateMountAnchor {
   width: number;
   height: number;
   hasBuiltInFrame: boolean;
+  pitchRad?: number;
 }
 
 export interface CarPlateAnchors {
@@ -122,21 +123,33 @@ export function findCarPlateAnchors(
     };
   } else {
     const xs = [-0.14, -0.07, 0, 0.07, 0.14];
-    const ysRear = [rearY - 0.03, rearY, rearY + 0.03];
+    const ysRear = [rearY - 0.04, rearY, rearY + 0.04];
     let maxRearZ = -Infinity;
+    let topZ = -Infinity;
+    let botZ = -Infinity;
     for (const x of xs) {
-      for (const y of ysRear) {
+      for (let yi = 0; yi < ysRear.length; yi++) {
+        const y = ysRear[yi];
         origin.set(x, y, 4.0);
         raycaster.set(origin, dirRear);
         const hits = raycaster.intersectObject(carRoot, true);
         for (const hit of hits) {
           if (hit.point.z > 1.0 && hit.point.z < 3.0) {
             if (hit.point.z > maxRearZ) maxRearZ = hit.point.z;
+            if (Math.abs(x) <= 0.08) {
+              if (yi === 0 && hit.point.z > botZ) botZ = hit.point.z;
+              if (yi === ysRear.length - 1 && hit.point.z > topZ) topZ = hit.point.z;
+            }
             break;
           }
         }
       }
     }
+    const rawPitch =
+      Number.isFinite(topZ) && Number.isFinite(botZ)
+        ? Math.atan2(topZ - botZ, ysRear[ysRear.length - 1] - ysRear[0])
+        : 0;
+    const clampedPitch = Math.max(-0.32, Math.min(0.32, rawPitch));
     rearAnchor = {
       x: 0,
       y: rearY,
@@ -144,6 +157,7 @@ export function findCarPlateAnchors(
       width: DEFAULT_REAR_WIDTH,
       height: DEFAULT_REAR_HEIGHT,
       hasBuiltInFrame: false,
+      pitchRad: clampedPitch,
     };
   }
 
@@ -251,6 +265,7 @@ export function createMountedLicensePlates(
   // Rear number plate (faces +Z behind car)
   const rearGroup = new THREE.Group();
   rearGroup.name = 'rear-license-plate';
+  rearGroup.rotation.x = anchors.rear.pitchRad ?? 0;
   if (anchors.rear.hasBuiltInFrame) {
     rearGroup.position.set(anchors.rear.x, anchors.rear.y, anchors.rear.z + 0.004);
     const rearFace = new THREE.Mesh(new THREE.PlaneGeometry(rearW, rearH), rearFaceMat);

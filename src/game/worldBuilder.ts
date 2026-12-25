@@ -115,7 +115,7 @@ export function buildHighlandsWorld(
     dry_pavement: new THREE.MeshStandardMaterial({
       map: textures.dryPavement,
       normalMap: textures.dryPavementNormal,
-      normalScale: new THREE.Vector2(0.08, 0.08),
+      normalScale: new THREE.Vector2(0.42, 0.42),
       roughnessMap: textures.dryPavementRoughness,
       roughness: 1.0,
       metalness: 0.0,
@@ -125,7 +125,7 @@ export function buildHighlandsWorld(
     wet_pavement: new THREE.MeshStandardMaterial({
       map: textures.wetPavement,
       normalMap: textures.wetPavementNormal,
-      normalScale: new THREE.Vector2(0.08, 0.08),
+      normalScale: new THREE.Vector2(0.36, 0.36),
       roughnessMap: textures.wetPavementRoughness,
       roughness: 0.84,
       metalness: 0.0,
@@ -135,7 +135,7 @@ export function buildHighlandsWorld(
     gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.14, 0.14),
+      normalScale: new THREE.Vector2(0.68, 0.68),
       roughnessMap: textures.gravelRoughness,
       roughness: 1.0,
       metalness: 0.0,
@@ -145,7 +145,7 @@ export function buildHighlandsWorld(
     mustang_gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.14, 0.14),
+      normalScale: new THREE.Vector2(0.68, 0.68),
       roughnessMap: textures.gravelRoughness,
       roughness: 1.0,
       metalness: 0.0,
@@ -177,26 +177,26 @@ export function buildHighlandsWorld(
     } else if (weather === 'rain') {
       dry.map = textures.wetPavement;
       dry.normalMap = textures.wetPavementNormal;
-      dry.normalScale.set(0.08, 0.08);
+      dry.normalScale.set(0.36, 0.36);
       dry.roughnessMap = textures.wetPavementRoughness;
       dry.roughness = 0.82;
       dry.metalness = 0.0;
       dry.envMapIntensity = 0.14;
       wet.map = textures.wetPavement;
-      wet.normalScale.set(0.08, 0.08);
+      wet.normalScale.set(0.36, 0.36);
       wet.roughness = 0.78;
       wet.metalness = 0.0;
       wet.envMapIntensity = 0.18;
     } else {
       dry.map = textures.dryPavement;
       dry.normalMap = textures.dryPavementNormal;
-      dry.normalScale.set(0.08, 0.08);
+      dry.normalScale.set(0.42, 0.42);
       dry.roughnessMap = textures.dryPavementRoughness;
       dry.roughness = 1.0;
       dry.metalness = 0.0;
       dry.envMapIntensity = 0.0;
       wet.map = textures.wetPavement;
-      wet.normalScale.set(0.08, 0.08);
+      wet.normalScale.set(0.36, 0.36);
       wet.roughness = 0.84;
       wet.metalness = 0.0;
       wet.envMapIntensity = weather === 'mist' ? 0.16 : 0.12;
@@ -280,14 +280,14 @@ export function buildHighlandsWorld(
         }
         shV += 4;
 
-        // Downward roadbed skirt anchoring shoulder cleanly into carved terrain so edges never float
+        // Deep downward roadbed skirt anchoring shoulder cleanly into carved terrain so edges never reveal gaps
         shoulderPos.push(
           a.point.x + a.right.x * outA,
           edgeYa - 0.14,
           a.point.z + a.right.z * outA,
 
           a.point.x + a.right.x * skirtA,
-          edgeYa - 0.65,
+          edgeYa - 4.5,
           a.point.z + a.right.z * skirtA,
 
           b.point.x + b.right.x * outB,
@@ -295,7 +295,7 @@ export function buildHighlandsWorld(
           b.point.z + b.right.z * outB,
 
           b.point.x + b.right.x * skirtB,
-          edgeYb - 0.65,
+          edgeYb - 4.5,
           b.point.z + b.right.z * skirtB
         );
         shoulderUv.push(0.78, va, 1, va, 0.78, vb, 1, vb);

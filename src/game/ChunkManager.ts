@@ -229,6 +229,7 @@ export class ChunkManager {
         metalness: 0.0,
         envMapIntensity: 0.14,
         flatShading: false,
+        side: THREE.DoubleSide,
       }),
       wallMat: new THREE.MeshStandardMaterial({
         map: textures.stoneWall,
@@ -837,6 +838,87 @@ export class ChunkManager {
     terrMesh.receiveShadow = true;
     group.add(terrMesh);
 
+    // 1b. Deep 18m vertical edge skirts around all 4 chunk borders so zero seams/holes ever show sky through
+    {
+      const skirtDepth = 18.0;
+      const skirtPos: number[] = [];
+      const skirtUv: number[] = [];
+      const skirtCol: number[] = [];
+      const skirtIdx: number[] = [];
+      let sv = 0;
+
+      const pushSkirtStrip = (edgeIndices: number[], flip: boolean) => {
+        for (let k = 0; k < edgeIndices.length - 1; k++) {
+          const i0 = edgeIndices[k];
+          const i1 = edgeIndices[k + 1];
+          const x0 = pos.getX(i0);
+          const y0 = pos.getY(i0);
+          const z0 = pos.getZ(i0);
+          const x1 = pos.getX(i1);
+          const y1 = pos.getY(i1);
+          const z1 = pos.getZ(i1);
+          const r0 = colors[i0 * 3];
+          const g0 = colors[i0 * 3 + 1];
+          const b0 = colors[i0 * 3 + 2];
+          const r1 = colors[i1 * 3];
+          const g1 = colors[i1 * 3 + 1];
+          const b1 = colors[i1 * 3 + 2];
+          const u0 = uvs[i0 * 2];
+          const v0 = uvs[i0 * 2 + 1];
+          const u1 = uvs[i1 * 2];
+          const v1 = uvs[i1 * 2 + 1];
+
+          skirtPos.push(
+            x0, y0 + 0.05, z0,
+            x0, y0 - skirtDepth, z0,
+            x1, y1 + 0.05, z1,
+            x1, y1 - skirtDepth, z1
+          );
+          skirtUv.push(u0, v0, u0, v0 - 1.1, u1, v1, u1, v1 - 1.1);
+          skirtCol.push(
+            r0, g0, b0,
+            r0 * 0.72, g0 * 0.72, b0 * 0.72,
+            r1, g1, b1,
+            r1 * 0.72, g1 * 0.72, b1 * 0.72
+          );
+          if (flip) {
+            skirtIdx.push(sv, sv + 2, sv + 1, sv + 1, sv + 2, sv + 3);
+          } else {
+            skirtIdx.push(sv, sv + 1, sv + 2, sv + 1, sv + 3, sv + 2);
+          }
+          sv += 4;
+        }
+      };
+
+      const northEdge: number[] = [];
+      const southEdge: number[] = [];
+      const westEdge: number[] = [];
+      const eastEdge: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        northEdge.push(i);
+        southEdge.push(segs * cols + i);
+        westEdge.push(i * cols);
+        eastEdge.push(i * cols + segs);
+      }
+      pushSkirtStrip(northEdge, false);
+      pushSkirtStrip(southEdge, true);
+      pushSkirtStrip(westEdge, true);
+      pushSkirtStrip(eastEdge, false);
+
+      const sGeo = new THREE.BufferGeometry();
+      sGeo.setAttribute('position', new THREE.Float32BufferAttribute(skirtPos, 3));
+      sGeo.setAttribute('uv', new THREE.Float32BufferAttribute(skirtUv, 2));
+      sGeo.setAttribute('color', new THREE.Float32BufferAttribute(skirtCol, 3));
+      sGeo.setIndex(skirtIdx);
+      sGeo.computeVertexNormals();
+      disposables.push(sGeo);
+      const skirtMesh = new THREE.Mesh(sGeo, this.assets.terrainMat);
+      skirtMesh.name = `Terrain_Skirt_${cx}_${cz}`;
+      skirtMesh.userData.exportCategory = 'terrain';
+      skirtMesh.receiveShadow = true;
+      group.add(skirtMesh);
+    }
+
     if (exportOptions?.terrainOnly) {
       return { key, cx, cz, group, disposables };
     }
@@ -1374,15 +1456,27 @@ export class ChunkManager {
                 ? scale * 1.12
                 : scale * 1.06;
 
+          const rootRad = 1.65 * Math.min(1.4, treeScale);
+          const nY = sampleLocalChunkHeight(wx, wz + rootRad);
+          const sY = sampleLocalChunkHeight(wx, wz - rootRad);
+          const eY = sampleLocalChunkHeight(wx + rootRad, wz);
+          const wY = sampleLocalChunkHeight(wx - rootRad, wz);
+          const neY = sampleLocalChunkHeight(wx + rootRad * 0.72, wz + rootRad * 0.72);
+          const nwY = sampleLocalChunkHeight(wx - rootRad * 0.72, wz + rootRad * 0.72);
+          const seY = sampleLocalChunkHeight(wx + rootRad * 0.72, wz - rootRad * 0.72);
+          const swY = sampleLocalChunkHeight(wx - rootRad * 0.72, wz - rootRad * 0.72);
+          const minFootprintY = Math.min(groundY, nY, sY, eY, wY, neY, nwY, seY, swY);
+
           const grounded = computeGroundedTreePlacement({
             centerY: groundY,
-            northY: sampleLocalChunkHeight(wx, wz + 1.35),
-            southY: sampleLocalChunkHeight(wx, wz - 1.35),
-            eastY: sampleLocalChunkHeight(wx + 1.35, wz),
-            westY: sampleLocalChunkHeight(wx - 1.35, wz),
+            northY: nY,
+            southY: sY,
+            eastY: eY,
+            westY: wY,
             scale: treeScale,
           });
-          const wy = grounded.wy;
+          // Embed every tree base strictly into the lowest hillside edge so flared roots never float in air
+          const embeddedY = minFootprintY - 0.34;
           const kindRoll = (cIdx * 7 + m * 3) % 10;
           const sakuraInf = getSakuraInfluenceAt(wx, wz);
           const variantIdx = Math.abs(cIdx * 5 + m * 3 + cx * 7 + cz * 11);
@@ -1396,13 +1490,13 @@ export class ChunkManager {
                 sampleLocalChunkHeight(wx, wz + 1.1),
                 sampleLocalChunkHeight(wx, wz - 1.1)
               );
-              scrubPts.push({ x: wx, y: scrubBaseY - 0.14, z: wz, s: treeScale, ry });
+              scrubPts.push({ x: wx, y: scrubBaseY - 0.2, z: wz, s: treeScale, ry });
             }
           } else if (nearRoadDist > 34) {
-            // Far from roads (34m - 92m): ultra-lightweight low-poly trees (no alphaTest, no shadows)
+            // Far from roads (34m - 92m): ultra-lightweight low-poly trees grounded firmly into hillside
             const farEntry: TreePt = {
               x: wx,
-              y: Math.min(groundY, wy + 0.04),
+              y: embeddedY,
               z: wz,
               s: treeScale * 1.02,
               trunkScaleY: grounded.trunkScaleY,
@@ -1424,7 +1518,7 @@ export class ChunkManager {
           } else if (sakuraInf > 0.3 && (kindRoll < 7 || sakuraInf > 0.62)) {
             blossomPts.push({
               x: wx,
-              y: Math.min(groundY, wy + 0.04),
+              y: embeddedY,
               z: wz,
               s: treeScale * 1.02,
               trunkScaleY: grounded.trunkScaleY,
@@ -1437,7 +1531,7 @@ export class ChunkManager {
             const shadePool = reg.rain > 0.45 ? forestShades : leafShades;
             const entry: TreePt = {
               x: wx,
-              y: Math.min(groundY, wy + 0.04),
+              y: embeddedY,
               z: wz,
               s: reg.rain > 0.45 && kindRoll < 4 ? treeScale * 1.12 : treeScale,
               trunkScaleY: grounded.trunkScaleY,
@@ -1457,10 +1551,16 @@ export class ChunkManager {
             const bz = wz + Math.sin(bAng) * bRad;
             if (bx >= minX + 2 && bx < maxX - 2 && bz >= minZ + 2 && bz < maxZ - 2) {
               if (getNearestRoadDistance(bx, bz, 32) >= 9.2 && !isRoadsideFoliageBlocked(bx, bz)) {
-                const by = sampleLocalChunkHeight(bx, bz);
+                const by = Math.min(
+                  sampleLocalChunkHeight(bx, bz),
+                  sampleLocalChunkHeight(bx + 0.75, bz),
+                  sampleLocalChunkHeight(bx - 0.75, bz),
+                  sampleLocalChunkHeight(bx, bz + 0.75),
+                  sampleLocalChunkHeight(bx, bz - 0.75)
+                );
                 bushPts.push({
                   x: bx,
-                  y: by - 0.06,
+                  y: by - 0.14,
                   z: bz,
                   s: 0.78 + ((cIdx + m) % 5) * 0.12,
                   trunkScaleY: 1,
@@ -1595,11 +1695,23 @@ export class ChunkManager {
               ) {
                 const ty = sampleLocalChunkHeight(tx, tz);
                 if (ty >= samp.point.y - 3.0) {
-                  const sakuraRoad = getSakuraInfluenceAt(tx, tz);
                   const tScale = 1.05 + hBase * 0.32;
+                  const rFoot = 1.65 * Math.min(1.4, tScale);
+                  const minRoadTreeY = Math.min(
+                    ty,
+                    sampleLocalChunkHeight(tx + rFoot, tz),
+                    sampleLocalChunkHeight(tx - rFoot, tz),
+                    sampleLocalChunkHeight(tx, tz + rFoot),
+                    sampleLocalChunkHeight(tx, tz - rFoot),
+                    sampleLocalChunkHeight(tx + rFoot * 0.72, tz + rFoot * 0.72),
+                    sampleLocalChunkHeight(tx - rFoot * 0.72, tz + rFoot * 0.72),
+                    sampleLocalChunkHeight(tx + rFoot * 0.72, tz - rFoot * 0.72),
+                    sampleLocalChunkHeight(tx - rFoot * 0.72, tz - rFoot * 0.72)
+                  );
+                  const sakuraRoad = getSakuraInfluenceAt(tx, tz);
                   const tEntry: TreePt = {
                     x: tx,
-                    y: ty - 0.14,
+                    y: minRoadTreeY - 0.34,
                     z: tz,
                     s: tScale,
                     trunkScaleY: 1,
@@ -2068,7 +2180,7 @@ export class ChunkManager {
           }
           chTree.add(m);
         }
-        chTree.position.set(b.x, b.padY + 0.72, b.z);
+        chTree.position.set(b.x, b.padY + 0.56, b.z);
         chTree.rotation.y = b.yaw + 0.6;
         chTree.scale.setScalar(1.08);
         group.add(chTree);
@@ -2077,7 +2189,13 @@ export class ChunkManager {
 
     // Signature sakura landmark tree at (-1020, 876) inside Ridge Road hairpin (approved GLB only)
     if (inChunk(-1020, 876) && this.vegData && this.vegData.sakuraTrees.length > 0) {
-      const groundY = sampleLocalHeight(-1020, 876) - 0.06;
+      const groundY = Math.min(
+        sampleLocalHeight(-1020, 876),
+        sampleLocalHeight(-1018.4, 876),
+        sampleLocalHeight(-1021.6, 876),
+        sampleLocalHeight(-1020, 877.6),
+        sampleLocalHeight(-1020, 874.4)
+      ) - 0.3;
       const sakuraVariant = this.vegData.sakuraTrees[2 % this.vegData.sakuraTrees.length];
       const hpGroup = new THREE.Group();
       hpGroup.name = 'Landmark_Hairpin_Sakura_Tree';

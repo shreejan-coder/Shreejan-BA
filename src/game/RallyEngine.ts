@@ -614,8 +614,8 @@ export class RallyEngine {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 340;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.bias = -0.00025;
+    this.sunLight.shadow.normalBias = 0.018;
     this.sunLight.shadow.radius = this.isSoftwareGl ? 1.2 : 2.0;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
@@ -3522,7 +3522,13 @@ export class RallyEngine {
     pose: CarRenderPose,
     brakeActive: boolean
   ): void {
-    rig.group.position.set(pose.x, pose.y + pose.suspensionOffset, pose.z);
+    // Visual road ribbon sits +0.025m above mathematical roadbed; lift tires cleanly to match during driving
+    const roadDeckClearance = this.screen === 'title' ? 0 : 0.028;
+    rig.group.position.set(
+      pose.x,
+      pose.y + roadDeckClearance + pose.suspensionOffset,
+      pose.z
+    );
     rig.group.rotation.y = pose.yaw;
 
     rig.bodyGroup.rotation.z = pose.roll;
@@ -3548,7 +3554,7 @@ export class RallyEngine {
     }
 
     const clampedSusp = Math.max(-0.08, Math.min(0.08, pose.suspensionOffset));
-    rig.shadowDisc.position.y = Math.max(0.038, 0.044 - clampedSusp);
+    rig.shadowDisc.position.y = Math.max(0.044, 0.052 - clampedSusp * 0.5);
   }
 
   private getTitleShowcasePose(): CarRenderPose {
@@ -4165,12 +4171,14 @@ export class RallyEngine {
         this.trackMarkCursor = (this.trackMarkCursor + 1) % activeLimit;
         _dummy.position.set(
           this.car.x + rightX * side - fwdX * 1.15,
-          this.car.y + 0.035,
+          this.car.y + 0.068,
           this.car.z + rightZ * side - fwdZ * 1.15
         );
-        _dummy.rotation.set(0, trackYaw, 0);
+        _dummy.rotation.order = 'YXZ';
+        _dummy.rotation.set(this.car.pitch * 0.85, trackYaw, this.car.roll * 0.5);
         _dummy.scale.set(1, 1, 1);
         _dummy.updateMatrix();
+        _dummy.rotation.order = 'XYZ';
         this.trackMarkMesh.setMatrixAt(idx, _dummy.matrix);
         this.trackMarkMesh.setColorAt(idx, _trackColor);
       }

@@ -153,7 +153,7 @@ export const GLB_CAR_SPECS: GlbCarSpec[] = [
     yawOffsetRad: Math.PI,
     targetLengthMeters: 4.2,
     groundYOffset: 0,
-    plateTargetY: { rear: 0.48, front: 0.43 },
+    plateTargetY: { rear: 0.675, front: 0.43 },
     plateCode: 'B AE 0525',
     performance: {
       topSpeedMult: 1.1252,
