@@ -147,14 +147,14 @@ export function UpcomingRoadMap({
       data-testid="hud-minimap"
     >
       <div
-        className={`relative rounded-full shadow-lg ${
-          compact ? 'p-[2px] border border-stone-400/75' : 'p-1 border-2 border-stone-500/80 shadow-xl'
+        className={`relative rounded-full ${
+          compact ? 'p-[2px] border border-white/20' : 'p-1.5 border border-white/15'
         }`}
         style={{
-          width: `${RADAR_SIZE + (compact ? 4 : 8)}px`,
-          height: `${RADAR_SIZE + (compact ? 4 : 8)}px`,
-          backgroundColor: 'rgba(14, 15, 18, 0.86)',
-          boxShadow: '0 6px 18px rgba(0, 0, 0, 0.55)',
+          width: `${RADAR_SIZE + (compact ? 4 : 12)}px`,
+          height: `${RADAR_SIZE + (compact ? 4 : 12)}px`,
+          backgroundColor: 'rgba(11, 14, 20, 0.88)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
         }}
       >
         <svg

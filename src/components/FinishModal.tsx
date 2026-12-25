@@ -45,17 +45,17 @@ export function FinishModal({
       data-testid="finish-modal"
     >
       <div
-        className="w-full max-w-lg sm:max-w-2xl max-h-[94dvh] overflow-y-auto rounded-lg border border-zinc-700 p-3.5 sm:p-5 [@media(max-height:540px)]:p-2.5 text-zinc-100"
-        style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
+        className="w-full max-w-lg sm:max-w-2xl max-h-[94dvh] overflow-y-auto rounded-2xl border border-white/10 p-4 sm:p-6 [@media(max-height:540px)]:p-3 text-zinc-100 shadow-2xl"
+        style={{ backgroundColor: 'rgba(11, 14, 20, 0.96)' }}
       >
         {/* Top Meta + Coin Balance */}
         <div className="flex flex-wrap items-center justify-between gap-2 [@media(max-height:540px)]:gap-1.5">
-          <span className="text-[11px] sm:text-xs [@media(max-height:540px)]:text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+          <span className="text-xs [@media(max-height:540px)]:text-[10px] font-medium text-zinc-400">
             {summary.eventName} · {summary.playerCarName}
           </span>
           <span
             data-testid="finish-coin-balance"
-            className="inline-flex items-center gap-1 rounded border border-amber-400/50 bg-amber-400/15 px-2.5 py-0.5 text-xs [@media(max-height:540px)]:text-[11px] font-bold text-amber-300 font-mono-tabular"
+            className="inline-flex items-center gap-1.5 text-xs [@media(max-height:540px)]:text-[11px] font-semibold text-amber-300 font-mono-tabular"
           >
             <Coins className="w-3.5 h-3.5 text-amber-400" />
             {summary.totalCoinsAfter} Coins

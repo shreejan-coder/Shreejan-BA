@@ -1471,21 +1471,23 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   snCtx.fillRect(440, 0, 72, 512);
   const snowPavement = finalizeTexture(snC, ani, 1, 4);
 
-  // 31. Soft Billowy Drift Smoke / Spray / Snow Puff Sprite
+  // 31. Soft Wispy Feathered Tire Smoke / Dust Plume Sprite
   const [smC, smCtx] = makeCanvas(128, 128);
   smCtx.clearRect(0, 0, 128, 128);
   const lobes = [
-    { x: 64, y: 64, r: 46, a: 0.72 },
-    { x: 44, y: 54, r: 34, a: 0.52 },
-    { x: 84, y: 58, r: 32, a: 0.48 },
-    { x: 56, y: 80, r: 30, a: 0.46 },
-    { x: 76, y: 76, r: 28, a: 0.44 },
+    { x: 64, y: 64, r: 58, a: 0.42 },
+    { x: 42, y: 50, r: 40, a: 0.28 },
+    { x: 86, y: 56, r: 38, a: 0.26 },
+    { x: 52, y: 84, r: 36, a: 0.24 },
+    { x: 80, y: 80, r: 34, a: 0.22 },
+    { x: 62, y: 40, r: 32, a: 0.22 },
   ];
   for (const lb of lobes) {
-    const g = smCtx.createRadialGradient(lb.x, lb.y, lb.r * 0.08, lb.x, lb.y, lb.r);
+    const g = smCtx.createRadialGradient(lb.x, lb.y, 0, lb.x, lb.y, lb.r);
     g.addColorStop(0, `rgba(255,255,255,${lb.a})`);
-    g.addColorStop(0.5, `rgba(245,248,252,${lb.a * 0.46})`);
-    g.addColorStop(1, 'rgba(240,245,250,0)');
+    g.addColorStop(0.38, `rgba(248,250,253,${lb.a * 0.56})`);
+    g.addColorStop(0.72, `rgba(240,244,248,${lb.a * 0.16})`);
+    g.addColorStop(1, 'rgba(240,244,248,0)');
     smCtx.fillStyle = g;
     smCtx.beginPath();
     smCtx.arc(lb.x, lb.y, lb.r, 0, Math.PI * 2);

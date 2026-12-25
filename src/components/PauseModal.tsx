@@ -60,22 +60,22 @@ export function PauseModal({
       }
     >
       <div
-        className="w-full max-w-md sm:max-w-xl max-h-[94dvh] overflow-y-auto rounded-lg border border-zinc-700 p-3.5 sm:p-5 [@media(max-height:540px)]:p-2.5 text-zinc-100"
-        style={{ backgroundColor: 'rgba(16, 18, 24, 0.96)' }}
+        className="w-full max-w-md sm:max-w-xl max-h-[94dvh] overflow-y-auto rounded-2xl border border-white/10 p-4 sm:p-6 [@media(max-height:540px)]:p-3 text-zinc-100 shadow-2xl"
+        style={{ backgroundColor: 'rgba(11, 14, 20, 0.95)' }}
       >
-        <div className="text-[11px] [@media(max-height:540px)]:text-[10px] font-semibold uppercase tracking-wider text-amber-400">
+        <div className="text-[11px] [@media(max-height:540px)]:text-[10px] font-medium text-amber-300">
           {multiplayerActive
             ? `${eventName} · Online Multiplayer`
             : freeRoam
               ? 'Nepal Highlands · Free Roam'
               : eventName}
         </div>
-        <h2 className="font-display text-xl sm:text-2xl [@media(max-height:540px)]:text-lg font-extrabold italic tracking-wide mt-0.5">
+        <h2 className="font-display text-xl sm:text-2xl [@media(max-height:540px)]:text-lg font-bold italic tracking-wide text-white mt-0.5">
           {multiplayerActive
-            ? 'ONLINE RACE PAUSED'
+            ? 'Online Race Paused'
             : freeRoam
-              ? 'DRIVE PAUSED'
-              : 'STAGE PAUSED'}
+              ? 'Drive Paused'
+              : 'Stage Paused'}
         </h2>
         {orientationPaused && (
           <p

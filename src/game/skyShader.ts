@@ -110,53 +110,72 @@ export function createAtmosphericSkyMaterial(
         float horizonBoost = 1.0 - smoothstep(0.0, 0.50, max(h, 0.0)) * 0.45;
         sky += uSunColor * (broadGlow * horizonBoost + tightGlow);
 
-        // Sparse scattered painterly anime clouds leaving wide open blue sky clearly visible
+        // Crisp cel-shaded anime summer cumulus clouds (flat bases, puffy layered domes, wide open blue sky)
         if (uCloudOpacity > 0.01 && h > 0.01) {
           float az = atan(d.z, d.x);
-          vec2 cyl = vec2(cos(az), sin(az));
-          float drift = uCloudOffset * 1.6;
+          float drift = uCloudOffset * 1.1;
 
-          // 1. Scattered clean cumulus clusters (much lower coverage so open sky dominates)
-          vec2 domeP = d.xz / (max(h, 0.09) + 0.16);
-          float warpX = fbm3(domeP * 0.58 + vec2(drift * 0.45, 2.1));
-          vec2 warped = domeP * 0.78 + vec2(warpX * 0.42 + drift * 0.38, 1.1);
-          float billow = fbm3(warped);
+          // Build clean horizontal-scrolling cylindrical sky coordinates (seamless across az seam)
+          vec2 cylP = vec2(cos(az + drift * 0.25), sin(az + drift * 0.25));
+          float bankMask = smoothstep(0.05, 0.085, h) * (1.0 - smoothstep(0.32, 0.48, h));
 
-          float beltMask = smoothstep(0.03, 0.12, h) * (1.0 - smoothstep(0.28, 0.50, h));
-          float density = smoothstep(0.56, 0.66, billow + (beltMask - 0.58) * 0.18) * beltMask;
+          // 1. Primary sculpted cumulus towers with flat horizontal bases & billowing puffy tops
+          vec2 towerCoord = cylP * 2.15 + vec2(0.4, -0.3);
+          float clusterShape = fbm3(towerCoord + vec2(drift * 0.06, 0.0));
+          // Lift height profile to form distinct isolated cloud towers separated by wide open blue sky
+          float towerTop = 0.085 + max(0.0, clusterShape - 0.51) * 0.88;
+          // Secondary puffy cauliflower lobes along the silhouette
+          float lobeNoise = fbm3(vec2(cylP.x * 6.2 + h * 7.5, cylP.y * 6.2 - h * 5.2));
+          float puffyEdge = (lobeNoise - 0.5) * 0.085;
 
-          vec2 sunStep = normalize(sunDir.xz + vec2(1e-4)) * 0.15;
-          float litSample = fbm3(warped + sunStep);
-          float heightGrad = smoothstep(0.05, 0.28, h);
-          float directShade = clamp(0.58 + (billow - litSample) * 2.5 + heightGrad * 0.46, 0.0, 1.0);
-          float celLit = smoothstep(0.28, 0.58, directShade) * 0.65 + smoothstep(0.56, 0.82, directShade) * 0.35;
+          // Crisp flat bottom condensation line (classic anime sky look)
+          float flatBase = smoothstep(0.052, 0.068, h + (lobeNoise - 0.5) * 0.016);
+          float topCut = 1.0 - smoothstep(towerTop + puffyEdge - 0.018, towerTop + puffyEdge + 0.008, h);
+          float hasTower = smoothstep(0.50, 0.55, clusterShape);
+          float cumulusAlpha = flatBase * topCut * hasTower * smoothstep(0.03, 0.06, h);
 
-          vec3 cloudShadowTint = mix(uMidColor * 0.88 + vec3(0.10, 0.13, 0.20), uCloudColor, 0.42);
-          float sunRim = pow(sunDot, 4.0) * 0.48 * uSunGlow;
-          vec3 cloudLitColor = mix(cloudShadowTint, uCloudColor, celLit);
-          cloudLitColor = mix(cloudLitColor, uSunColor, clamp(sunRim * (0.45 + 0.55 * celLit), 0.0, 0.56));
+          // 2. Stepped 3-band cel shading inside cumulus bodies (pure white crest -> soft pale blue -> cool sky-blue belly)
+          float heightInCloud = clamp((h - 0.058) / max(0.08, towerTop - 0.045), 0.0, 1.0);
+          float sunSide = dot(normalize(vec2(d.x, d.z) + vec2(1e-4)), normalize(sunDir.xz + vec2(1e-4)));
+          float puffShade = fbm3(vec2(cylP.x * 5.4 + 1.3, h * 11.0 + cylP.y * 5.4));
+          float shadeField = heightInCloud * 0.72 + puffShade * 0.42 + sunSide * 0.16;
 
-          // 2. Small sparse horizon cloud puffs
-          float farP = fbm3(cyl * 2.5 + vec2(h * 10.0 + drift * 0.16, -drift * 0.1));
-          float farMask = smoothstep(0.02, 0.07, h) * (1.0 - smoothstep(0.13, 0.22, h));
-          float farDensity = smoothstep(0.64, 0.73, farP) * farMask * 0.65;
-          vec3 farColor = mix(mix(uMidColor, uCloudColor, 0.68), uCloudColor, 0.68 + 0.32 * smoothstep(0.04, 0.15, h));
+          float band1 = smoothstep(0.46, 0.52, shadeField); // mid blue -> pale ice blue
+          float band2 = smoothstep(0.68, 0.74, shadeField); // pale ice blue -> crisp sunlit white
 
-          // 3. Very subtle wispy cirrus accents
-          vec2 cirrusP = domeP * vec2(0.52, 1.85) + vec2(drift * 0.75, -drift * 0.2);
-          float cirrusNoise = fbm3(cirrusP * 1.35);
-          float cirrusBand = smoothstep(0.20, 0.38, h) * (1.0 - smoothstep(0.65, 0.88, h));
-          float cirrusAlpha = smoothstep(0.70, 0.86, cirrusNoise) * cirrusBand * 0.22;
+          vec3 shadowDeep = mix(uMidColor * 0.90 + vec3(0.08, 0.12, 0.22), uCloudColor, 0.36);
+          vec3 shadowMid = mix(shadowDeep, uCloudColor, 0.58);
+          vec3 crestWhite = mix(uCloudColor, uSunColor, clamp(0.10 + pow(sunDot, 5.0) * 0.32 * uSunGlow, 0.0, 0.38));
 
-          float alphaScale = clamp(uCloudOpacity, 0.0, 1.0);
-          sky = mix(sky, farColor, farDensity * alphaScale * 0.78);
-          sky = mix(sky, mix(uCloudColor, uSunColor, sunRim * 0.35), cirrusAlpha * alphaScale);
-          sky = mix(sky, cloudLitColor, density * alphaScale * 0.94);
+          vec3 cumulusCol = mix(shadowDeep, shadowMid, band1);
+          cumulusCol = mix(cumulusCol, crestWhite, band2);
+
+          // 3. Smaller high floating anime cloudlets & crisp wispy dots (echoing the reference composition)
+          vec2 wispCoord = cylP * 3.8 + vec2(2.7 - drift * 0.11, 1.4);
+          float wispBase = fbm3(wispCoord);
+          float wispTop = 0.24 + max(0.0, wispBase - 0.58) * 0.48;
+          float wispDetail = fbm3(vec2(cylP.x * 11.0 + h * 9.0, cylP.y * 11.0));
+          float wispBottom = smoothstep(0.215, 0.228, h + (wispDetail - 0.5) * 0.01);
+          float wispCut = 1.0 - smoothstep(wispTop + (wispDetail - 0.5) * 0.03 - 0.012, wispTop + (wispDetail - 0.5) * 0.03 + 0.005, h);
+          float wispAlpha = wispBottom * wispCut * smoothstep(0.57, 0.62, wispBase) * (1.0 - smoothstep(0.36, 0.48, h));
+          float wispLit = smoothstep(0.22, 0.29, h + (wispDetail - 0.5) * 0.04);
+          vec3 wispCol = mix(shadowMid, crestWhite, 0.45 + 0.55 * wispLit);
+
+          // 4. Tiny sparse flat distant puffs sitting right above the mountain horizon
+          float farNoise = fbm3(cylP * 4.5 + vec2(4.1, -0.6));
+          float farBand = smoothstep(0.015, 0.032, h) * (1.0 - smoothstep(0.058, 0.088, h));
+          float farAlpha = smoothstep(0.62, 0.66, farNoise) * farBand * 0.65;
+          vec3 farCol = mix(shadowMid, crestWhite, 0.65);
+
+          float alphaScale = clamp(uCloudOpacity, 0.0, 1.0) * (0.85 + 0.15 * bankMask);
+          sky = mix(sky, farCol, farAlpha * alphaScale * 0.85);
+          sky = mix(sky, wispCol, wispAlpha * alphaScale * 0.96);
+          sky = mix(sky, cumulusCol, cumulusAlpha * alphaScale * 0.98);
         }
 
         // Clean atmospheric horizon haze band
-        float hBand = exp(-abs(h - 0.01) * 14.0) * 0.18;
-        sky = mix(sky, uHorizonColor + uSunColor * (0.12 * uSunGlow * pow(sunDot, 2.0)), hBand);
+        float hBand = exp(-abs(h - 0.01) * 14.0) * 0.14;
+        sky = mix(sky, uHorizonColor + uSunColor * (0.10 * uSunGlow * pow(sunDot, 2.0)), hBand);
 
         gl_FragColor = vec4(sky, 1.0);
       }

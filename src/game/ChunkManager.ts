@@ -148,6 +148,11 @@ interface SharedChunkAssets {
   streetPoolMat: THREE.MeshBasicMaterial;
   fallenPetalGeo: THREE.PlaneGeometry;
   fallenPetalMat: THREE.MeshBasicMaterial;
+  farTreeTrunkGeo: THREE.BufferGeometry;
+  farTreeTrunkMat: THREE.MeshLambertMaterial;
+  farTreeBroadGeo: THREE.BufferGeometry;
+  farTreePineGeo: THREE.BufferGeometry;
+  farTreeCanopyMat: THREE.MeshLambertMaterial;
 }
 
 interface UtilityPoleNode {
@@ -356,6 +361,34 @@ export class ChunkManager {
         polygonOffset: true,
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
+      }),
+      farTreeTrunkGeo: (() => {
+        const g = new THREE.CylinderGeometry(0.16, 0.28, 3.4, 5);
+        g.translate(0, 1.45, 0);
+        return g;
+      })(),
+      farTreeTrunkMat: new THREE.MeshLambertMaterial({
+        color: 0x5c4632,
+      }),
+      farTreeBroadGeo: (() => {
+        const g = new THREE.IcosahedronGeometry(2.35, 0);
+        g.scale(1.06, 0.94, 1.06);
+        g.translate(0, 4.15, 0);
+        return g;
+      })(),
+      farTreePineGeo: (() => {
+        const c1 = new THREE.ConeGeometry(2.15, 4.0, 5);
+        c1.translate(0, 3.55, 0);
+        const c2 = new THREE.ConeGeometry(1.5, 3.4, 5);
+        c2.translate(0, 5.45, 0);
+        const merged = mergeGeometries([c1, c2], false);
+        c1.dispose();
+        c2.dispose();
+        return merged ?? new THREE.ConeGeometry(2.0, 5.5, 5);
+      })(),
+      farTreeCanopyMat: new THREE.MeshLambertMaterial({
+        color: 0xffffff,
+        flatShading: true,
       }),
     };
 
@@ -1248,9 +1281,9 @@ export class ChunkManager {
       }
     }
 
-    // 4. Imported Anime GLB Vegetation (Natural Green Broadleaf, Curated Sakura Blossom Zones, Bushes, Short Grass & Fallen Petals)
+    // 4. Imported Anime GLB Vegetation near roads (<=34m), Low-Poly Far Trees (34-92m), None beyond 92m
     {
-      const clusterCenters = this.lowQualityMode ? 40 : this.isMobilePerf ? 48 : 66;
+      const clusterCenters = this.lowQualityMode ? 24 : this.isMobilePerf ? 29 : 40;
       type TreePt = {
         x: number;
         y: number;
@@ -1261,8 +1294,11 @@ export class ChunkManager {
         color: number;
         variantIdx: number;
       };
-      const broadPts: TreePt[] = [];
+      const broadShadowPts: TreePt[] = [];
+      const broadMidPts: TreePt[] = [];
       const blossomPts: TreePt[] = [];
+      const farBroadPts: TreePt[] = [];
+      const farPinePts: TreePt[] = [];
       const bushPts: TreePt[] = [];
       const scrubPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
       const grassPts: { x: number; y: number; z: number; s: number; ry: number }[] = [];
@@ -1272,6 +1308,8 @@ export class ChunkManager {
 
       const leafShades = [0xffffff, 0xf6fbf0, 0xedf6e8, 0xfbfdf4];
       const forestShades = [0xffffff, 0xe7f2e3, 0xd8ead6, 0xf0f6e8];
+      const farBroadShades = [0x4c8238, 0x568d3d, 0x417335, 0x5c9240];
+      const farPineShades = [0x2e6438, 0x356d3d, 0x295932, 0x3a7340];
       const flowerShades = [0xfffef5, 0xf9faf0, 0xfdf2f6];
       const petalShades = [0xffc7d8, 0xffdbe7, 0xfff0f5, 0xf5b0c7];
 
@@ -1301,13 +1339,16 @@ export class ChunkManager {
         const anchorZ = minZ + 12 + h2 * (size - 24);
         const reg = getRegionalWeights(anchorX, anchorZ);
 
-        const members = reg.mustang > 0.55 ? 3 : reg.rain > 0.4 ? 7 : 6;
+        const members = reg.mustang > 0.55 ? 2 : reg.rain > 0.4 ? 5 : 4;
         for (let m = 0; m < members; m++) {
           const ang = cIdx * 2.1 + m * 1.65;
-          const rad = m === 0 ? 0 : 4.2 + (m % 3) * 3.5;
+          const rad = m === 0 ? 0 : 4.6 + (m % 3) * 3.8;
           const wx = anchorX + Math.cos(ang) * rad;
           const wz = anchorZ + Math.sin(ang) * rad;
           if (wx < minX + 5 || wx >= maxX - 5 || wz < minZ + 5 || wz >= maxZ - 5) continue;
+          const nearRoadDist = getNearestRoadDistance(wx, wz, 32);
+          // Skip trees far away from roads (>92m) to keep hills open & frame rate smooth
+          if (nearRoadDist > 92 || nearRoadDist < 10.6) continue;
           if (isVegetationBlocked(wx, wz)) continue;
 
           const groundY = sampleLocalChunkHeight(wx, wz);
@@ -1347,7 +1388,7 @@ export class ChunkManager {
           const variantIdx = Math.abs(cIdx * 5 + m * 3 + cx * 7 + cz * 11);
 
           if (reg.mustang > 0.55) {
-            if (localSlope < 0.52) {
+            if (localSlope < 0.52 && nearRoadDist <= 55) {
               const scrubBaseY = Math.min(
                 groundY,
                 sampleLocalChunkHeight(wx + 1.1, wz),
@@ -1356,6 +1397,29 @@ export class ChunkManager {
                 sampleLocalChunkHeight(wx, wz - 1.1)
               );
               scrubPts.push({ x: wx, y: scrubBaseY - 0.14, z: wz, s: treeScale, ry });
+            }
+          } else if (nearRoadDist > 34) {
+            // Far from roads (34m - 92m): ultra-lightweight low-poly trees (no alphaTest, no shadows)
+            const farEntry: TreePt = {
+              x: wx,
+              y: Math.min(groundY, wy + 0.04),
+              z: wz,
+              s: treeScale * 1.02,
+              trunkScaleY: grounded.trunkScaleY,
+              ry,
+              color:
+                kindRoll < 4
+                  ? farPineShades[(cIdx + m) % farPineShades.length]
+                  : farBroadShades[(cIdx + m) % farBroadShades.length],
+              variantIdx,
+            };
+            if (sakuraInf > 0.45 && kindRoll < 6) {
+              farEntry.color = 0xf2b5c9;
+              farBroadPts.push(farEntry);
+            } else if (kindRoll < 4) {
+              farPinePts.push(farEntry);
+            } else {
+              farBroadPts.push(farEntry);
             }
           } else if (sakuraInf > 0.3 && (kindRoll < 7 || sakuraInf > 0.62)) {
             blossomPts.push({
@@ -1369,9 +1433,9 @@ export class ChunkManager {
               variantIdx,
             });
           } else {
-            // Route all forest trees strictly to the approved GLB anime green tree models
+            // Close to roads (<=34m): detailed imported GLB anime green trees (shadows only <=22m)
             const shadePool = reg.rain > 0.45 ? forestShades : leafShades;
-            broadPts.push({
+            const entry: TreePt = {
               x: wx,
               y: Math.min(groundY, wy + 0.04),
               z: wz,
@@ -1380,36 +1444,36 @@ export class ChunkManager {
               ry,
               color: shadePool[(cIdx + m) % shadePool.length],
               variantIdx,
-            });
+            };
+            if (nearRoadDist <= 22) broadShadowPts.push(entry);
+            else broadMidPts.push(entry);
           }
 
-          // Irregular small bush clusters anchored naturally around trees & hillsides (never in Mustang desert)
-          if (reg.mustang <= 0.5 && m < 3 && (cIdx + m) % 2 === 0) {
-            const bCount = 1 + ((cIdx + m) % 2);
-            for (let b = 0; b < bCount; b++) {
-              const bAng = ang + 0.9 + b * 2.1;
-              const bRad = 1.9 + ((cIdx + b) % 3) * 0.95;
-              const bx = wx + Math.cos(bAng) * bRad;
-              const bz = wz + Math.sin(bAng) * bRad;
-              if (bx < minX + 2 || bx >= maxX - 2 || bz < minZ + 2 || bz >= maxZ - 2) continue;
-              if (getNearestRoadDistance(bx, bz, 32) < 9.2) continue;
-              if (isRoadsideFoliageBlocked(bx, bz)) continue;
-              const by = sampleLocalChunkHeight(bx, bz);
-              bushPts.push({
-                x: bx,
-                y: by - 0.06,
-                z: bz,
-                s: 0.78 + ((cIdx + m + b) % 5) * 0.12,
-                trunkScaleY: 1,
-                ry: bAng,
-                color: leafShades[(cIdx + b) % leafShades.length],
-                variantIdx: variantIdx + b,
-              });
+          // Bushes strictly near the road corridor (<=28m) to eliminate distant overdraw
+          if (reg.mustang <= 0.5 && nearRoadDist <= 28 && m < 2 && (cIdx + m) % 2 === 0) {
+            const bAng = ang + 0.9;
+            const bRad = 2.0 + (cIdx % 3) * 0.95;
+            const bx = wx + Math.cos(bAng) * bRad;
+            const bz = wz + Math.sin(bAng) * bRad;
+            if (bx >= minX + 2 && bx < maxX - 2 && bz >= minZ + 2 && bz < maxZ - 2) {
+              if (getNearestRoadDistance(bx, bz, 32) >= 9.2 && !isRoadsideFoliageBlocked(bx, bz)) {
+                const by = sampleLocalChunkHeight(bx, bz);
+                bushPts.push({
+                  x: bx,
+                  y: by - 0.06,
+                  z: bz,
+                  s: 0.78 + ((cIdx + m) % 5) * 0.12,
+                  trunkScaleY: 1,
+                  ry: bAng,
+                  color: leafShades[cIdx % leafShades.length],
+                  variantIdx,
+                });
+              }
             }
           }
 
-          // Short base grass, ferns & sparse wildflowers around non-Mustang trees
-          if (reg.mustang <= 0.5 && this.grassDensityScale > 0 && m < 3) {
+          // Short base grass, ferns & sparse wildflowers strictly near roads (<=22m)
+          if (reg.mustang <= 0.5 && nearRoadDist <= 22 && this.grassDensityScale > 0 && m < 2) {
             const gx = wx + Math.cos(ang + 1.1) * 2.4;
             const gz = wz + Math.sin(ang + 1.1) * 2.4;
             if (!isVegetationBlocked(gx, gz)) {
@@ -1517,8 +1581,8 @@ export class ChunkManager {
               }
             }
 
-            // Scenic roadside GLB trees framing bends & straightaways (clear of buildings & retaining walls)
-            if (slice.index % 6 === 0 && hBase > 0.28) {
+            // Scenic roadside GLB trees framing bends & straightaways (further thinned for smoother FPS)
+            if (slice.index % 6 === 0 && hBase > 0.56) {
               const tLat = (hw + 6.4 + hBase * 4.8) * side;
               const tx = samp.point.x + samp.right.x * tLat;
               const tz = samp.point.z + samp.right.z * tLat;
@@ -1544,7 +1608,7 @@ export class ChunkManager {
                     variantIdx: Math.abs(slice.index * 5 + side),
                   };
                   if (sakuraRoad > 0.35) blossomPts.push(tEntry);
-                  else broadPts.push(tEntry);
+                  else broadShadowPts.push(tEntry);
                 }
               }
             }
@@ -1616,7 +1680,7 @@ export class ChunkManager {
         pts: TreePt[],
         variants: VegetationVariant[],
         receiveShadow: boolean,
-        allowLowShadow: boolean
+        castShadowEnabled: boolean
       ) => {
         if (pts.length === 0 || variants.length === 0) return;
         const buckets: TreePt[][] = variants.map(() => []);
@@ -1640,8 +1704,10 @@ export class ChunkManager {
             });
             inst.instanceMatrix.needsUpdate = true;
             if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+            inst.matrixAutoUpdate = false;
+            inst.updateMatrix();
             inst.computeBoundingSphere();
-            inst.castShadow = castOrganicShadow && (allowLowShadow || part.isFoliage);
+            inst.castShadow = castOrganicShadow && castShadowEnabled;
             inst.receiveShadow = receiveShadow;
             if (inst.castShadow && part.depthMaterial) {
               inst.customDepthMaterial = part.depthMaterial;
@@ -1655,19 +1721,27 @@ export class ChunkManager {
       const hasGlbSakura = Boolean(this.vegData && this.vegData.sakuraTrees.length > 0);
       const hasGlbBushes = Boolean(this.vegData && this.vegData.bushes.length > 0);
 
-      // Imported GLB Green Trees (v3 / v4 / v5)
+      // Imported GLB Green Trees — shadows ONLY on close roadside band (<=22m)
       if (hasGlbGreen && this.vegData) {
         addGlbVariantInstances(
-          'GlbGreenTree',
+          'GlbGreenTreeClose',
           'tree_broadleaf',
-          broadPts,
+          broadShadowPts,
           this.vegData.greenTrees,
           true,
           true
         );
+        addGlbVariantInstances(
+          'GlbGreenTreeMid',
+          'tree_broadleaf',
+          broadMidPts,
+          this.vegData.greenTrees,
+          true,
+          false
+        );
       }
 
-      // Imported GLB Curated Sakura Trees (3 split variants)
+      // Imported GLB Curated Sakura Trees (close to road only)
       if (hasGlbSakura && this.vegData) {
         addGlbVariantInstances(
           'GlbSakuraTree',
@@ -1679,7 +1753,7 @@ export class ChunkManager {
         );
       }
 
-      // Imported GLB Bushes (4 split variants)
+      // Imported GLB Bushes (no shadow casting to save alpha-test depth passes)
       if (hasGlbBushes && this.vegData) {
         addGlbVariantInstances(
           'GlbBush',
@@ -1691,7 +1765,81 @@ export class ChunkManager {
         );
       }
 
-      // All trees and bushes strictly use the 5 approved GLB anime vegetation assets (zero procedural tree fallbacks)
+      // Ultra-lightweight low-poly far trees (34m - 92m from roads, zero alphaTest, zero shadows)
+      const allFarPts = [...farBroadPts, ...farPinePts];
+      if (allFarPts.length > 0) {
+        const trunkInst = new THREE.InstancedMesh(
+          this.assets.farTreeTrunkGeo,
+          this.assets.farTreeTrunkMat,
+          allFarPts.length
+        );
+        trunkInst.name = `LowPolyFarTrunks_${cx}_${cz}`;
+        trunkInst.userData.exportRole = 'tree_far';
+        allFarPts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.set(pt.s, pt.s * pt.trunkScaleY, pt.s);
+          dummy.updateMatrix();
+          trunkInst.setMatrixAt(idx, dummy.matrix);
+        });
+        trunkInst.instanceMatrix.needsUpdate = true;
+        trunkInst.matrixAutoUpdate = false;
+        trunkInst.updateMatrix();
+        trunkInst.computeBoundingSphere();
+        trunkInst.castShadow = false;
+        trunkInst.receiveShadow = false;
+        group.add(trunkInst);
+      }
+      if (farBroadPts.length > 0) {
+        const bInst = new THREE.InstancedMesh(
+          this.assets.farTreeBroadGeo,
+          this.assets.farTreeCanopyMat,
+          farBroadPts.length
+        );
+        bInst.name = `LowPolyFarBroad_${cx}_${cz}`;
+        bInst.userData.exportRole = 'tree_far';
+        farBroadPts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.setScalar(pt.s);
+          dummy.updateMatrix();
+          bInst.setMatrixAt(idx, dummy.matrix);
+          bInst.setColorAt(idx, col.setHex(pt.color));
+        });
+        bInst.instanceMatrix.needsUpdate = true;
+        if (bInst.instanceColor) bInst.instanceColor.needsUpdate = true;
+        bInst.matrixAutoUpdate = false;
+        bInst.updateMatrix();
+        bInst.computeBoundingSphere();
+        bInst.castShadow = false;
+        bInst.receiveShadow = false;
+        group.add(bInst);
+      }
+      if (farPinePts.length > 0) {
+        const pInst = new THREE.InstancedMesh(
+          this.assets.farTreePineGeo,
+          this.assets.farTreeCanopyMat,
+          farPinePts.length
+        );
+        pInst.name = `LowPolyFarPine_${cx}_${cz}`;
+        pInst.userData.exportRole = 'tree_far';
+        farPinePts.forEach((pt, idx) => {
+          dummy.position.set(pt.x, pt.y, pt.z);
+          dummy.rotation.set(0, pt.ry, 0);
+          dummy.scale.setScalar(pt.s);
+          dummy.updateMatrix();
+          pInst.setMatrixAt(idx, dummy.matrix);
+          pInst.setColorAt(idx, col.setHex(pt.color));
+        });
+        pInst.instanceMatrix.needsUpdate = true;
+        if (pInst.instanceColor) pInst.instanceColor.needsUpdate = true;
+        pInst.matrixAutoUpdate = false;
+        pInst.updateMatrix();
+        pInst.computeBoundingSphere();
+        pInst.castShadow = false;
+        pInst.receiveShadow = false;
+        group.add(pInst);
+      }
 
       if (scrubPts.length > 0) {
         const scrubInst = new THREE.InstancedMesh(

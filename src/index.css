@@ -2,9 +2,9 @@
 
 @layer base {
   :root {
-    --font-display: Futura, 'Century Gothic', 'Avenir Next', 'Noto Sans Devanagari', sans-serif;
-    --font-body: Futura, 'Century Gothic', 'Avenir Next', 'Noto Sans Devanagari', sans-serif;
-    --font-mono: Futura, 'Century Gothic', 'Avenir Next', sans-serif;
+    --font-display: 'Chakra Petch', 'Plus Jakarta Sans', 'Noto Sans Devanagari', sans-serif;
+    --font-body: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-mono: 'Chakra Petch', ui-monospace, sans-serif;
   }
 
   html,

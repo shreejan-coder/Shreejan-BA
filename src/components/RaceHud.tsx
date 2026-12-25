@@ -82,20 +82,20 @@ export function RaceHud({
               {hud.freeRoam ? (
                 <div
                   data-testid="hud-freeroam-badge"
-                  className="font-display text-xs sm:text-base font-extrabold italic tracking-wide text-amber-300 uppercase"
+                  className="font-display text-xs sm:text-sm font-bold tracking-[0.14em] text-amber-300 uppercase"
                 >
-                  FREE ROAM
+                  Free Roam
                 </div>
               ) : (
                 <div
                   data-testid="hud-race-pos"
-                  className="font-display flex items-baseline gap-0.5 font-extrabold italic leading-none"
+                  className="font-display flex items-baseline gap-1 font-bold italic leading-none"
                 >
-                  <span className="text-base sm:text-xl md:text-2xl text-amber-400 font-mono-tabular">
+                  <span className="text-lg sm:text-2xl md:text-[28px] text-amber-400 font-mono-tabular">
                     {hud.racePosition}
                   </span>
-                  <span className="text-[10px] sm:text-xs md:text-sm text-white tracking-wider">
-                    /{hud.totalRacers} POS.
+                  <span className="text-[11px] sm:text-xs md:text-sm text-zinc-200 tracking-wider">
+                    / {hud.totalRacers}
                   </span>
                 </div>
               )}
@@ -104,10 +104,10 @@ export function RaceHud({
                 <span
                   data-testid="hud-gamepad-badge"
                   title="Controller connected"
-                  className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-emerald-300"
+                  className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase text-emerald-300"
                 >
                   <Gamepad2 className="w-3 h-3" />
-                  <span>PAD</span>
+                  <span>Pad</span>
                 </span>
               )}
             </div>
@@ -149,25 +149,25 @@ export function RaceHud({
           className="flex flex-col items-center justify-start pt-0.5 justify-self-center"
           style={{ textShadow: '0 2px 8px rgba(0, 0, 0, 0.95)' }}
         >
-          <div className="font-display flex items-baseline gap-1 sm:gap-1.5 leading-none italic">
-            <span className="text-[11px] sm:text-xs lg:text-sm font-extrabold text-zinc-200 tracking-wider">
-              {hud.isReversing ? 'REV' : `G${hud.gear}`}
+          <div className="font-display flex items-baseline gap-1.5 leading-none italic">
+            <span className="text-[11px] sm:text-xs lg:text-sm font-bold text-zinc-200 tracking-wider">
+              {hud.isReversing ? 'R' : `G${hud.gear}`}
             </span>
             <span
               data-testid="hud-speed"
-              className={`font-extrabold font-mono-tabular text-amber-400 leading-none ${
+              className={`font-bold font-mono-tabular text-white leading-none tracking-tight ${
                 touchControlsVisible
                   ? 'text-2xl sm:text-3xl [@media(max-height:540px)]:text-2xl'
-                  : 'text-2xl sm:text-4xl md:text-5xl [@media(max-height:540px)]:text-2xl'
+                  : 'text-3xl sm:text-4xl md:text-[46px] [@media(max-height:540px)]:text-2xl'
               }`}
             >
               {hud.speedKmh}
             </span>
             <span
-              className={`font-extrabold text-amber-300 ${
+              className={`font-semibold text-amber-300 not-italic ${
                 touchControlsVisible
                   ? 'text-[10px] sm:text-xs [@media(max-height:540px)]:text-[10px]'
-                  : 'text-xs sm:text-base [@media(max-height:540px)]:text-[10px]'
+                  : 'text-xs sm:text-sm [@media(max-height:540px)]:text-[10px]'
               }`}
             >
               km/h
@@ -255,7 +255,7 @@ export function RaceHud({
                 e.currentTarget.blur();
                 onStartNearbyStage();
               }}
-              className="pointer-events-auto mt-2 inline-flex items-center gap-2 rounded-md border border-amber-300 bg-amber-400 hover:bg-amber-300 text-zinc-950 px-3.5 py-1 font-display text-xs sm:text-sm font-extrabold italic tracking-wide shadow-lg cursor-pointer"
+              className="pointer-events-auto mt-2 inline-flex items-center gap-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 px-4 py-1.5 font-display text-xs sm:text-sm font-bold tracking-wide shadow-lg cursor-pointer transition-colors"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               <span>Start Race (E)</span>
