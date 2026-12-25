@@ -24,19 +24,22 @@ test('graphics presets span low to ultra with monotonic quality scaling', () => 
   assert.ok(high.grassDensity < ultra.grassDensity);
   assert.ok(low.shadowResolution < med.shadowResolution);
   assert.ok(med.shadowResolution < high.shadowResolution);
+  const cinematic = GRAPHICS_PRESET_CONFIGS.cinematic;
+  assert.ok(ultra.resolutionScale < cinematic.resolutionScale);
+  assert.ok(ultra.shadowResolution < cinematic.shadowResolution);
   assert.equal('bloom' in ultra, false);
   assert.equal(ultra.motionBlur, true);
 });
 
-test('clampGraphicsSettings migrates legacy preset ids safely', () => {
+test('clampGraphicsSettings preserves cinematic preset and migrates legacy ultra_low safely', () => {
   const fb = getPresetSettings('medium');
   assert.equal(
     clampGraphicsSettings({ preset: 'ultra_low' as never }, fb).preset,
     'low'
   );
   assert.equal(
-    clampGraphicsSettings({ preset: 'cinematic' as never }, fb).preset,
-    'ultra'
+    clampGraphicsSettings({ preset: 'cinematic' }, fb).preset,
+    'cinematic'
   );
 });
 

@@ -515,10 +515,17 @@ export function TouchControlsOverlay({
             }}
           >
             <img
-              src={asset.src}
+              src={`${asset.src}?v=2`}
               alt=""
               draggable={false}
+              onContextMenu={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
               className="w-full h-full object-contain pointer-events-none select-none"
+              style={{
+                WebkitTouchCallout: 'none',
+                WebkitUserSelect: 'none',
+                userSelect: 'none',
+              }}
             />
           </button>
         );

@@ -22,20 +22,36 @@
 
   .gameplay-container,
   .gameplay-container canvas,
-  .mobile-controls,
-  .mobile-controls button,
-  .mobile-controls img {
+  .gameplay-container .mobile-controls,
+  .gameplay-container .mobile-controls *,
+  .gameplay-container .game-hud,
+  .gameplay-container .game-hud * {
     -webkit-user-select: none;
     user-select: none;
     -webkit-touch-callout: none;
     -webkit-tap-highlight-color: transparent;
     -webkit-user-drag: none;
     touch-action: none;
-    overscroll-behavior: none;
   }
 
   .gameplay-container {
+    overscroll-behavior: none;
     overflow: hidden;
+  }
+
+  .mobile-controls img {
+    pointer-events: none;
+    -webkit-user-drag: none;
+  }
+
+  .gameplay-container input,
+  .gameplay-container textarea,
+  .gameplay-container select,
+  .gameplay-container [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+    touch-action: auto;
   }
 
   button,

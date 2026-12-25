@@ -1157,6 +1157,34 @@ export default function App() {
     };
   }, []);
 
+  // Block iPhone Safari copy/paste callout, selection, drag, and pinch-zoom strictly during active gameplay
+  useEffect(() => {
+    if (screen !== 'playing') return;
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
+    };
+    const preventIfGameplay = (e: Event) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('selectstart', preventIfGameplay, { passive: false });
+    document.addEventListener('contextmenu', preventIfGameplay, { passive: false });
+    document.addEventListener('dragstart', preventIfGameplay, { passive: false });
+    document.addEventListener('gesturestart', preventIfGameplay, { passive: false });
+    document.addEventListener('gesturechange', preventIfGameplay, { passive: false });
+    document.addEventListener('gestureend', preventIfGameplay, { passive: false });
+    return () => {
+      document.removeEventListener('selectstart', preventIfGameplay);
+      document.removeEventListener('contextmenu', preventIfGameplay);
+      document.removeEventListener('dragstart', preventIfGameplay);
+      document.removeEventListener('gesturestart', preventIfGameplay);
+      document.removeEventListener('gesturechange', preventIfGameplay);
+      document.removeEventListener('gestureend', preventIfGameplay);
+    };
+  }, [screen]);
+
   useEffect(() => {
     const mount = canvasMountRef.current;
     if (!mount) return;
@@ -2331,21 +2359,23 @@ export default function App() {
 
       {(screen === 'playing' || screen === 'paused') && (
         <>
-          <RaceHud
-            eventId={
-              multiplayerActive && mpRoom
-                ? mpRoom.settings.mapId
-                : career.selectedEvent
-            }
-            carName={activeCarSpec.label}
-            hud={hud}
-            showPerf={showPerf || graphicsSettings.showPerfOverlay}
-            touchControlsVisible={touchHudActive}
-            multiplayerConnectionState={null}
-            onPause={() => engineRef.current?.pause()}
-            onCycleCamera={() => engineRef.current?.cycleCameraMode()}
-            onStartNearbyStage={handleStartNearbyStage}
-          />
+          <div className="game-hud contents">
+            <RaceHud
+              eventId={
+                multiplayerActive && mpRoom
+                  ? mpRoom.settings.mapId
+                  : career.selectedEvent
+              }
+              carName={activeCarSpec.label}
+              hud={hud}
+              showPerf={showPerf || graphicsSettings.showPerfOverlay}
+              touchControlsVisible={touchHudActive}
+              multiplayerConnectionState={null}
+              onPause={() => engineRef.current?.pause()}
+              onCycleCamera={() => engineRef.current?.cycleCameraMode()}
+              onStartNearbyStage={handleStartNearbyStage}
+            />
+          </div>
 
           {screen === 'playing' &&
             multiplayerActive &&

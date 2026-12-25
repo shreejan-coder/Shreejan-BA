@@ -1104,24 +1104,31 @@ export function buildHighlandsWorld(
   disposables.push(sunCoreGeo, sunCoreMat, sunHaloGeo, sunHaloMat);
   root.add(sunGroup);
 
-  // Textured Lunar Disc & Soft Cool Glow for Twilight/Night Skies
+  // Real photographic circular Full Moon Sprite (always camera-facing -> zero oval stretching) + soft glow halos
   const moonGroup = new THREE.Group();
   moonGroup.name = 'Dynamic_MoonGroup';
   moonGroup.userData.exportExclude = true;
-  const moonDiscGeo = new THREE.CircleGeometry(210, 32);
-  const moonDiscMat = new THREE.MeshBasicMaterial({
-    map: textures.moonSurface,
-    color: 0xf8fafc,
+  const moonTextureLoader = new THREE.TextureLoader();
+  const moonPhotoTex = moonTextureLoader.load('/assets/moon.png');
+  moonPhotoTex.colorSpace = THREE.SRGBColorSpace;
+  moonPhotoTex.generateMipmaps = true;
+  moonPhotoTex.minFilter = THREE.LinearMipmapLinearFilter;
+  moonPhotoTex.magFilter = THREE.LinearFilter;
+
+  const moonDiscMat = new THREE.SpriteMaterial({
+    map: moonPhotoTex,
+    color: 0xf4f7ff,
     transparent: true,
     opacity: 0,
     fog: false,
     depthWrite: false,
   });
-  const moonDiscMesh = new THREE.Mesh(moonDiscGeo, moonDiscMat);
-  moonGroup.add(moonDiscMesh);
+  const moonDiscSprite = new THREE.Sprite(moonDiscMat);
+  moonDiscSprite.scale.set(420, 420, 1);
+  moonDiscSprite.renderOrder = -7;
+  moonGroup.add(moonDiscSprite);
 
-  const moonInnerGlowGeo = new THREE.PlaneGeometry(760, 760);
-  const moonInnerGlowMat = new THREE.MeshBasicMaterial({
+  const moonInnerGlowMat = new THREE.SpriteMaterial({
     map: textures.streetLightPool,
     color: 0xcbe2ff,
     transparent: true,
@@ -1130,12 +1137,12 @@ export function buildHighlandsWorld(
     fog: false,
     depthWrite: false,
   });
-  const moonInnerGlow = new THREE.Mesh(moonInnerGlowGeo, moonInnerGlowMat);
-  moonInnerGlow.position.z = -10;
+  const moonInnerGlow = new THREE.Sprite(moonInnerGlowMat);
+  moonInnerGlow.scale.set(760, 760, 1);
+  moonInnerGlow.renderOrder = -8;
   moonGroup.add(moonInnerGlow);
 
-  const moonOuterGlowGeo = new THREE.PlaneGeometry(1260, 1260);
-  const moonOuterGlowMat = new THREE.MeshBasicMaterial({
+  const moonOuterGlowMat = new THREE.SpriteMaterial({
     map: textures.streetLightPool,
     color: 0x60a5fa,
     transparent: true,
@@ -1144,51 +1151,83 @@ export function buildHighlandsWorld(
     fog: false,
     depthWrite: false,
   });
-  const moonOuterGlow = new THREE.Mesh(moonOuterGlowGeo, moonOuterGlowMat);
-  moonOuterGlow.position.z = -20;
+  const moonOuterGlow = new THREE.Sprite(moonOuterGlowMat);
+  moonOuterGlow.scale.set(1320, 1320, 1);
+  moonOuterGlow.renderOrder = -9;
   moonGroup.add(moonOuterGlow);
-  moonGroup.renderOrder = -8;
   moonGroup.visible = false;
-  disposables.push(
-    moonDiscGeo,
-    moonDiscMat,
-    moonInnerGlowGeo,
-    moonInnerGlowMat,
-    moonOuterGlowGeo,
-    moonOuterGlowMat
-  );
+  disposables.push(moonPhotoTex, moonDiscMat, moonInnerGlowMat, moonOuterGlowMat);
   root.add(moonGroup);
 
-  // Night Starfield Dome
-  const starCount = 420;
+  // Night Starfield Dome — crisp circular pinpoint stars with varied sizes, natural tints & gentle twinkle
+  const starCount = 780;
   const starPos = new Float32Array(starCount * 3);
   const starCol = new Float32Array(starCount * 3);
+  const starSizes = new Float32Array(starCount);
+  const starPhases = new Float32Array(starCount);
   const sColor = new THREE.Color();
   for (let i = 0; i < starCount; i++) {
     const theta = ((i * 2.399963) % (Math.PI * 2));
-    const u = 0.08 + ((i * 0.6180339) % 0.88); // elevation sin(phi) from 5° to 75°
+    const u = 0.06 + ((i * 0.6180339) % 0.90);
     const r = 4560;
     const horiz = Math.sqrt(Math.max(0, 1 - u * u)) * r;
     starPos[i * 3] = Math.cos(theta) * horiz;
     starPos[i * 3 + 1] = u * r;
     starPos[i * 3 + 2] = Math.sin(theta) * horiz;
-    const tint = i % 5 === 0 ? 0xfef3c7 : i % 3 === 0 ? 0xbfdbfe : 0xf8fafc;
+    const tint = i % 11 === 0 ? 0xffe8b6 : i % 4 === 0 ? 0xc2ddff : 0xf8fbff;
     sColor.setHex(tint);
-    starCol[i * 3] = sColor.r;
-    starCol[i * 3 + 1] = sColor.g;
-    starCol[i * 3 + 2] = sColor.b;
+    const brightness = 0.55 + ((i * 37) % 100) / 100 * 0.45;
+    starCol[i * 3] = sColor.r * brightness;
+    starCol[i * 3 + 1] = sColor.g * brightness;
+    starCol[i * 3 + 2] = sColor.b * brightness;
+    // Mostly delicate tiny pinpoints with occasional brighter guide stars
+    const tier = i % 29 === 0 ? 3.8 : i % 7 === 0 ? 2.4 : 1.5;
+    starSizes[i] = tier + ((i * 13) % 10) * 0.08;
+    starPhases[i] = (i * 1.73) % (Math.PI * 2);
   }
   const starGeo = new THREE.BufferGeometry();
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
   starGeo.setAttribute('color', new THREE.BufferAttribute(starCol, 3));
-  const starMat = new THREE.PointsMaterial({
-    size: 28,
-    sizeAttenuation: true,
+  starGeo.setAttribute('aSize', new THREE.BufferAttribute(starSizes, 1));
+  starGeo.setAttribute('aPhase', new THREE.BufferAttribute(starPhases, 1));
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uOpacity: { value: 0 },
+      uTime: { value: 0 },
+    },
     vertexColors: true,
     transparent: true,
-    opacity: 0,
-    fog: false,
     depthWrite: false,
+    fog: false,
+    blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */ `
+      attribute float aSize;
+      attribute float aPhase;
+      uniform float uTime;
+      varying vec3 vColor;
+      varying float vTwinkle;
+      void main() {
+        vColor = color;
+        vTwinkle = 0.72 + 0.28 * sin(uTime * (1.2 + fract(aPhase) * 1.6) + aPhase * 6.28);
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(aSize * (1.15), 1.2, 5.2);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      varying vec3 vColor;
+      varying float vTwinkle;
+      void main() {
+        vec2 c = gl_PointCoord - vec2(0.5);
+        float d = length(c);
+        if (d > 0.5) discard;
+        float core = 1.0 - smoothstep(0.0, 0.22, d);
+        float halo = pow(1.0 - smoothstep(0.0, 0.5, d), 2.4) * 0.65;
+        float alpha = clamp((core + halo) * vTwinkle * uOpacity, 0.0, 1.0);
+        gl_FragColor = vec4(vColor, alpha);
+      }
+    `,
   });
   const starPoints = new THREE.Points(starGeo, starMat);
   starPoints.name = 'Dynamic_Starfield';
@@ -1207,6 +1246,7 @@ export function buildHighlandsWorld(
     speedZ: number;
     bobPhase: number;
   }
+  // Hide legacy geometric cloud puffs — painterly anime cumulus banks & cirrus render directly in skyShader.ts
   const driftingClouds: DriftingCloud[] = [];
   const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xf8fbff,
@@ -1216,51 +1256,9 @@ export function buildHighlandsWorld(
     flatShading: false,
     fog: false,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.0,
   });
-  {
-    const puffGeo = new THREE.SphereGeometry(1, 14, 10);
-    disposables.push(cloudMat, puffGeo);
-
-    for (let i = 0; i < 36; i++) {
-      const cg = new THREE.Group();
-      cg.name = `Dynamic_Cloud_${i + 1}`;
-      cg.userData.exportExclude = true;
-      const puffCount = 3 + (i % 3);
-      for (let p = 0; p < puffCount; p++) {
-        const puff = new THREE.Mesh(puffGeo, cloudMat);
-        const rx = 26 + ((i * 11 + p * 7) % 24);
-        const ry = 10 + ((i + p) % 3) * 4.5;
-        const rz = 19 + ((i * 5 + p * 9) % 16);
-        puff.scale.set(rx, ry, rz);
-        puff.position.set(
-          (p - (puffCount - 1) * 0.5) * 28,
-          p === 1 ? 6.0 : ((p % 2) - 0.5) * 3.5,
-          ((p % 2) - 0.5) * 11
-        );
-        cg.add(puff);
-      }
-
-      const ox = -2400 + ((i * 613) % 4800);
-      const oz = -2400 + ((i * 467) % 4800);
-      const by = 148 + ((i * 47) % 185);
-      const scaleMult = 0.85 + (i % 4) * 0.24;
-      cg.scale.setScalar(scaleMult);
-      cg.position.set(ox, by, oz);
-      cg.rotation.y = (i * 0.7) % Math.PI;
-      root.add(cg);
-
-      driftingClouds.push({
-        group: cg,
-        offsetX: ox,
-        baseY: by,
-        offsetZ: oz,
-        speedX: 16 + (i % 5) * 3.8,
-        speedZ: -3.2 + (i % 4) * 1.4,
-        bobPhase: i * 0.85,
-      });
-    }
-  }
+  disposables.push(cloudMat);
 
   // 5c. Birds Flying Across the Sky (periodic valley-corridor flocks visible near driver & garage skyline)
   interface BirdMember {
@@ -1585,19 +1583,19 @@ export function buildHighlandsWorld(
         _moonDirNorm.y * 4100,
         focusZ + _moonDirNorm.z * 4100
       );
-      moonGroup.lookAt(focusX, 60, focusZ);
       moonDiscMat.opacity = moonOpacity;
-      moonInnerGlowMat.opacity = moonOpacity * 0.16;
-      moonOuterGlowMat.opacity = moonOpacity * 0.08;
+      moonInnerGlowMat.opacity = moonOpacity * 0.2;
+      moonOuterGlowMat.opacity = moonOpacity * 0.1;
     }
 
-    // Update Night Starfield
+    // Update Night Starfield (pinpoint GLSL circular stars with subtle twinkle)
     const starOpacity = options?.starOpacity ?? 0;
     starPoints.visible = starOpacity > 0.02;
     if (starPoints.visible) {
       starPoints.position.set(focusX, 0, focusZ);
-      starPoints.rotation.y = elapsedSec * 0.002;
-      starMat.opacity = starOpacity * 0.92;
+      starPoints.rotation.y = elapsedSec * 0.0018;
+      starMat.uniforms.uOpacity.value = starOpacity * 0.94;
+      starMat.uniforms.uTime.value = elapsedSec;
     }
 
     if (typeof options?.streetLightLevel === 'number') {

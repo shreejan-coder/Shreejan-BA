@@ -31,6 +31,8 @@ import {
   type FpsLimitOption,
   type GraphicsPresetId,
   type GraphicsSettings,
+  type QualityTier,
+  type ShadowQualityTier,
 } from '../game/graphicsSettings';
 import {
   cloneDefaultMobileControlsConfig,
@@ -67,6 +69,20 @@ const FPS_OPTIONS: { value: FpsLimitOption; label: string }[] = [
   { value: 90, label: '90' },
   { value: 120, label: '120' },
   { value: 'unlimited', label: 'Max' },
+];
+
+const SHADOW_OPTIONS: { value: ShadowQualityTier; label: string }[] = [
+  { value: 'contact', label: 'Contact' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'ultra', label: 'Ultra' },
+];
+
+const EFFECTS_OPTIONS: { value: QualityTier; label: string }[] = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
 ];
 
 type SettingsTabId = 'general' | 'graphics' | 'mobile';
@@ -532,7 +548,7 @@ export function SettingsModal({
 
           {activeTab === 'graphics' && (
             <div className="space-y-3">
-              {/* Quality Preset Strip: strictly Auto / Low / Medium / High / Ultra */}
+              {/* Quality Preset Strip: Auto / Low / Medium / High / Ultra / Cinematic */}
               <div className="rounded-md border border-stone-800 bg-stone-900/80 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
@@ -542,7 +558,7 @@ export function SettingsModal({
                     </span>
                   </div>
                 </div>
-                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                   {GRAPHICS_PRESETS_META.map((p) => {
                     const active = graphicsSettings.preset === p.id;
                     return (
@@ -570,7 +586,7 @@ export function SettingsModal({
                 )}
               </div>
 
-              {/* Essential Controls Only: Resolution Scale, FPS Limit, Auto Optimization, Show FPS */}
+              {/* Essential Controls Only: Resolution Scale, FPS Limit, Shadow Quality, Render Distance, Effects Quality, Auto Optimization, Show FPS */}
               <div className="rounded-md border border-stone-800 bg-stone-900/80 p-3 space-y-3">
                 <label className="flex items-center justify-between gap-3 text-xs text-stone-200">
                   <span className="font-medium">Resolution Scale</span>
@@ -587,6 +603,27 @@ export function SettingsModal({
                     />
                     <span className="font-mono-tabular w-10 text-right text-xs text-amber-300 font-semibold">
                       {Math.round(graphicsSettings.resolutionScale * 100)}%
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-center justify-between gap-3 text-xs text-stone-200">
+                  <span className="font-medium">Render Distance</span>
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="range"
+                      data-testid="gfx-render-distance"
+                      min={0.5}
+                      max={1.4}
+                      step={0.05}
+                      value={graphicsSettings.renderDistanceScale}
+                      onChange={(e) =>
+                        patchGraphics({ renderDistanceScale: parseFloat(e.target.value) })
+                      }
+                      className="w-36 sm:w-44 accent-amber-400 cursor-pointer"
+                    />
+                    <span className="font-mono-tabular w-10 text-right text-xs text-amber-300 font-semibold">
+                      {Math.round(graphicsSettings.renderDistanceScale * 100)}%
                     </span>
                   </div>
                 </label>
@@ -612,7 +649,70 @@ export function SettingsModal({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 border-t border-stone-800/80 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-medium text-stone-200">Shadow Quality</div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {SHADOW_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-testid={`gfx-shadow-${opt.value}`}
+                          onClick={() =>
+                            patchGraphics({
+                              shadowQuality: opt.value,
+                              shadowResolution:
+                                opt.value === 'ultra'
+                                  ? 2048
+                                  : opt.value === 'high'
+                                    ? 2048
+                                    : opt.value === 'medium'
+                                      ? 1024
+                                      : 512,
+                            })
+                          }
+                          className={`min-h-[32px] py-1 px-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                            graphicsSettings.shadowQuality === opt.value
+                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                              : 'border-stone-700 bg-stone-950/70 text-stone-300 hover:border-stone-500'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-medium text-stone-200">Effects Quality</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {EFFECTS_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-testid={`gfx-effects-${opt.value}`}
+                          onClick={() =>
+                            patchGraphics({
+                              particleQuality: opt.value,
+                              smokeQuality: opt.value,
+                              weatherQuality: opt.value,
+                              nitroEffectsQuality: opt.value,
+                            })
+                          }
+                          className={`min-h-[32px] py-1 px-1 rounded border text-[10px] font-semibold cursor-pointer ${
+                            graphicsSettings.particleQuality === opt.value
+                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                              : 'border-stone-700 bg-stone-950/70 text-stone-300 hover:border-stone-500'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 border-t border-stone-800/80 text-xs">
                   <label className="flex items-center gap-2 cursor-pointer text-stone-200">
                     <input
                       type="checkbox"

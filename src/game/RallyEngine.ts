@@ -222,7 +222,7 @@ interface RemoteVisualRacer {
   rig: RallyCarRig | null;
   nameSprite: THREE.Sprite | null;
   flameGroup: THREE.Group | null;
-  flameMat: THREE.MeshBasicMaterial | null;
+  flameMat: THREE.ShaderMaterial | null;
   renderedX: number;
   renderedY: number;
   renderedZ: number;
@@ -447,8 +447,9 @@ export class RallyEngine {
   private nitroPickupMat: THREE.MeshBasicMaterial | null = null;
   private nitroPickupRingMat: THREE.MeshBasicMaterial | null = null;
   private playerNitroFlames: THREE.Group | null = null;
+  private playerNitroLight: THREE.PointLight | null = null;
   private nitroFlameGeo: THREE.BufferGeometry | null = null;
-  private nitroFlameMat: THREE.MeshBasicMaterial | null = null;
+  private nitroFlameMat: THREE.ShaderMaterial | null = null;
 
   private gamepadConnected = false;
   private prevPadPause = false;
@@ -1138,20 +1139,38 @@ export class RallyEngine {
     rig.group.add(nameSprite);
 
     if (!this.nitroFlameGeo) {
-      this.nitroFlameGeo = new THREE.ConeGeometry(0.11, 0.72, 8);
-      this.nitroFlameGeo.rotateX(Math.PI / 2);
-      this.nitroFlameGeo.translate(0, 0, 0.36);
+      // Crossed vertical/horizontal ribbon quads for soft volumetric exhaust plume from any viewing angle
+      const g1 = new THREE.PlaneGeometry(0.32, 1.15);
+      g1.rotateX(Math.PI / 2);
+      g1.translate(0, 0, 0.56);
+      const g2 = new THREE.PlaneGeometry(0.32, 1.15);
+      g2.rotateX(Math.PI / 2);
+      g2.rotateZ(Math.PI / 2);
+      g2.translate(0, 0, 0.56);
+      const pos = new Float32Array([
+        ...(g1.attributes.position.array as Float32Array),
+        ...(g2.attributes.position.array as Float32Array),
+      ]);
+      const uv = new Float32Array([
+        ...(g1.attributes.uv.array as Float32Array),
+        ...(g2.attributes.uv.array as Float32Array),
+      ]);
+      const idx1 = Array.from(g1.index!.array);
+      const idx2 = Array.from(g2.index!.array).map((i) => i + 4);
+      this.nitroFlameGeo = new THREE.BufferGeometry();
+      this.nitroFlameGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      this.nitroFlameGeo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      this.nitroFlameGeo.setIndex([...idx1, ...idx2]);
+      g1.dispose();
+      g2.dispose();
     }
-    const flameMat = new THREE.MeshBasicMaterial({
-      color: 0x00d4ff,
-      transparent: true,
-      opacity: 0.9,
-    });
+    const flameMat = this.createNitroFlameShaderMaterial(0x00d4ff);
     const flameGroup = new THREE.Group();
     flameGroup.visible = false;
     for (const sideX of [-0.4, 0.4]) {
       const flame = new THREE.Mesh(this.nitroFlameGeo, flameMat);
       flame.position.set(sideX, 0.27, 1.72);
+      flame.renderOrder = 6;
       flameGroup.add(flame);
     }
     rig.bodyGroup.add(flameGroup);
@@ -1164,26 +1183,90 @@ export class RallyEngine {
     this.scene.add(rig.group);
   }
 
+  private createNitroFlameShaderMaterial(colorHex: number): THREE.ShaderMaterial {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(colorHex) },
+        uIntensity: { value: 1.0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uColor;
+        uniform float uIntensity;
+        varying vec2 vUv;
+        void main() {
+          // vUv.y = 0 at exhaust tip, 1 at tail tip; vUv.x = 0.5 center axis
+          float t = clamp(vUv.y, 0.0, 1.0);
+          float x = abs(vUv.x - 0.5) * 2.0;
+          float width = mix(0.42, 0.06, pow(t, 0.78));
+          float pulse = 0.86 + 0.14 * sin(uTime * 38.0 - t * 14.0);
+          float radial = exp(-pow(x / max(width * pulse, 0.04), 2.0) * 2.2);
+          float axial = smoothstep(0.0, 0.08, t) * pow(1.0 - t, 1.35);
+          // Shock diamonds along core axis
+          float diamonds = pow(max(0.0, sin(t * 22.0 - uTime * 32.0)), 3.0) * (1.0 - t) * 0.55;
+          float coreMask = exp(-pow(x / max(width * 0.42, 0.03), 2.0) * 2.5) * pow(1.0 - t, 1.9);
+          float alpha = clamp((radial * axial * 1.15 + coreMask * 0.9) * uIntensity, 0.0, 1.0);
+          vec3 coreCol = vec3(0.92, 0.98, 1.0);
+          vec3 col = mix(uColor, coreCol, clamp(coreMask * 0.95 + diamonds * 0.5, 0.0, 1.0));
+          gl_FragColor = vec4(col * (1.25 + diamonds * 0.8), alpha);
+        }
+      `,
+    });
+  }
+
   private attachNitroFlamesToRig(rig: RallyCarRig): void {
     if (!this.nitroFlameGeo) {
-      this.nitroFlameGeo = new THREE.ConeGeometry(0.11, 0.72, 8);
-      this.nitroFlameGeo.rotateX(Math.PI / 2);
-      this.nitroFlameGeo.translate(0, 0, 0.36);
+      const g1 = new THREE.PlaneGeometry(0.32, 1.15);
+      g1.rotateX(Math.PI / 2);
+      g1.translate(0, 0, 0.56);
+      const g2 = new THREE.PlaneGeometry(0.32, 1.15);
+      g2.rotateX(Math.PI / 2);
+      g2.rotateZ(Math.PI / 2);
+      g2.translate(0, 0, 0.56);
+      const pos = new Float32Array([
+        ...(g1.attributes.position.array as Float32Array),
+        ...(g2.attributes.position.array as Float32Array),
+      ]);
+      const uv = new Float32Array([
+        ...(g1.attributes.uv.array as Float32Array),
+        ...(g2.attributes.uv.array as Float32Array),
+      ]);
+      const idx1 = Array.from(g1.index!.array);
+      const idx2 = Array.from(g2.index!.array).map((i) => i + 4);
+      this.nitroFlameGeo = new THREE.BufferGeometry();
+      this.nitroFlameGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      this.nitroFlameGeo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      this.nitroFlameGeo.setIndex([...idx1, ...idx2]);
+      g1.dispose();
+      g2.dispose();
     }
     if (!this.nitroFlameMat) {
-      this.nitroFlameMat = new THREE.MeshBasicMaterial({
-        color: 0x00d4ff,
-        transparent: true,
-        opacity: 0.9,
-      });
+      this.nitroFlameMat = this.createNitroFlameShaderMaterial(0x00d4ff);
     }
     const flamesGroup = new THREE.Group();
     flamesGroup.visible = false;
     for (const sideX of [-0.4, 0.4]) {
       const flame = new THREE.Mesh(this.nitroFlameGeo, this.nitroFlameMat);
       flame.position.set(sideX, 0.27, 1.72);
+      flame.renderOrder = 6;
       flamesGroup.add(flame);
     }
+    const nitroLight = new THREE.PointLight(0x38bdf8, 0, 5.5, 2.0);
+    nitroLight.position.set(0, 0.36, 2.35);
+    flamesGroup.add(nitroLight);
+    this.playerNitroLight = nitroLight;
     rig.bodyGroup.add(flamesGroup);
     this.playerNitroFlames = flamesGroup;
   }
@@ -1674,7 +1757,12 @@ export class RallyEngine {
           : weather === 'mist' || weather === 'snow'
             ? 0.22
             : Math.min(1.0, 0.35 + preset.sunHaloOpacity * 0.7),
-      cloudOpacity: weather === 'clear' ? 0.46 : 0.72,
+      cloudOpacity:
+        weather === 'clear'
+          ? preset.activePhaseId === 'night'
+            ? 0.22
+            : 0.92
+          : 0.84,
     };
   }
 
@@ -3468,11 +3556,23 @@ export class RallyEngine {
       const firing = this.screen === 'playing' && this.car.nitroActive;
       this.playerNitroFlames.visible = firing;
       if (firing) {
-        this.nitroFlameMat.color.setHex(NITRO_TIERS[this.car.nitroStage].colorHex);
-        const flicker = 0.85 + Math.random() * 0.45 + (this.car.nitroStage - 1) * 0.25;
+        const tierColor = NITRO_TIERS[this.car.nitroStage].colorHex;
+        this.nitroFlameMat.uniforms.uColor.value.setHex(tierColor);
+        this.nitroFlameMat.uniforms.uTime.value = (performance.now() * 0.001) % 1000;
+        const flicker = 0.88 + Math.random() * 0.42 + (this.car.nitroStage - 1) * 0.28;
+        this.nitroFlameMat.uniforms.uIntensity.value = 0.92 + (this.car.nitroStage - 1) * 0.14;
         for (const child of this.playerNitroFlames.children) {
-          child.scale.set(1, 1, flicker);
+          if (child instanceof THREE.Mesh) {
+            child.scale.set(1 + (this.car.nitroStage - 1) * 0.16, 1 + (this.car.nitroStage - 1) * 0.16, flicker);
+          }
         }
+        if (this.playerNitroLight) {
+          const allowLight = !this.isSoftwareGl && this.graphicsSettings.nitroEffectsQuality !== 'low';
+          this.playerNitroLight.color.setHex(tierColor);
+          this.playerNitroLight.intensity = allowLight ? (2.2 + Math.random() * 0.9 + (this.car.nitroStage - 1) * 0.8) : 0;
+        }
+      } else if (this.playerNitroLight) {
+        this.playerNitroLight.intensity = 0;
       }
     }
     if (this.screen === 'title') {
@@ -3543,10 +3643,13 @@ export class RallyEngine {
         const firing = Boolean(latest?.nitroActive && entry.state.connected);
         entry.flameGroup.visible = firing;
         if (firing && latest) {
-          entry.flameMat.color.setHex(NITRO_TIERS[latest.nitroStage].colorHex);
-          const flicker = 0.85 + Math.random() * 0.45 + (latest.nitroStage - 1) * 0.25;
+          entry.flameMat.uniforms.uColor.value.setHex(NITRO_TIERS[latest.nitroStage].colorHex);
+          entry.flameMat.uniforms.uTime.value = (performance.now() * 0.001) % 1000;
+          const flicker = 0.88 + Math.random() * 0.42 + (latest.nitroStage - 1) * 0.28;
           for (const child of entry.flameGroup.children) {
-            child.scale.set(1, 1, flicker);
+            if (child instanceof THREE.Mesh) {
+              child.scale.set(1, 1, flicker);
+            }
           }
         }
       }

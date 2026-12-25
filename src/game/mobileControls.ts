@@ -250,6 +250,6 @@ export function preloadMobileControlAssets(): void {
   if (typeof Image === 'undefined') return;
   for (const id of MOBILE_BUTTON_IDS) {
     const img = new Image();
-    img.src = MOBILE_CONTROL_ASSETS[id].src;
+    img.src = `${MOBILE_CONTROL_ASSETS[id].src}?v=2`;
   }
 }

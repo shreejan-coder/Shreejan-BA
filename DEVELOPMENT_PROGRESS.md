@@ -75,3 +75,25 @@ Last updated: 2026-12-25
   - `npx --yes tsx --test src/game/*.test.ts`: **97 / 97 PASS** (including `timeCycle.test.ts` 3/3 after lighting polish).
   - Playwright captures verified with 0 console/page errors across `.playwright-cli/desktop_afternoon_v2.png`, `.playwright-cli/mobile_morning_v2.png`, and `.playwright-cli/desktop_golden_hour_v2.png` (plus earlier Graphics Settings and 8/8 touch icon checks).
   - **Note**: Physical iPhone Safari touch/selection behavior could not be tested directly in the headless Linux container environment.
+
+## Last Turn — Anime Sky, Real Circular Moon, Pinpoint Stars, Shader Nitro & Cinematic Preset
+- **Status**: **COMPLETE & VERIFIED**
+- **Mobile Controls & iPhone Safari Protection** (`src/components/TouchControlsOverlay.tsx`, `src/game/mobileControls.ts`, `src/index.css`, `src/App.tsx`):
+  - Verified strictly one `TouchControlsOverlay` renders with all 8 extracted matte dark-grey PNG buttons (`public/assets/controls/*.png`) and added `?v=2` cache-busting so mobile browsers drop old cached buttons immediately.
+  - Hardened CSS selectors across `.gameplay-container`, `canvas`, `.mobile-controls`, `.mobile-controls *`, `.game-hud`, and `.game-hud *`, explicitly exempting editable inputs (`input`, `textarea`, `select`, `[contenteditable="true"]`), and added gameplay-only `selectstart`, `contextmenu`, `dragstart`, and iOS Safari `gesturestart`/`gesturechange`/`gestureend` guards in `App.tsx`.
+- **Anime Sky, Cumulus Clouds, Real Moon & Pinpoint Stars** (`public/assets/moon.png`, `src/game/skyShader.ts`, `src/game/worldBuilder.ts`, `src/game/timeCycle.ts`, `src/game/RallyEngine.ts`):
+  - Rebuilt `skyShader.ts` with domain-warped 4-octave FBM towering cumulus banks, stepped sunlit white crests and cool blue/lavender shadows, smaller distant cloud puffs, and delicate high-altitude cirrus streaks; hid the legacy 3D sphere cloud blobs completely.
+  - Extracted the user's real full-moon photo onto a clean transparent circular 512×512 PNG (`public/assets/moon.png`) and replaced the oval disc mesh with a camera-facing `THREE.Sprite` + soft radial glow halos (100% circular from any viewing angle).
+  - Replaced the giant 28m square `PointsMaterial` stars with a 780-star GLSL circular twinkling pinpoint starfield (`gl_PointCoord` radial falloff, varied sizes, subtle warm/cool tints).
+  - Tuned clear-day `cloudOpacity` to `0.92` and clear-night to `0.22` so daytime clouds pop and night stars/moon stay crisp.
+- **Layered Additive Nitro Exhaust Plumes** (`src/game/RallyEngine.ts`):
+  - Replaced static blue `ConeGeometry` cones with crossed volumetric-style GLSL shader plumes (white-hot inner core, stage-tinted plasma sheath, pulsing shock diamonds, additive soft edges) plus a dynamic rear exhaust bounce `PointLight` on the player car (skipped on software GL / low effects tier) and synchronized remote multiplayer flames.
+- **Simplified Graphics Settings with Cinematic Preset** (`src/game/graphicsSettings.ts`, `src/components/SettingsModal.tsx`, `src/game/graphicsSettings.test.ts`):
+  - Added `Cinematic` preset alongside `Auto / Low / Medium / High / Ultra` with `Resolution Scale`, `Render Distance`, `FPS Limit`, `Shadow Quality`, `Effects Quality`, `Auto Optimization`, and `Show FPS` (zero Bloom toggle).
+- **Verification**:
+  - `npx --yes tsx --test src/game/*.test.ts`: **97 / 97 PASS**.
+  - `compile_applet` (`vite build`) & `lint_applet` (`tsc --noEmit`): **PASS** (0 errors).
+  - Playwright captures verified with 0 console/page errors: `.playwright-cli/anime_afternoon.png`, `.playwright-cli/anime_night_moon.png`, `.playwright-cli/anime_golden_hour.png`, `.playwright-cli/settings_cinematic.png` (`HAS_BLOOM_TEXT: false`), and `.playwright-cli/mobile_controls_v2.png` (8/8 `?v=2` buttons loaded, no duplicate overlays).
+- **Remaining / Untested Scope**:
+  - Physical iPhone Safari/Chrome & Android Chrome long-press/pinch testing, dedicated GPU FPS profiling, live Firebase multiplayer sync verification, and additional high-cost rock displacement mapping were not executed inside this container environment.
+

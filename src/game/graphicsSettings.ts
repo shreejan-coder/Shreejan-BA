@@ -4,6 +4,7 @@ export type GraphicsPresetId =
   | 'medium'
   | 'high'
   | 'ultra'
+  | 'cinematic'
   | 'custom';
 
 export type CoreGraphicsPresetId = Exclude<GraphicsPresetId, 'auto' | 'custom'>;
@@ -63,6 +64,7 @@ export const GRAPHICS_PRESETS_META: GraphicsPresetMeta[] = [
   { id: 'medium', label: 'Medium', shortDesc: 'Balanced visual quality & smooth speed' },
   { id: 'high', label: 'High', shortDesc: 'Lush foliage, crisp shadows & reflections' },
   { id: 'ultra', label: 'Ultra', shortDesc: 'Maximum detail, shadows & draw distance' },
+  { id: 'cinematic', label: 'Cinematic', shortDesc: 'Peak anime grading, ultra shadows & full effects' },
 ];
 
 export const GRAPHICS_PRESET_CONFIGS: Record<
@@ -177,6 +179,35 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     particleQuality: 'high',
     smokeQuality: 'high',
     tireMarkLimit: 420,
+    weatherQuality: 'high',
+    nitroEffectsQuality: 'high',
+    antialias: true,
+    colorGrading: true,
+    vignette: true,
+    motionBlur: true,
+    showPerfOverlay: false,
+  },
+  cinematic: {
+    preset: 'cinematic',
+    resolutionScale: 1.15,
+    maxDpr: 2.0,
+    fpsLimit: 'unlimited',
+    autoOptimize: false,
+    batterySaver: false,
+    textureQuality: 'high',
+    treeQuality: 'high',
+    grassDensity: 1.0,
+    renderDistanceScale: 1.4,
+    shadowQuality: 'ultra',
+    shadowResolution: 4096,
+    shadowDistance: 52,
+    fogQuality: 'high',
+    vehicleMaterialQuality: 'clearcoat',
+    reflectionQuality: 'high',
+    waterReflectionQuality: 'high',
+    particleQuality: 'high',
+    smokeQuality: 'high',
+    tireMarkLimit: 480,
     weatherQuality: 'high',
     nitroEffectsQuality: 'high',
     antialias: true,
@@ -332,13 +363,16 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
     ? (raw.fpsLimit as FpsLimitOption)
     : fallback.fpsLimit;
   const rawPreset = String(raw.preset ?? '');
-  const migratedPreset: string =
-    rawPreset === 'ultra_low'
-      ? 'low'
-      : rawPreset === 'cinematic'
-        ? 'ultra'
-        : rawPreset;
-  const validPreset: GraphicsPresetId[] = ['auto', 'low', 'medium', 'high', 'ultra', 'custom'];
+  const migratedPreset: string = rawPreset === 'ultra_low' ? 'low' : rawPreset;
+  const validPreset: GraphicsPresetId[] = [
+    'auto',
+    'low',
+    'medium',
+    'high',
+    'ultra',
+    'cinematic',
+    'custom',
+  ];
   const preset = validPreset.includes(migratedPreset as GraphicsPresetId)
     ? (migratedPreset as GraphicsPresetId)
     : fallback.preset;
@@ -405,17 +439,13 @@ export function loadGraphicsSettings(report?: HardwareCapabilityReport): Graphic
     if (!raw) return defaultPreset;
     const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
     const rawPreset = String(parsed.preset ?? '');
-    const migrated =
-      rawPreset === 'ultra_low'
-        ? 'low'
-        : rawPreset === 'cinematic'
-          ? 'ultra'
-          : rawPreset;
+    const migrated = rawPreset === 'ultra_low' ? 'low' : rawPreset;
     const baseFallback =
       migrated === 'low' ||
       migrated === 'medium' ||
       migrated === 'high' ||
-      migrated === 'ultra'
+      migrated === 'ultra' ||
+      migrated === 'cinematic'
         ? getPresetSettings(migrated)
         : defaultPreset;
     return clampGraphicsSettings(parsed, baseFallback);
