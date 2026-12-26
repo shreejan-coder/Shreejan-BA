@@ -51,6 +51,13 @@ import {
 import type { ProceduralTextureSet } from './textures';
 import { getAllSegments, getSegmentData } from './tracks';
 import { computeGroundedTreePlacement } from './treeGrounding';
+import {
+  BUSH_TO_TREE_MIN_DIST,
+  TREE_CANOPY_GAP,
+  TreeSpacingGrid,
+  computeTreeFootprintRadius,
+  type TreeFootprint,
+} from './treeSpacing';
 import { RALLY_TUNING } from './tuning';
 import { getSakuraInfluenceAt } from './foliageParticles';
 import type { VegetationCatalogData, VegetationVariant } from './vegetationModels';
@@ -189,6 +196,7 @@ export class ChunkManager {
   public readonly root = new THREE.Group();
   private chunkSize = RALLY_TUNING.chunkSize;
   private chunks = new Map<string, StreamedChunk>();
+  private chunkTreeFootprints = new Map<string, TreeFootprint[]>();
   private roadByChunk = new Map<string, ChunkRoadSlice[]>();
   private utilityRuns: UtilityPoleNode[][] = [];
   private streetLamps: StreetLampNode[] = [];
@@ -601,6 +609,7 @@ export class ChunkManager {
       chunk.disposables.forEach((d) => d.dispose());
     }
     this.chunks.clear();
+    this.chunkTreeFootprints.clear();
   }
 
   public update(
@@ -662,6 +671,7 @@ export class ChunkManager {
         this.root.remove(chunk.group);
         chunk.disposables.forEach((d) => d.dispose());
         this.chunks.delete(key);
+        this.chunkTreeFootprints.delete(key);
       }
     }
 
@@ -1414,6 +1424,79 @@ export class ChunkManager {
         return false;
       };
 
+      const treeGrid = new TreeSpacingGrid(16);
+      const chunkAcceptedTrees: TreeFootprint[] = [];
+      const padBound = 24;
+
+      // Seed loaded neighboring chunks so trees never overlap across chunk seams
+      for (let ndx = -1; ndx <= 1; ndx++) {
+        for (let ndz = -1; ndz <= 1; ndz++) {
+          if (ndx === 0 && ndz === 0) continue;
+          const neighborTrees = this.chunkTreeFootprints.get(`${cx + ndx},${cz + ndz}`);
+          if (!neighborTrees) continue;
+          for (let i = 0; i < neighborTrees.length; i++) {
+            const nt = neighborTrees[i];
+            if (
+              nt.x >= minX - padBound &&
+              nt.x <= maxX + padBound &&
+              nt.z >= minZ - padBound &&
+              nt.z <= maxZ + padBound
+            ) {
+              treeGrid.add(nt.x, nt.z, nt.radius);
+            }
+          }
+        }
+      }
+
+      // Reserve Chautara platform trees and the signature Ridge Hairpin sakura landmark
+      const layoutPlacements = ensureBuildingLayout(sampleNaturalTerrainHeightAt);
+      for (let i = 0; i < layoutPlacements.length; i++) {
+        const b = layoutPlacements[i];
+        if (b.kind !== 'chautara') continue;
+        if (
+          b.x >= minX - padBound &&
+          b.x <= maxX + padBound &&
+          b.z >= minZ - padBound &&
+          b.z <= maxZ + padBound
+        ) {
+          const chVar =
+            this.vegData && this.vegData.greenTrees.length > 0
+              ? this.vegData.greenTrees[i % this.vegData.greenTrees.length]
+              : undefined;
+          const chRad = computeTreeFootprintRadius('glb_green', 1.08, chVar?.radius);
+          treeGrid.add(b.x, b.z, chRad);
+        }
+      }
+      if (
+        -1020 >= minX - padBound &&
+        -1020 <= maxX + padBound &&
+        876 >= minZ - padBound &&
+        876 <= maxZ + padBound
+      ) {
+        const hpVar =
+          this.vegData && this.vegData.sakuraTrees.length > 0
+            ? this.vegData.sakuraTrees[2 % this.vegData.sakuraTrees.length]
+            : undefined;
+        const hpRad = computeTreeFootprintRadius('glb_sakura', 1.38, hpVar?.radius);
+        treeGrid.add(-1020, 876, hpRad);
+      }
+
+      const tryReserveTree = (x: number, z: number, radius: number): boolean => {
+        if (!treeGrid.canPlace(x, z, radius, TREE_CANOPY_GAP)) return false;
+        const fp = treeGrid.add(x, z, radius);
+        chunkAcceptedTrees.push(fp);
+        return true;
+      };
+
+      const getGreenVariantRadius = (variantIdx: number): number | undefined => {
+        if (!this.vegData || this.vegData.greenTrees.length === 0) return undefined;
+        return this.vegData.greenTrees[variantIdx % this.vegData.greenTrees.length].radius;
+      };
+      const getSakuraVariantRadius = (variantIdx: number): number | undefined => {
+        if (!this.vegData || this.vegData.sakuraTrees.length === 0) return undefined;
+        return this.vegData.sakuraTrees[variantIdx % this.vegData.sakuraTrees.length].radius;
+      };
+
       for (let cIdx = 0; cIdx < clusterCenters; cIdx++) {
         const h1 = Math.abs(Math.sin((cx * 73 + cz * 37 + cIdx * 19) * 12.9898) * 43758.5) % 1;
         const h2 = Math.abs(Math.sin((cx * 41 + cz * 97 + cIdx * 53) * 78.233) * 19341.7) % 1;
@@ -1424,7 +1507,7 @@ export class ChunkManager {
         const members = reg.mustang > 0.55 ? 2 : reg.rain > 0.4 ? 5 : 4;
         for (let m = 0; m < members; m++) {
           const ang = cIdx * 2.1 + m * 1.65;
-          const rad = m === 0 ? 0 : 4.6 + (m % 3) * 3.8;
+          const rad = m === 0 ? 0 : 10.2 + (m % 3) * 4.8;
           const wx = anchorX + Math.cos(ang) * rad;
           const wz = anchorZ + Math.sin(ang) * rad;
           if (wx < minX + 5 || wx >= maxX - 5 || wz < minZ + 5 || wz >= maxZ - 5) continue;
@@ -1494,11 +1577,18 @@ export class ChunkManager {
             }
           } else if (nearRoadDist > 34) {
             // Far from roads (34m - 92m): ultra-lightweight low-poly trees grounded firmly into hillside
+            const isFarPine = !(sakuraInf > 0.45 && kindRoll < 6) && kindRoll < 4;
+            const farScale = treeScale * 1.02;
+            const farRad = computeTreeFootprintRadius(
+              isFarPine ? 'far_pine' : 'far_broad',
+              farScale
+            );
+            if (!tryReserveTree(wx, wz, farRad)) continue;
             const farEntry: TreePt = {
               x: wx,
               y: embeddedY,
               z: wz,
-              s: treeScale * 1.02,
+              s: farScale,
               trunkScaleY: grounded.trunkScaleY,
               ry,
               color:
@@ -1516,11 +1606,18 @@ export class ChunkManager {
               farBroadPts.push(farEntry);
             }
           } else if (sakuraInf > 0.3 && (kindRoll < 7 || sakuraInf > 0.62)) {
+            const blScale = treeScale * 1.02;
+            const blRad = computeTreeFootprintRadius(
+              'glb_sakura',
+              blScale,
+              getSakuraVariantRadius(variantIdx)
+            );
+            if (!tryReserveTree(wx, wz, blRad)) continue;
             blossomPts.push({
               x: wx,
               y: embeddedY,
               z: wz,
-              s: treeScale * 1.02,
+              s: blScale,
               trunkScaleY: grounded.trunkScaleY,
               ry,
               color: 0xffffff,
@@ -1528,12 +1625,19 @@ export class ChunkManager {
             });
           } else {
             // Close to roads (<=34m): detailed imported GLB anime green trees (shadows only <=22m)
+            const gScale = reg.rain > 0.45 && kindRoll < 4 ? treeScale * 1.12 : treeScale;
+            const gRad = computeTreeFootprintRadius(
+              'glb_green',
+              gScale,
+              getGreenVariantRadius(variantIdx)
+            );
+            if (!tryReserveTree(wx, wz, gRad)) continue;
             const shadePool = reg.rain > 0.45 ? forestShades : leafShades;
             const entry: TreePt = {
               x: wx,
               y: embeddedY,
               z: wz,
-              s: reg.rain > 0.45 && kindRoll < 4 ? treeScale * 1.12 : treeScale,
+              s: gScale,
               trunkScaleY: grounded.trunkScaleY,
               ry,
               color: shadePool[(cIdx + m) % shadePool.length],
@@ -1550,7 +1654,11 @@ export class ChunkManager {
             const bx = wx + Math.cos(bAng) * bRad;
             const bz = wz + Math.sin(bAng) * bRad;
             if (bx >= minX + 2 && bx < maxX - 2 && bz >= minZ + 2 && bz < maxZ - 2) {
-              if (getNearestRoadDistance(bx, bz, 32) >= 9.2 && !isRoadsideFoliageBlocked(bx, bz)) {
+              if (
+                getNearestRoadDistance(bx, bz, 32) >= 9.2 &&
+                !isRoadsideFoliageBlocked(bx, bz) &&
+                treeGrid.clearsTreeTrunks(bx, bz, BUSH_TO_TREE_MIN_DIST)
+              ) {
                 const by = Math.min(
                   sampleLocalChunkHeight(bx, bz),
                   sampleLocalChunkHeight(bx + 0.75, bz),
@@ -1709,18 +1817,32 @@ export class ChunkManager {
                     sampleLocalChunkHeight(tx - rFoot * 0.72, tz - rFoot * 0.72)
                   );
                   const sakuraRoad = getSakuraInfluenceAt(tx, tz);
-                  const tEntry: TreePt = {
-                    x: tx,
-                    y: minRoadTreeY - 0.34,
-                    z: tz,
-                    s: tScale,
-                    trunkScaleY: 1,
-                    ry: slice.index * 1.43 + side * 0.7,
-                    color: sakuraRoad > 0.35 ? 0xffffff : leafShades[(slice.index + (side > 0 ? 1 : 0)) % leafShades.length],
-                    variantIdx: Math.abs(slice.index * 5 + side),
-                  };
-                  if (sakuraRoad > 0.35) blossomPts.push(tEntry);
-                  else broadShadowPts.push(tEntry);
+                  const rVariantIdx = Math.abs(slice.index * 5 + side);
+                  const rKind = sakuraRoad > 0.35 ? 'glb_sakura' : 'glb_green';
+                  const rRad = computeTreeFootprintRadius(
+                    rKind,
+                    tScale,
+                    rKind === 'glb_sakura'
+                      ? getSakuraVariantRadius(rVariantIdx)
+                      : getGreenVariantRadius(rVariantIdx)
+                  );
+                  if (tryReserveTree(tx, tz, rRad)) {
+                    const tEntry: TreePt = {
+                      x: tx,
+                      y: minRoadTreeY - 0.34,
+                      z: tz,
+                      s: tScale,
+                      trunkScaleY: 1,
+                      ry: slice.index * 1.43 + side * 0.7,
+                      color:
+                        sakuraRoad > 0.35
+                          ? 0xffffff
+                          : leafShades[(slice.index + (side > 0 ? 1 : 0)) % leafShades.length],
+                      variantIdx: rVariantIdx,
+                    };
+                    if (sakuraRoad > 0.35) blossomPts.push(tEntry);
+                    else broadShadowPts.push(tEntry);
+                  }
                 }
               }
             }
@@ -1737,7 +1859,8 @@ export class ChunkManager {
                   bx < maxX - 2 &&
                   bz >= minZ + 2 &&
                   bz < maxZ - 2 &&
-                  !isRoadsideFoliageBlocked(bx, bz)
+                  !isRoadsideFoliageBlocked(bx, bz) &&
+                  treeGrid.clearsTreeTrunks(bx, bz, BUSH_TO_TREE_MIN_DIST)
                 ) {
                   const by = sampleLocalChunkHeight(bx, bz);
                   if (by >= samp.point.y - 2.6) {
@@ -1782,6 +1905,8 @@ export class ChunkManager {
           }
         }
       }
+
+      this.chunkTreeFootprints.set(`${cx},${cz}`, chunkAcceptedTrees);
 
       const castOrganicShadow = !this.isSoftwareGl && !this.isMobilePerf;
       const col = new THREE.Color();
