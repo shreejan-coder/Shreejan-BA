@@ -39,7 +39,10 @@ import {
   SURFACE_BLEND_SPAN_M,
   SURFACE_BLEND_STEPS,
 } from './surfaceBlend';
-import { buildHimalayanMountainRanges } from './himalayanMountains';
+import {
+  buildInstancedMountainRanges,
+  type LoadedMountainAsset,
+} from './mountainModels';
 import { createAtmosphericSkyMaterial, type SkyShaderUniforms } from './skyShader';
 import type { CareerState, EventId, TrackData, TrackSample } from './types';
 
@@ -62,7 +65,7 @@ export interface SkyAnimationOptions {
   skyHorizonColor?: THREE.Color;
   sunGlow?: number;
   cloudOpacity?: number;
-  cloudDetail?: number;
+  cloudQuality?: number;
 }
 
 export interface BuiltWorld {
@@ -71,6 +74,7 @@ export interface BuiltWorld {
   terrainColliderHeightAt: (x: number, z: number) => number;
   setActiveStageGates: (eventId: EventId | null) => void;
   setRoadWeatherVisuals: (weather: 'clear' | 'rain' | 'mist' | 'snow') => void;
+  setImportedMountainAsset: (asset: LoadedMountainAsset) => void;
   updateAnimatedProps: (
     elapsedSec: number,
     focusX?: number,
@@ -934,15 +938,32 @@ export function buildHighlandsWorld(
     root.add(hvLines);
   }
 
-  // 5. Layered Procedural Himalayan Mountain Ranges (inner foothills, mid hazy ridges, snow-covered massifs)
-  {
-    const mountains = buildHimalayanMountainRanges(isSoftwareGl || isMobilePerf);
-    disposables.push(...mountains.disposables);
-    root.add(mountains.group);
-  }
+  // 5. Background Himalayan Mountain Ranges — exclusively from `/models/mountain.glb` (zero procedural fallbacks)
+  let importedMountains: {
+    group: THREE.Group;
+    asset: LoadedMountainAsset;
+    dispose: () => void;
+  } | null = null;
 
-  // 5b. Cinematic 3-Stop Atmospheric GLSL Sky Dome, Sun Disc & Halo, and Stylized Drifting 3D Clouds
-  const skyDomeGeo = new THREE.SphereGeometry(5200, 32, 20);
+  const setImportedMountainAsset = (asset: LoadedMountainAsset) => {
+    if (importedMountains) {
+      root.remove(importedMountains.group);
+      importedMountains.dispose();
+    }
+    const built = buildInstancedMountainRanges(
+      asset,
+      isSoftwareGl || isMobilePerf
+    );
+    importedMountains = {
+      group: built.group,
+      asset,
+      dispose: built.dispose,
+    };
+    root.add(built.group);
+  };
+
+  // 5b. Cinematic 3-Stop Atmospheric GLSL Sky Dome (radius 7800 cleanly wraps distant Himalayan GLB peaks)
+  const skyDomeGeo = new THREE.SphereGeometry(7800, 36, 24);
   const skyDomeMat = createAtmosphericSkyMaterial(textures.skyCloudLayer);
   const skyUniforms = skyDomeMat.uniforms as SkyShaderUniforms;
   disposables.push(skyDomeGeo, skyDomeMat);
@@ -952,11 +973,11 @@ export function buildHighlandsWorld(
   skyDome.renderOrder = -10;
   root.add(skyDome);
 
-  // Visible cinematic sun disc & soft outer atmospheric glow anchored to sky dome
+  // Visible cinematic sun disc & soft outer atmospheric glow anchored to sky dome (matched angular size at r=6800)
   const sunGroup = new THREE.Group();
   sunGroup.name = 'Dynamic_SunGroup';
   sunGroup.userData.exportExclude = true;
-  const sunCoreGeo = new THREE.CircleGeometry(145, 24);
+  const sunCoreGeo = new THREE.CircleGeometry(228, 24);
   const sunCoreMat = new THREE.MeshBasicMaterial({
     color: 0xfff3d1,
     transparent: true,
@@ -967,19 +988,22 @@ export function buildHighlandsWorld(
   const sunCoreMesh = new THREE.Mesh(sunCoreGeo, sunCoreMat);
   sunGroup.add(sunCoreMesh);
 
-  const sunHaloGeo = new THREE.CircleGeometry(420, 24);
-  const sunHaloMat = new THREE.MeshBasicMaterial({
+  const sunHaloMat = new THREE.SpriteMaterial({
+    map: textures.streetLightPool,
     color: 0xffd194,
     transparent: true,
     opacity: 0.34,
+    blending: THREE.AdditiveBlending,
     fog: false,
     depthWrite: false,
   });
-  const sunHaloMesh = new THREE.Mesh(sunHaloGeo, sunHaloMat);
-  sunHaloMesh.position.z = -12;
-  sunGroup.add(sunHaloMesh);
+  const sunHaloSprite = new THREE.Sprite(sunHaloMat);
+  sunHaloSprite.scale.set(1750, 1750, 1);
+  sunHaloSprite.renderOrder = -9;
+  sunGroup.add(sunHaloSprite);
+  sunCoreMesh.renderOrder = -8;
   sunGroup.renderOrder = -9;
-  disposables.push(sunCoreGeo, sunCoreMat, sunHaloGeo, sunHaloMat);
+  disposables.push(sunCoreGeo, sunCoreMat, sunHaloMat);
   root.add(sunGroup);
 
   // Real photographic circular Full Moon Sprite (always camera-facing -> zero oval stretching) + soft glow halos
@@ -1002,7 +1026,7 @@ export function buildHighlandsWorld(
     depthWrite: false,
   });
   const moonDiscSprite = new THREE.Sprite(moonDiscMat);
-  moonDiscSprite.scale.set(420, 420, 1);
+  moonDiscSprite.scale.set(675, 675, 1);
   moonDiscSprite.renderOrder = -7;
   moonGroup.add(moonDiscSprite);
 
@@ -1016,7 +1040,7 @@ export function buildHighlandsWorld(
     depthWrite: false,
   });
   const moonInnerGlow = new THREE.Sprite(moonInnerGlowMat);
-  moonInnerGlow.scale.set(760, 760, 1);
+  moonInnerGlow.scale.set(1220, 1220, 1);
   moonInnerGlow.renderOrder = -8;
   moonGroup.add(moonInnerGlow);
 
@@ -1030,7 +1054,7 @@ export function buildHighlandsWorld(
     depthWrite: false,
   });
   const moonOuterGlow = new THREE.Sprite(moonOuterGlowMat);
-  moonOuterGlow.scale.set(1320, 1320, 1);
+  moonOuterGlow.scale.set(2120, 2120, 1);
   moonOuterGlow.renderOrder = -9;
   moonGroup.add(moonOuterGlow);
   moonGroup.visible = false;
@@ -1047,7 +1071,7 @@ export function buildHighlandsWorld(
   for (let i = 0; i < starCount; i++) {
     const theta = ((i * 2.399963) % (Math.PI * 2));
     const u = 0.06 + ((i * 0.6180339) % 0.90);
-    const r = 4560;
+    const r = 7100;
     const horiz = Math.sqrt(Math.max(0, 1 - u * u)) * r;
     starPos[i * 3] = Math.cos(theta) * horiz;
     starPos[i * 3 + 1] = u * r;
@@ -1391,9 +1415,9 @@ export function buildHighlandsWorld(
     focusZ = 0,
     options?: SkyAnimationOptions
   ) => {
-    // Move atmospheric sky dome & animate stylized shader clouds + wind sway
+    // Move atmospheric sky dome & animate monotonic wind-driven clouds (zero wrap pop!)
     skyDome.position.set(focusX, 0, focusZ);
-    skyUniforms.uCloudOffset.value = (elapsedSec * 0.0085) % 1;
+    skyUniforms.uCloudTime.value = elapsedSec;
     if (options?.skyTopColor) {
       skyUniforms.uTopColor.value.copy(options.skyTopColor);
     }
@@ -1417,8 +1441,21 @@ export function buildHighlandsWorld(
     if (typeof options?.cloudOpacity === 'number') {
       skyUniforms.uCloudOpacity.value = options.cloudOpacity;
     }
-    if (typeof options?.cloudDetail === 'number') {
-      skyUniforms.uCloudDetail.value = options.cloudDetail;
+    if (typeof options?.cloudQuality === 'number') {
+      skyUniforms.uCloudQuality.value = options.cloudQuality;
+    }
+    // Sync imported Himalayan GLB mountain atmospheric haze to active TOD horizon & sun direction
+    if (importedMountains) {
+      const mU = importedMountains.asset.uniforms;
+      if (options?.skyHorizonColor) {
+        mU.uHazeColor.value.copy(options.skyHorizonColor);
+      } else if (options?.skyTintColor) {
+        mU.uHazeColor.value.copy(options.skyTintColor);
+      }
+      if (options?.sunCoreColor) {
+        mU.uAmbientTint.value.copy(options.sunCoreColor);
+      }
+      mU.uHazeStrength.value = (options?.starOpacity ?? 0) > 0.5 ? 0.46 : 0.36;
     }
     chunkManager.setWindTime(elapsedSec);
 
@@ -1434,14 +1471,17 @@ export function buildHighlandsWorld(
       skyUniforms.uSunDir.value.copy(_sunDirNorm);
       riverUniforms.uSunDir.value.copy(_sunDirNorm);
       chunkManager.setSunDirection(_sunDirNorm);
+      if (importedMountains) {
+        importedMountains.asset.uniforms.uSunDir.value.copy(_sunDirNorm);
+      }
     }
     const sunOpacity = options?.sunOpacity ?? 1;
     sunGroup.visible = sunOpacity > 0.02;
     if (sunGroup.visible) {
       sunGroup.position.set(
-        focusX + _sunDirNorm.x * 4300,
-        _sunDirNorm.y * 4300,
-        focusZ + _sunDirNorm.z * 4300
+        focusX + _sunDirNorm.x * 6800,
+        _sunDirNorm.y * 6800,
+        focusZ + _sunDirNorm.z * 6800
       );
       sunGroup.lookAt(focusX, 80, focusZ);
       if (options?.sunCoreColor) sunCoreMat.color.copy(options.sunCoreColor);
@@ -1460,9 +1500,9 @@ export function buildHighlandsWorld(
     moonGroup.visible = moonOpacity > 0.02;
     if (moonGroup.visible) {
       moonGroup.position.set(
-        focusX + _moonDirNorm.x * 4100,
-        _moonDirNorm.y * 4100,
-        focusZ + _moonDirNorm.z * 4100
+        focusX + _moonDirNorm.x * 6600,
+        _moonDirNorm.y * 6600,
+        focusZ + _moonDirNorm.z * 6600
       );
       moonDiscMat.opacity = moonOpacity;
       moonInnerGlowMat.opacity = moonOpacity * 0.2;
@@ -1586,8 +1626,10 @@ export function buildHighlandsWorld(
     terrainColliderHeightAt: terrainHeightAt,
     setActiveStageGates,
     setRoadWeatherVisuals,
+    setImportedMountainAsset,
     updateAnimatedProps,
     dispose: () => {
+      importedMountains?.dispose();
       chunkManager.dispose();
       disposables.forEach((d) => d.dispose());
     },

@@ -131,3 +131,45 @@ Last updated: 2026-12-25
   - `compile_applet` (`vite build`) & `lint_applet` (`tsc --noEmit`): **PASS**.
   - Unit tests: **107 / 107 PASS** (including `himalayanMountains.test.ts`, `roadAudit.test.ts`, `roadValidation.test.ts`, `timeCycle.test.ts`).
   - Live Playwright Chromium captures verified with **0 console errors** across afternoon dirt road, afternoon dry asphalt, garage showroom bay, golden hour + rain, and moonlit night.
+
+## Last Turn — Imported Himalayan Mountain GLB Integration & Spherical-Shell Anime Sky Overhaul
+- **Status**: **COMPLETE & VERIFIED**
+- **Imported Himalayan Mountain GLB** (`src/game/mountainModels.ts`, `public/draco/gltf/*`, `src/game/worldBuilder.ts`, `src/game/showroom.ts`, `src/game/RallyEngine.ts`):
+  - Loaded `/models/mountain.glb` once via `GLTFLoader` with local offline-safe `DRACOLoader` (`/draco/gltf/`), baked node transforms, grounded base to `y = 0`, preserved embedded WebP maps with correct color spaces, stripped glossy specular shine (`roughness: 0.96`, `metalness: 0.0`, `envMapIntensity: 0.05`), and softened normal scale (`0.18–0.28`).
+  - Placed 3 deterministic perimeter rings strictly outside the playable basin via GPU `InstancedMesh` (single draw call, zero physics colliders, compact instance count on mobile, buried bases, proportional sweeping ridge aspect ratio replacing initial vertical spike stretching).
+  - Swapped out fallback procedural mountains in both the open world and the garage showroom bay strictly after verified GLB load.
+  - Added custom base-AO and distance-based atmospheric haze shader (`uHazeColor`, `uAmbientTint`, `uHazeStrength`, `uSunDir`) synced dynamically to existing `morning`, `afternoon`, `golden_hour`, and `night` lighting.
+- **Spherical-Shell Anime Sky & Soft Solar Halo** (`src/game/skyShader.ts`, `src/game/worldBuilder.ts`):
+  - Replaced stretched horizon projection and `% 1` wrap snap with true curved planetary spherical-shell intersection (`projectToCloudShell`), monotonic `uCloudTime` drift, Worley + FBM cumulus clouds, 3 altitude layers, and automatic preset tier scaling (`uCloudQuality` 0..3, no new UI sliders).
+  - Rebalanced Worley+FBM cumulus coverage thresholds (`hero: 0.60`, `mid: 0.64`) and tightened sculpted edge transition (`0.105`) to prevent diffuse cloudy haze from washing out the vivid blue sky.
+  - Replaced the hard-edged flat `sunHalo` circle geometry with an additive radial-falloff `THREE.Sprite` matching the moon glow, eliminating the visible grey disc halo around the morning sun.
+- **Verification**:
+  - `compile_applet` (`vite build`) & `lint_applet` (`tsc --noEmit`): **PASS**.
+  - Unit tests (`npx --yes tsx --test src/game/*.test.ts`): **108 / 108 PASS** (including `mountainModels.test.ts`, `roadAudit.test.ts`, `roadValidation.test.ts`, and `timeCycle.test.ts`).
+  - Live Playwright Chromium captures verified with **0 console errors** (only expected Web Audio autoplay warning before user gesture) across `.playwright-cli/r2_glb_garage.png`, `.playwright-cli/r2_glb_afternoon_vista.png`, `.playwright-cli/r2_glb_morning_sun.png`, and `.playwright-cli/r2_glb_golden_vista.png`.
+  - **Untested**: Physical iOS/Android hardware GPU performance, full high/ultra GPU multi-layer cloud shaders (headless container uses software GL `uCloudQuality = 0.0`), and live Firebase multiplayer sync.
+
+## Last Turn — Complete Mountain Environment Replacement (Zero Old Mountains, Non-Overlapping Inward-Facing GLB Range)
+- **Status**: **COMPLETE & VERIFIED**
+- **Old Procedural Mountains Completely Removed**:
+  - Deleted `src/game/himalayanMountains.ts` and `src/game/himalayanMountains.test.ts`.
+  - Removed all procedural mountain imports, builders, fallback meshes, and fallback disposal branches from `src/game/worldBuilder.ts` and `src/game/showroom.ts`.
+  - Updated `src/game/RallyEngine.ts` to log the actual `/models/mountain.glb` loading error via `console.error` instead of falling back to procedural mountains.
+- **Exact GLB Geometry & Orientation Inspection** (`/public/models/mountain.glb`):
+  - Decoded Draco geometry via local decoder: `1,064` verts, `2,047` tris, `6832.6 W × 302.0 H × 2594.6 D` scaled bounds.
+  - Verified `1064/1064` normals point `+Y` and `2047/2047` triangles agree CCW winding (`side: THREE.FrontSide` eliminates dark backface patches).
+  - Identified directional profile: `+Z` side is the low flat foothill apron (`avg Y = 9.5 m`), `-Z` side is the tall continuous snow-capped crest (`Y = 294–302 m`).
+- **Non-Overlapping 2-Layer Layout & Frustum Culling** (`src/game/mountainModels.ts`, `src/game/mountainModels.test.ts`):
+  - Fixed root cause of intersecting peaks/slopes (old layout had `2.8×–4.4×` chord overlap and flipped half the mountains backward).
+  - Built 2 radially separated elliptical rings (`foothill_range` at `3950×3050`, `himalayan_range` at `5750×4950` staggered half a sector behind foothill saddles with `>400 m` clear valley gap between layers, 16 segments desktop / 12 compact mobile).
+  - Oriented every instance along the exact inward ellipse normal (`rotY = atan2(-x/rx², -z/rz²)`) so low `+Z` aprons always face the playable basin and tall snow crests face outward.
+  - Tuned open-world elevations (`foothill`: `480–620 m`, `himalayan`: `920–1180 m` + northern boost) to match natural `8°–12°` Nepal horizon sightlines above green valley hills, keeping near-natural `0.98–1.18` X/Z proportions and buried bases (`y < -108`).
+  - Batched instances into 4 compass-quadrant `InstancedMesh` sectors (`NE`, `NW`, `SE`, `SW`) with accurate `computeBoundingBox()`/`computeBoundingSphere()` and `frustumCulled = true` (zero shadow casting, single cached GLB load across all maps/presets).
+  - Preserved original GLB albedo, normal, and roughness WebP maps (`roughness: 1.0`, `metalness: 0.0`, `envMapIntensity: 0.06`, `toneMapped: true`) with subtle base AO and layered blue-gray atmospheric haze.
+- **Verification**:
+  - `compile_applet` (`vite build`) & `lint_applet` (`tsc --noEmit`): **PASS**.
+  - Unit tests (`npx --yes tsx --test src/game/*.test.ts`): **109 / 109 PASS** (including `mountainModels.test.ts` validating basin clearance, inward orientation, zero inter-ring overlap, X/Z ratios, buried bases, and all 4 frustum-culled sectors).
+  - Playwright Chromium screenshots verified with **0 console errors** across `.playwright-cli/mtn_v5_bridge.png` (afternoon), `.playwright-cli/mtn_v5_golden_verify.png` (golden hour), `.playwright-cli/mtn_v5_night_verify.png` (moonlit night), `.playwright-cli/mtn_v5_garage.png` (showroom bay), and `.playwright-cli/mtn_v4_mobile_garage.png` (mobile viewport).
+  - **Untested**: Real physical mobile device GPU FPS/touch profiling and live Firebase multiplayer sync.
+
+

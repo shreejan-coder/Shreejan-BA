@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import {
-  evaluateMountainVertexColor,
-  sampleMountainRingHeight,
-  type MountainLayerSpec,
-} from './himalayanMountains';
+  buildShowroomMountainGroup,
+  type LoadedMountainAsset,
+} from './mountainModels';
 import type { ProceduralTextureSet } from './textures';
 import type { EvaluatedTimeLighting } from './timeCycle';
 
 export interface BuiltShowroom {
   root: THREE.Group;
+  setImportedMountainAsset: (asset: LoadedMountainAsset) => void;
   updateAtmosphere: (lighting: EvaluatedTimeLighting) => void;
   dispose: () => void;
 }
@@ -112,87 +112,6 @@ function createShowroomFloorTexture(maxAnisotropy: number): THREE.CanvasTexture 
   return tex;
 }
 
-/**
- * Smooth procedural Himalayan ridge strip for the garage bay backdrop (zero cones/pyramids).
- */
-function createShowroomRidgeGeometry(
-  spec: MountainLayerSpec,
-  width: number,
-  depth: number,
-  zCenter: number,
-  yScale: number,
-  yOffset: number
-): THREE.BufferGeometry {
-  const segX = 48;
-  const segZ = 8;
-  const cols = segX + 1;
-  const rows = segZ + 1;
-  const vertCount = cols * rows;
-  const positions = new Float32Array(vertCount * 3);
-  const colors = new Float32Array(vertCount * 3);
-  const ridgeCache = new Float32Array(vertCount);
-  const gullyCache = new Float32Array(vertCount);
-  const hFracCache = new Float32Array(vertCount);
-  const noiseCache = new Float32Array(vertCount);
-
-  for (let r = 0; r < rows; r++) {
-    const radialT = r / segZ;
-    const z = zCenter + (radialT - 0.5) * depth;
-    for (let c = 0; c < cols; c++) {
-      const u = c / segX;
-      const x = (u - 0.5) * width + 6;
-      const angle = -Math.PI * 0.92 + u * (Math.PI * 0.84);
-      const sample = sampleMountainRingHeight(angle, radialT, spec);
-      const i = r * cols + c;
-      positions[i * 3] = x;
-      positions[i * 3 + 1] = yOffset + sample.height * yScale;
-      positions[i * 3 + 2] = z;
-      ridgeCache[i] = sample.ridgeFactor;
-      gullyCache[i] = sample.gullyFactor;
-      hFracCache[i] = Math.max(0, Math.min(1, sample.height / spec.maxHeight));
-      noiseCache[i] = Math.max(
-        0,
-        Math.min(1, 0.5 + 0.35 * Math.sin(angle * 7.3 + radialT * 5.1) + 0.15 * Math.cos(angle * 13.7))
-      );
-    }
-  }
-
-  const indices: number[] = [];
-  for (let r = 0; r < segZ; r++) {
-    for (let c = 0; c < segX; c++) {
-      const a = r * cols + c;
-      const b = a + 1;
-      const d = (r + 1) * cols + c;
-      const e = d + 1;
-      indices.push(a, d, b, b, d, e);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-
-  const normAttr = geo.attributes.normal;
-  const linCol = new THREE.Color();
-  for (let i = 0; i < vertCount; i++) {
-    const slope = Math.max(0, Math.min(1, 1 - Math.abs(normAttr.getY(i))));
-    const [cr, cg, cb] = evaluateMountainVertexColor({
-      layerId: spec.id,
-      hFrac: hFracCache[i],
-      slope,
-      ridgeFactor: ridgeCache[i],
-      gullyFactor: gullyCache[i],
-      noiseVal: noiseCache[i],
-    });
-    linCol.setRGB(cr, cg, cb, THREE.SRGBColorSpace);
-    colors[i * 3] = linCol.r;
-    colors[i * 3 + 1] = linCol.g;
-    colors[i * 3 + 2] = linCol.b;
-  }
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geo;
-}
 
 export function buildShowroomWorld(
   textures: ProceduralTextureSet,
@@ -509,67 +428,16 @@ export function buildShowroomWorld(
     }
   }
 
-  // 5. Layered procedural Himalayan mountain skyline outside the garage bay (zero pyramid cones)
-  const mountainMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.0,
-      envMapIntensity: 0.06,
-      flatShading: false,
-      side: THREE.DoubleSide,
-    })
-  );
-
-  const midRidgeSpec: MountainLayerSpec = {
-    id: 'mid_ridges',
-    name: 'Showroom_Mid_Ridges',
-    radiusInner: 3580,
-    radiusOuter: 4680,
-    arcStart: -Math.PI,
-    arcEnd: 0,
-    radialSegs: 8,
-    arcSegs: 48,
-    baseY: 0,
-    minHeight: 220,
-    maxHeight: 740,
-    xStretch: 1.1,
-    zStretch: 0.9,
-    seedOffset: 4.8,
-    snowLineFrac: 0.85,
-    baseFogMix: 0.45,
+  // 5. Himalayan mountain skyline outside the garage bay — exclusively from `/models/mountain.glb`
+  let importedShowroomMountains: { group: THREE.Group; dispose: () => void } | null = null;
+  const setImportedMountainAsset = (asset: LoadedMountainAsset) => {
+    if (importedShowroomMountains) {
+      root.remove(importedShowroomMountains.group);
+      importedShowroomMountains.dispose();
+    }
+    importedShowroomMountains = buildShowroomMountainGroup(asset);
+    root.add(importedShowroomMountains.group);
   };
-  const farPeakSpec: MountainLayerSpec = {
-    id: 'far_himalayas',
-    name: 'Showroom_Far_Himalayas',
-    radiusInner: 4050,
-    radiusOuter: 5050,
-    arcStart: -Math.PI,
-    arcEnd: 0,
-    radialSegs: 8,
-    arcSegs: 48,
-    baseY: 0,
-    minHeight: 380,
-    maxHeight: 1520,
-    xStretch: 1.1,
-    zStretch: 0.9,
-    seedOffset: 9.2,
-    snowLineFrac: 0.54,
-    baseFogMix: 0.65,
-  };
-  root.add(
-    new THREE.Mesh(
-      trackGeo(createShowroomRidgeGeometry(midRidgeSpec, 92, 16, 42, 0.015, -3.5)),
-      mountainMat
-    )
-  );
-  root.add(
-    new THREE.Mesh(
-      trackGeo(createShowroomRidgeGeometry(farPeakSpec, 108, 18, 54, 0.015, -2.5)),
-      mountainMat
-    )
-  );
 
   // 6. Dedicated showroom key & rim illumination with real shadow map casting onto bay floor
   const overheadSpot = new THREE.SpotLight(0xfff5e4, 72, 26, Math.PI * 0.28, 0.65, 1.1);
@@ -605,16 +473,14 @@ export function buildShowroomWorld(
     coolFill.intensity = isNight ? 28 : 20;
     warmSideFill.color.setHex(isGolden ? 0xffb36b : 0xffdfab);
     warmSideFill.intensity = isNight ? 22 : isGolden ? 26 : 16;
-
-    mountainMat.color.setHex(
-      isNight ? 0x3b4860 : isGolden ? 0xffe4c4 : 0xffffff
-    );
   };
 
   return {
     root,
+    setImportedMountainAsset,
     updateAtmosphere,
     dispose: () => {
+      importedShowroomMountains?.dispose();
       for (const g of ownedGeos) g.dispose();
       for (const m of ownedMats) m.dispose();
       for (const t of ownedTex) t.dispose();

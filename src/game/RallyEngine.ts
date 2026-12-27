@@ -37,6 +37,7 @@ import {
   type PostProcessConfig,
 } from './postProcessing';
 import { SkidDecalRibbonSystem } from './skidDecals';
+import { MountainLibrary } from './mountainModels';
 import { VegetationLibrary } from './vegetationModels';
 import {
   getMultiplayerGridSlot,
@@ -330,6 +331,7 @@ export class RallyEngine {
   private graphicsSettings: GraphicsSettings;
   private postProcessor: CinematicPostProcessor;
   private vegLibrary: VegetationLibrary;
+  private mountainLibrary: MountainLibrary;
   private foliageParticles: FoliageParticleSystem;
   private frameId = 0;
   private disposed = false;
@@ -552,7 +554,7 @@ export class RallyEngine {
       RALLY_TUNING.camera.fovBase,
       width / height,
       0.65,
-      6400
+      9600
     );
 
     this.postProcessor = new CinematicPostProcessor(
@@ -749,6 +751,18 @@ export class RallyEngine {
       this.renderer.capabilities.getMaxAnisotropy()
     );
     this.scene.add(this.showroom.root);
+
+    this.mountainLibrary = new MountainLibrary();
+    void this.mountainLibrary
+      .load(this.renderer.capabilities.getMaxAnisotropy())
+      .then((asset) => {
+        if (this.disposed) return;
+        this.world?.setImportedMountainAsset(asset);
+        this.showroom?.setImportedMountainAsset(asset);
+      })
+      .catch((err) => {
+        console.error('[Mountains] Failed to load /models/mountain.glb:', err);
+      });
 
     this.glbLibrary = new GlbCarLibrary();
     this.remoteController = new RemoteVehicleController(
@@ -1714,12 +1728,16 @@ export class RallyEngine {
             ? 0.16
             : 0.92
           : 0.80,
-      cloudDetail:
-        this.isSoftwareGl || this.isMobilePerf || this.graphicsSettings.preset === 'low'
-          ? 0.35
-          : this.graphicsSettings.preset === 'medium'
-            ? 0.65
-            : 1.0,
+      cloudQuality:
+        this.isSoftwareGl || this.graphicsSettings.preset === 'low'
+          ? 0.0
+          : this.isMobilePerf
+            ? 1.0
+            : this.graphicsSettings.preset === 'medium'
+              ? 1.0
+              : this.graphicsSettings.preset === 'high'
+                ? 2.0
+                : 3.0,
     };
   }
 
@@ -4199,6 +4217,7 @@ export class RallyEngine {
     this.clearRemoteRacers();
     this.remoteController.dispose();
     this.glbLibrary.dispose();
+    this.mountainLibrary.dispose();
     this.audio.dispose();
     if (this.previewCustomCarTemplate) {
       disposeObject3DResources(this.previewCustomCarTemplate);
