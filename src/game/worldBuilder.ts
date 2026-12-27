@@ -39,6 +39,7 @@ import {
   SURFACE_BLEND_SPAN_M,
   SURFACE_BLEND_STEPS,
 } from './surfaceBlend';
+import { buildHimalayanMountainRanges } from './himalayanMountains';
 import { createAtmosphericSkyMaterial, type SkyShaderUniforms } from './skyShader';
 import type { CareerState, EventId, TrackData, TrackSample } from './types';
 
@@ -61,6 +62,7 @@ export interface SkyAnimationOptions {
   skyHorizonColor?: THREE.Color;
   sunGlow?: number;
   cloudOpacity?: number;
+  cloudDetail?: number;
 }
 
 export interface BuiltWorld {
@@ -115,27 +117,27 @@ export function buildHighlandsWorld(
     dry_pavement: new THREE.MeshStandardMaterial({
       map: textures.dryPavement,
       normalMap: textures.dryPavementNormal,
-      normalScale: new THREE.Vector2(0.42, 0.42),
+      normalScale: new THREE.Vector2(0.34, 0.34),
       roughnessMap: textures.dryPavementRoughness,
       roughness: 1.0,
       metalness: 0.0,
-      envMapIntensity: 0.0,
+      envMapIntensity: 0.02,
       color: 0xffffff,
     }),
     wet_pavement: new THREE.MeshStandardMaterial({
       map: textures.wetPavement,
       normalMap: textures.wetPavementNormal,
-      normalScale: new THREE.Vector2(0.36, 0.36),
+      normalScale: new THREE.Vector2(0.32, 0.32),
       roughnessMap: textures.wetPavementRoughness,
-      roughness: 0.84,
+      roughness: 1.0,
       metalness: 0.0,
-      envMapIntensity: 0.14,
+      envMapIntensity: 0.02,
       color: 0xffffff,
     }),
     gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.68, 0.68),
+      normalScale: new THREE.Vector2(0.55, 0.55),
       roughnessMap: textures.gravelRoughness,
       roughness: 1.0,
       metalness: 0.0,
@@ -145,18 +147,18 @@ export function buildHighlandsWorld(
     mustang_gravel: new THREE.MeshStandardMaterial({
       map: textures.gravelRoad,
       normalMap: textures.gravelNormal,
-      normalScale: new THREE.Vector2(0.68, 0.68),
+      normalScale: new THREE.Vector2(0.55, 0.55),
       roughnessMap: textures.gravelRoughness,
       roughness: 1.0,
       metalness: 0.0,
       envMapIntensity: 0.0,
-      color: 0xebd9be,
+      color: 0xf4ece0,
     }),
     bridge: new THREE.MeshStandardMaterial({
       map: textures.bridgeDeck,
-      roughness: 0.82,
-      metalness: 0.12,
-      envMapIntensity: 0.25,
+      roughness: 0.88,
+      metalness: 0.08,
+      envMapIntensity: 0.14,
       color: 0xffffff,
     }),
   };
@@ -169,37 +171,37 @@ export function buildHighlandsWorld(
       dry.map = textures.snowPavement;
       dry.roughness = 0.96;
       dry.metalness = 0.0;
-      dry.envMapIntensity = 0.08;
+      dry.envMapIntensity = 0.04;
       wet.map = textures.snowPavement;
-      wet.roughness = 0.9;
+      wet.roughness = 0.94;
       wet.metalness = 0.0;
-      wet.envMapIntensity = 0.1;
+      wet.envMapIntensity = 0.06;
     } else if (weather === 'rain') {
       dry.map = textures.wetPavement;
       dry.normalMap = textures.wetPavementNormal;
-      dry.normalScale.set(0.36, 0.36);
+      dry.normalScale.set(0.32, 0.32);
       dry.roughnessMap = textures.wetPavementRoughness;
-      dry.roughness = 0.82;
+      dry.roughness = 0.84;
       dry.metalness = 0.0;
-      dry.envMapIntensity = 0.14;
+      dry.envMapIntensity = 0.10;
       wet.map = textures.wetPavement;
-      wet.normalScale.set(0.36, 0.36);
-      wet.roughness = 0.78;
+      wet.normalScale.set(0.32, 0.32);
+      wet.roughness = 0.80;
       wet.metalness = 0.0;
-      wet.envMapIntensity = 0.18;
+      wet.envMapIntensity = 0.14;
     } else {
       dry.map = textures.dryPavement;
       dry.normalMap = textures.dryPavementNormal;
-      dry.normalScale.set(0.42, 0.42);
+      dry.normalScale.set(0.34, 0.34);
       dry.roughnessMap = textures.dryPavementRoughness;
       dry.roughness = 1.0;
       dry.metalness = 0.0;
-      dry.envMapIntensity = 0.0;
+      dry.envMapIntensity = 0.02;
       wet.map = textures.wetPavement;
-      wet.normalScale.set(0.36, 0.36);
-      wet.roughness = 0.84;
+      wet.normalScale.set(0.32, 0.32);
+      wet.roughness = 1.0;
       wet.metalness = 0.0;
-      wet.envMapIntensity = weather === 'mist' ? 0.16 : 0.12;
+      wet.envMapIntensity = weather === 'mist' ? 0.06 : 0.02;
     }
     dry.needsUpdate = true;
     wet.needsUpdate = true;
@@ -579,8 +581,8 @@ export function buildHighlandsWorld(
 
       if (riv.dist < riv.halfWidth + 28) c.setHex(0x847b6e);
       else if (reg.mustang > 0.55) c.setHex(n > 0.45 ? 0xc7925e : 0xae7949);
-      else if (reg.rain > 0.5) c.setHex(n > 0.5 ? 0x3b713a : 0x4b8242);
-      else c.setHex(n > 0.58 ? 0x5d8d45 : n > 0.34 ? 0x4c7c3b : 0x3f6b38);
+      else if (reg.rain > 0.5) c.setHex(n > 0.5 ? 0x3f763c : 0x528840);
+      else c.setHex(n > 0.58 ? 0x7da84d : n > 0.34 ? 0x5e8f42 : 0x3f763c);
 
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
@@ -932,135 +934,11 @@ export function buildHighlandsWorld(
     root.add(hvLines);
   }
 
-  // 5. Layered Forested Ridges, Overlapping Blue Hills & Northern Snow-Covered Himalayan Skyline
+  // 5. Layered Procedural Himalayan Mountain Ranges (inner foothills, mid hazy ridges, snow-covered massifs)
   {
-    const hillGreenMat = new THREE.MeshStandardMaterial({
-      color: 0x3e714f,
-      roughness: 0.92,
-      flatShading: true,
-    });
-    const hillSageMat = new THREE.MeshStandardMaterial({
-      color: 0x4e847e,
-      roughness: 0.9,
-      flatShading: true,
-    });
-    const hillBlueMat = new THREE.MeshStandardMaterial({
-      color: 0x5b89ad,
-      roughness: 0.88,
-      flatShading: true,
-    });
-    const horizonMountainMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.78,
-      metalness: 0.04,
-      flatShading: true,
-      fog: false,
-    });
-    disposables.push(hillGreenMat, hillSageMat, hillBlueMat, horizonMountainMat);
-
-    // Outer forested & misty blue ridgelines placed strictly outside the 6 km x 4 km playable basin
-    for (let i = 0; i < 36; i++) {
-      const ang = (i / 36) * Math.PI * 2;
-      const ring = i % 2;
-      const distX = (ring === 0 ? 3950 : 4750) + (i % 3) * 260;
-      const distZ = (ring === 0 ? 2950 : 3620) + (i % 2) * 260;
-      const h = (ring === 0 ? 340 : 520) + (i % 4) * 85;
-      const mat =
-        ring === 1 ? hillBlueMat : Math.sin(ang) < 0 ? hillSageMat : hillGreenMat;
-      const ridgeGeo = new THREE.ConeGeometry(700 + (i % 3) * 140, h, 6);
-      disposables.push(ridgeGeo);
-      const ridge = new THREE.Mesh(ridgeGeo, mat);
-      ridge.name = `Outer_Ridge_${String(i + 1).padStart(2, '0')}`;
-      ridge.userData.exportCategory = 'terrain';
-      ridge.position.set(Math.cos(ang) * distX, h * 0.36, Math.sin(ang) * distZ);
-      ridge.rotation.y = i * 0.55;
-      root.add(ridge);
-    }
-
-    // Northern layered misty blue foothills bridging playable terrain to the snowy Himalayan skyline
-    for (let i = 0; i < 12; i++) {
-      const fx = -3100 + i * 560;
-      const fz = -2550 - (i % 2) * 320;
-      const fh = 320 + (i % 3) * 85;
-      const foothillGeo = new THREE.ConeGeometry(620 + (i % 2) * 120, fh, 6);
-      disposables.push(foothillGeo);
-      const foothill = new THREE.Mesh(
-        foothillGeo,
-        i % 2 === 0 ? hillSageMat : hillBlueMat
-      );
-      foothill.name = `Northern_Foothill_${String(i + 1).padStart(2, '0')}`;
-      foothill.userData.exportCategory = 'terrain';
-      foothill.position.set(fx, fh * 0.34, fz);
-      foothill.rotation.y = i * 0.9;
-      root.add(foothill);
-    }
-
-    const createHorizonPeakGeometry = (
-      radius: number,
-      height: number,
-      radialSegments: number
-    ) => {
-      const geo = new THREE.ConeGeometry(radius, height, radialSegments, 4, false);
-      const pos = geo.attributes.position;
-      const colors = new Float32Array(pos.count * 3);
-      const rockCol = new THREE.Color(0x496d99);
-      const midCol = new THREE.Color(0x7c9cbe);
-      const snowCol = new THREE.Color(0xf8fcff);
-      const cTmp = new THREE.Color();
-      for (let i = 0; i < pos.count; i++) {
-        const y = pos.getY(i);
-        const hFrac = Math.max(0, Math.min(1, (y + height * 0.5) / height));
-        if (hFrac >= 0.6) {
-          cTmp.copy(snowCol);
-        } else if (hFrac >= 0.42) {
-          cTmp.lerpColors(midCol, snowCol, (hFrac - 0.42) / 0.18);
-        } else {
-          cTmp.lerpColors(rockCol, midCol, hFrac / 0.42);
-        }
-        colors[i * 3] = cTmp.r;
-        colors[i * 3 + 1] = cTmp.g;
-        colors[i * 3 + 2] = cTmp.b;
-      }
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      return geo;
-    };
-
-    // Grand snow-capped Himalayan skyline massifs across the northern (-Z) horizon (single-mesh vertex-colored -> zero Z-fighting)
-    const peaks = [
-      { x: -3250, z: -3350, r: 780, h: 920 },
-      { x: -2350, z: -3480, r: 860, h: 1120 },
-      { x: -1450, z: -3600, r: 920, h: 1280 },
-      { x: -450, z: -3680, r: 980, h: 1380 },
-      { x: 520, z: -3580, r: 930, h: 1290 },
-      { x: 1480, z: -3500, r: 880, h: 1180 },
-      { x: 2450, z: -3380, r: 840, h: 1050 },
-      { x: 3280, z: -3240, r: 760, h: 900 },
-    ];
-    for (let idx = 0; idx < peaks.length; idx++) {
-      const pk = peaks[idx];
-      const peakGeo = createHorizonPeakGeometry(pk.r, pk.h, 7);
-      disposables.push(peakGeo);
-      const peakMesh = new THREE.Mesh(peakGeo, horizonMountainMat);
-      peakMesh.name = `Himalayan_Peak_${String(idx + 1).padStart(2, '0')}`;
-      peakMesh.userData.exportCategory = 'terrain';
-      peakMesh.position.set(pk.x, pk.h * 0.42 + 40, pk.z);
-      peakMesh.rotation.y = pk.x * 0.005;
-      root.add(peakMesh);
-
-      const shoulderGeo = createHorizonPeakGeometry(pk.r * 0.62, pk.h * 0.72, 6);
-      disposables.push(shoulderGeo);
-      const shoulder = new THREE.Mesh(shoulderGeo, horizonMountainMat);
-      shoulder.name = `Himalayan_Shoulder_${String(idx + 1).padStart(2, '0')}`;
-      shoulder.userData.exportCategory = 'terrain';
-      shoulder.position.set(
-        pk.x + (idx % 2 === 0 ? 440 : -440),
-        pk.h * 0.34 + 30,
-        pk.z + 240
-      );
-      shoulder.rotation.y = idx * 0.7;
-      root.add(shoulder);
-    }
+    const mountains = buildHimalayanMountainRanges(isSoftwareGl || isMobilePerf);
+    disposables.push(...mountains.disposables);
+    root.add(mountains.group);
   }
 
   // 5b. Cinematic 3-Stop Atmospheric GLSL Sky Dome, Sun Disc & Halo, and Stylized Drifting 3D Clouds
@@ -1538,6 +1416,9 @@ export function buildHighlandsWorld(
     }
     if (typeof options?.cloudOpacity === 'number') {
       skyUniforms.uCloudOpacity.value = options.cloudOpacity;
+    }
+    if (typeof options?.cloudDetail === 'number') {
+      skyUniforms.uCloudDetail.value = options.cloudDetail;
     }
     chunkManager.setWindTime(elapsedSec);
 

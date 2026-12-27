@@ -97,3 +97,37 @@ Last updated: 2026-12-25
 - **Remaining / Untested Scope**:
   - Physical iPhone Safari/Chrome & Android Chrome long-press/pinch testing, dedicated GPU FPS profiling, live Firebase multiplayer sync verification, and additional high-cost rock displacement mapping were not executed inside this container environment.
 
+## Last Turn — Advanced Graphics & Rendering Upgrade (HDRI, FBM Particles, Ribbon Skids, Ridged Noise, Selective Bloom & Grading)
+- **Status**: **COMPLETE & VERIFIED**
+- **Sky-Matched HDRI Environment Lighting** (`src/game/hdriEnvironment.ts`):
+  - Replaced neutral gray `RoomEnvironment()` with cached equirectangular anime sky-dome HDRI textures prefiltered through `PMREMGenerator` for `morning`, `afternoon`, `golden_hour`, and `night` (lower resolution on mobile/software GL, float->byte fallback, smooth phase swapping & `environmentIntensity` blending).
+- **GPU-Instanced Animated Particle System** (`src/game/particleSystem.ts`):
+  - Replaced static smoke billboard sprites with procedural 3-octave FBM noise erosion/turbulence drift smoke & surface dust (soft wind drift, rear-wheel placement, zero white circular blobs), bouncing gravel/dirt pebbles with gravity, HDR emissive cyan/violet/gold nitro sparks, and distance-culled river gorge mist near the steel bridge.
+- **Continuous Curved Ribbon Skid Decals** (`src/game/skidDecals.ts`):
+  - Replaced disconnected rectangular `InstancedMesh` quads with a pooled continuous ribbon `BufferGeometry` connecting consecutive left/right rear wheel contact samples with twin-groove tread shading, surface-matched tinting (rubber, mud/gravel ruts, snow), age-based fade, teleport/airborne breaks, and local remote multiplayer trail generation (zero Firebase payload).
+- **Ridged Procedural Noise & Strata Vertex Shading** (`src/game/terrainHeight.ts`, `src/game/ChunkManager.ts`):
+  - Added deterministic `ridgedFbm` and `domainWarpedFbm`, sculpted strictly onto off-road mountain crests, Mustang sandstone canyon walls, and northern Himalayan foothills (road corridors 100% preserved).
+- **Selective HDR Bloom, Regional/TOD Color Grading & Smoothed Peripheral Motion Blur** (`src/game/postProcessing.ts`, `src/game/RallyEngine.ts`):
+  - Integrated high-threshold (`1.04`) selective `UnrealBloomPass` strictly on `Ultra` (`0.22`) & `Cinematic` (`0.28`) presets when `!isSoftwareGl` (**no Bloom UI toggle added to `SettingsModal.tsx`**).
+  - Upgraded `CINEMATIC_GRADE_SHADER` with regional/time-of-day split-tone shadows/highlights and smoothed peripheral speed blur that resets cleanly on camera switch/stage reset.
+  - Tuned directional shadow softness radius per tier (`ultra`: `2.4`, `high`: `1.8`, `medium`: `1.2`, `low`: `1.0`).
+- **Verification**:
+  - `npx --yes tsx --test src/game/*.test.ts`: **105 / 105 PASS** (including `advancedGraphics.test.ts`, `roadAudit.test.ts`, `roadValidation.test.ts`, and `timeCycle.test.ts`).
+
+## Last Turn — Mountain, Road Material, Cloud & Afternoon Color Correction Overhaul
+- **Status**: **COMPLETE & VERIFIED**
+- **Procedural Himalayan Mountain Ranges** (`src/game/himalayanMountains.ts`, `src/game/worldBuilder.ts`, `src/game/showroom.ts`):
+  - Removed all `ConeGeometry` pyramid background mountains across both the open world (`Outer_Ridge_*`, `Northern_Foothill_*`, `Himalayan_Peak_*`, `Himalayan_Shoulder_*`) and the garage bay window (`showroom.ts`).
+  - Replaced them with layered continuous vertex-colored heightfield ridges (`inner_foothills`, `mid_ridges`, `far_himalayas`) using `ridgedFbm`, `domainWarpedFbm`, erosion gullies, true triangle-slope rock/snow shedding, linear RGB conversion, and `#8CABB9` / `#F3F5F3` Himalayan hues.
+- **Matte Road Materials & Zero Dry Glare** (`src/game/textures.ts`, `src/game/worldBuilder.ts`):
+  - Rebuilt `dryPavement`, `wetPavement`, and `gravelRoad` diffuse/roughness/normal maps: neutral `#62666B` anime asphalt with organic patches, aggregate grain, hairline cracks, dusty edge bleed, and `#B6A080` matte dirt/gravel.
+  - Enforced `roughness: 1.0`, `metalness: 0.0`, and `envMapIntensity: 0.0–0.02` on clear weather (`wet_pavement` only gains subtle damp reflection when `weather === 'rain'`). Zero road geometry or collision changes.
+- **Layered Animated Anime Clouds & Subtle Cloud Shadows** (`src/game/skyShader.ts`, `src/game/ChunkManager.ts`, `src/game/RallyEngine.ts`):
+  - Rebuilt the sky dome shader into 3 wind-animated layers (distant horizon puffs, sculpted billowing cumulus banks with `#F3F5F3` sunlit tops / soft blue-gray undersides / Mie silver lining, and delicate high cirrus wisps) with optimized octave counts and `uCloudDetail` scaled automatically by existing graphics presets (no new UI sliders).
+  - Added lightweight drifting world-space cloud shadows on desktop/high-end terrain (`!isSoftwareGl && !isMobilePerf`).
+- **Afternoon-Only Palette & Color Grading** (`src/game/timeCycle.ts`, `src/game/hdriEnvironment.ts`, `src/game/postProcessing.ts`, `src/game/ChunkManager.ts`):
+  - Updated strictly the `afternoon` preset (`#65B5E8` sky, `#F3F5F3` clouds, `#FFF2D9` sunlight, `#7DA84D` grass, `#3F763C` foliage, `#345747` vegetation shadows, `#8CABB9` distant mountains, `#62666B` asphalt, `#B6A080` dirt) and neutralized the cyan cast on white vehicle paint. `morning`, `golden_hour`, and `night` presets were left 100% untouched.
+- **Verification**:
+  - `compile_applet` (`vite build`) & `lint_applet` (`tsc --noEmit`): **PASS**.
+  - Unit tests: **107 / 107 PASS** (including `himalayanMountains.test.ts`, `roadAudit.test.ts`, `roadValidation.test.ts`, `timeCycle.test.ts`).
+  - Live Playwright Chromium captures verified with **0 console errors** across afternoon dirt road, afternoon dry asphalt, garage showroom bay, golden hour + rain, and moonlit night.

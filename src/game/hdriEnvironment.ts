@@ -1,0 +1,272 @@
+import * as THREE from 'three';
+import type { FixedTimeOfDayId } from './timeCycle';
+
+export interface HdriSkyPalette {
+  zenith: [number, number, number];
+  midSky: [number, number, number];
+  horizon: [number, number, number];
+  ground: [number, number, number];
+  sunDir: [number, number, number]; // normalized unit vector
+  sunColor: [number, number, number];
+  sunPower: number;
+  sunIntensity: number;
+  baseEnvIntensity: number;
+}
+
+function normalize3(v: [number, number, number]): [number, number, number] {
+  const len = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+/**
+ * Anime sky-matched HDRI radiance palettes for all 4 time-of-day phases.
+ * Used to prefilter crisp vehicle paint/glass reflections via PMREM without
+ * relying on the neutral gray RoomEnvironment.
+ */
+export function getHdriPaletteForPhase(phase: FixedTimeOfDayId): HdriSkyPalette {
+  switch (phase) {
+    case 'morning':
+      return {
+        zenith: [0.20, 0.44, 0.88],
+        midSky: [0.56, 0.78, 1.05],
+        horizon: [1.32, 0.96, 0.78],
+        ground: [0.22, 0.25, 0.28],
+        sunDir: normalize3([154, 40, -52]),
+        sunColor: [2.8, 1.95, 1.25],
+        sunPower: 42,
+        sunIntensity: 1.05,
+        baseEnvIntensity: 0.48,
+      };
+    case 'afternoon':
+      return {
+        zenith: [0.34, 0.58, 0.92],
+        midSky: [0.62, 0.80, 0.98],
+        horizon: [0.98, 1.02, 1.05],
+        ground: [0.32, 0.33, 0.24],
+        sunDir: normalize3([96, 128, 72]),
+        sunColor: [2.85, 2.70, 2.40],
+        sunPower: 56,
+        sunIntensity: 1.0,
+        baseEnvIntensity: 0.34,
+      };
+    case 'golden_hour':
+      return {
+        zenith: [0.18, 0.28, 0.62],
+        midSky: [0.88, 0.50, 0.48],
+        horizon: [1.62, 0.94, 0.54],
+        ground: [0.24, 0.19, 0.20],
+        sunDir: normalize3([-156, 38, 46]),
+        sunColor: [3.2, 1.72, 0.82],
+        sunPower: 36,
+        sunIntensity: 1.2,
+        baseEnvIntensity: 0.46,
+      };
+    case 'night':
+      return {
+        zenith: [0.02, 0.04, 0.12],
+        midSky: [0.06, 0.11, 0.24],
+        horizon: [0.14, 0.18, 0.34],
+        ground: [0.04, 0.05, 0.08],
+        sunDir: normalize3([144, 34, -42]), // moonlight reflection lobe
+        sunColor: [0.85, 1.12, 1.68],
+        sunPower: 64,
+        sunIntensity: 0.85,
+        baseEnvIntensity: 0.24,
+      };
+  }
+}
+
+/**
+ * Pure equirectangular radiance sampler (0..1 UV -> linear RGB HDR values).
+ */
+export function sampleHdriRadiance(
+  u: number,
+  v: number,
+  palette: HdriSkyPalette
+): [number, number, number] {
+  const phi = (u - 0.5) * Math.PI * 2;
+  const theta = (1 - v) * Math.PI; // 0 = zenith (+Y), PI = nadir (-Y)
+  const sinT = Math.sin(theta);
+  const dx = sinT * Math.cos(phi);
+  const dy = Math.cos(theta);
+  const dz = sinT * Math.sin(phi);
+
+  let r: number;
+  let g: number;
+  let b: number;
+
+  if (dy >= 0) {
+    // Upper sky dome: smooth horizon -> mid -> zenith anime gradient
+    const tMid = Math.min(1, Math.pow(dy, 0.55) * 1.45);
+    const tTop = Math.min(1, Math.max(0, (dy - 0.32) / 0.68));
+    const smMid = tMid * tMid * (3 - 2 * tMid);
+    const smTop = tTop * tTop * (3 - 2 * tTop);
+
+    r = palette.horizon[0] * (1 - smMid) + palette.midSky[0] * smMid;
+    g = palette.horizon[1] * (1 - smMid) + palette.midSky[1] * smMid;
+    b = palette.horizon[2] * (1 - smMid) + palette.midSky[2] * smMid;
+
+    r = r * (1 - smTop) + palette.zenith[0] * smTop;
+    g = g * (1 - smTop) + palette.zenith[1] * smTop;
+    b = b * (1 - smTop) + palette.zenith[2] * smTop;
+  } else {
+    // Ground bounce hemisphere muted so tires/underbodies never look glowing
+    const tG = Math.min(1, Math.pow(-dy, 0.45));
+    r = palette.horizon[0] * 0.45 * (1 - tG) + palette.ground[0] * tG;
+    g = palette.horizon[1] * 0.45 * (1 - tG) + palette.ground[1] * tG;
+    b = palette.horizon[2] * 0.45 * (1 - tG) + palette.ground[2] * tG;
+  }
+
+  // Broad directional sun/moon atmospheric glow + crisp specular highlight lobe
+  const dot = Math.max(0, dx * palette.sunDir[0] + dy * palette.sunDir[1] + dz * palette.sunDir[2]);
+  const wideGlow = Math.pow(dot, 4.0) * 0.22 * palette.sunIntensity;
+  const specLobe = Math.pow(dot, palette.sunPower) * palette.sunIntensity;
+
+  r += palette.sunColor[0] * (wideGlow + specLobe);
+  g += palette.sunColor[1] * (wideGlow + specLobe);
+  b += palette.sunColor[2] * (wideGlow + specLobe);
+
+  // Subtle horizontal cloud band scatter for more natural anime car hood reflections
+  if (dy > 0.06 && dy < 0.52) {
+    const cloudBand =
+      Math.exp(-Math.pow((dy - 0.22) / 0.14, 2)) *
+      (0.5 + 0.5 * Math.sin(phi * 3.0 + dy * 8.0)) *
+      0.16;
+    const bandBoost = palette.baseEnvIntensity < 0.3 ? 0.25 : 1.0;
+    r += cloudBand * bandBoost * (0.75 + palette.horizon[0] * 0.2);
+    g += cloudBand * bandBoost * (0.78 + palette.horizon[1] * 0.2);
+    b += cloudBand * bandBoost * (0.85 + palette.horizon[2] * 0.2);
+  }
+
+  return [r, g, b];
+}
+
+/**
+ * Generates and caches PMREM environment textures matching each time-of-day phase.
+ * Swaps `scene.environment` only when the active phase changes (zero per-frame baking).
+ */
+export class HdriEnvironmentCache {
+  private cache = new Map<FixedTimeOfDayId, THREE.Texture>();
+  private activePhase: FixedTimeOfDayId | null = null;
+  private width: number;
+  private height: number;
+  private pmrem: THREE.PMREMGenerator | null = null;
+  private failed = false;
+
+  constructor(renderer: THREE.WebGLRenderer, isLowRes: boolean) {
+    this.width = isLowRes ? 64 : 128;
+    this.height = isLowRes ? 32 : 64;
+    try {
+      this.pmrem = new THREE.PMREMGenerator(renderer);
+      this.pmrem.compileEquirectangularShader();
+    } catch {
+      this.pmrem = null;
+      this.failed = true;
+    }
+  }
+
+  public isAvailable(): boolean {
+    return !this.failed && this.pmrem !== null;
+  }
+
+  public getEnvironment(phase: FixedTimeOfDayId): THREE.Texture | null {
+    if (this.failed || !this.pmrem) return null;
+    const cached = this.cache.get(phase);
+    if (cached) return cached;
+
+    try {
+      const palette = getHdriPaletteForPhase(phase);
+      const w = this.width;
+      const h = this.height;
+      const data = new Float32Array(w * h * 4);
+
+      for (let y = 0; y < h; y++) {
+        const v = (y + 0.5) / h;
+        for (let x = 0; x < w; x++) {
+          const u = (x + 0.5) / w;
+          const [r, g, b] = sampleHdriRadiance(u, v, palette);
+          const idx = (y * w + x) * 4;
+          data[idx] = r;
+          data[idx + 1] = g;
+          data[idx + 2] = b;
+          data[idx + 3] = 1.0;
+        }
+      }
+
+      const eqTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
+      eqTex.mapping = THREE.EquirectangularReflectionMapping;
+      eqTex.colorSpace = THREE.LinearSRGBColorSpace;
+      eqTex.magFilter = THREE.LinearFilter;
+      eqTex.minFilter = THREE.LinearFilter;
+      eqTex.needsUpdate = true;
+
+      const envRt = this.pmrem.fromEquirectangular(eqTex);
+      eqTex.dispose();
+
+      const envTex = envRt.texture;
+      this.cache.set(phase, envTex);
+      return envTex;
+    } catch {
+      // Fall back to unsigned-byte SDR equirectangular map if FloatType isn't supported
+      try {
+        const palette = getHdriPaletteForPhase(phase);
+        const w = this.width;
+        const h = this.height;
+        const data = new Uint8Array(w * h * 4);
+
+        for (let y = 0; y < h; y++) {
+          const v = (y + 0.5) / h;
+          for (let x = 0; x < w; x++) {
+            const u = (x + 0.5) / w;
+            const [r, g, b] = sampleHdriRadiance(u, v, palette);
+            const idx = (y * w + x) * 4;
+            data[idx] = Math.min(255, Math.max(0, Math.round(Math.min(1, r / 2.2) * 255)));
+            data[idx + 1] = Math.min(255, Math.max(0, Math.round(Math.min(1, g / 2.2) * 255)));
+            data[idx + 2] = Math.min(255, Math.max(0, Math.round(Math.min(1, b / 2.2) * 255)));
+            data[idx + 3] = 255;
+          }
+        }
+
+        const eqTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+        eqTex.mapping = THREE.EquirectangularReflectionMapping;
+        eqTex.colorSpace = THREE.LinearSRGBColorSpace;
+        eqTex.magFilter = THREE.LinearFilter;
+        eqTex.minFilter = THREE.LinearFilter;
+        eqTex.needsUpdate = true;
+
+        const envRt = this.pmrem.fromEquirectangular(eqTex);
+        eqTex.dispose();
+
+        const envTex = envRt.texture;
+        this.cache.set(phase, envTex);
+        return envTex;
+      } catch {
+        this.failed = true;
+        return null;
+      }
+    }
+  }
+
+  /**
+   * Swaps `scene.environment` only when `phase` changes.
+   */
+  public applyToScene(scene: THREE.Scene, phase: FixedTimeOfDayId): void {
+    if (this.failed) return;
+    if (this.activePhase === phase && scene.environment !== null) return;
+    const tex = this.getEnvironment(phase);
+    if (tex) {
+      scene.environment = tex;
+      this.activePhase = phase;
+    }
+  }
+
+  public dispose(): void {
+    for (const tex of this.cache.values()) {
+      tex.dispose();
+    }
+    this.cache.clear();
+    this.pmrem?.dispose();
+    this.pmrem = null;
+    this.activePhase = null;
+  }
+}

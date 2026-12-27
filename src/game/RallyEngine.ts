@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RallyAudio } from './audio';
 import { CAR_COLOR_OPTIONS } from './career';
 import { tintGlbCarPaint } from './carPaint';
@@ -13,7 +12,6 @@ import {
 import { assignBotCarModels, GLB_CAR_SPEC_BY_ID } from './glbCarCatalog';
 import { GlbCarLibrary } from './glbCarLoader';
 import {
-  getDustEmitScale,
   getEnvIntensityMultiplier,
   getTargetFrameIntervalMs,
   getWeatherParticleLimit,
@@ -30,8 +28,15 @@ import {
   type AppliedRendererMetrics,
   type MergedTouchInputs,
 } from './inputMode';
-import { FoliageParticleSystem } from './foliageParticles';
-import { CinematicPostProcessor, type PostProcessConfig } from './postProcessing';
+import { FoliageParticleSystem, getSakuraInfluenceAt } from './foliageParticles';
+import { HdriEnvironmentCache } from './hdriEnvironment';
+import { EnhancedParticleSystem } from './particleSystem';
+import {
+  CinematicPostProcessor,
+  computeColorGradeForScene,
+  type PostProcessConfig,
+} from './postProcessing';
+import { SkidDecalRibbonSystem } from './skidDecals';
 import { VegetationLibrary } from './vegetationModels';
 import {
   getMultiplayerGridSlot,
@@ -121,21 +126,6 @@ import type {
   PerfStats,
 } from './types';
 import { buildHighlandsWorld, type BuiltWorld } from './worldBuilder';
-
-interface DustParticle {
-  active: boolean;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  age: number;
-  maxAge: number;
-  size: number;
-  rot: number;
-  spin: number;
-}
 
 interface CarRenderPose {
   x: number;
@@ -310,10 +300,6 @@ const _sunHalo = new THREE.Color();
 const _skyTopC = new THREE.Color();
 const _skyMidC = new THREE.Color();
 const _skyHorizonC = new THREE.Color();
-const _particleColor = new THREE.Color();
-const _trackColor = new THREE.Color();
-const _quatZ = new THREE.Quaternion();
-const _zAxis = new THREE.Vector3(0, 0, 1);
 
 function detectSoftwareGl(): boolean {
   try {
@@ -498,19 +484,10 @@ export class RallyEngine {
     triangles: 0,
   };
 
-  // Pooled billboard smoke/dust/spray InstancedMesh
-  private dustPool: DustParticle[] = [];
-  private dustCursor = 0;
-  private dustMesh: THREE.InstancedMesh;
-  private dustAlphaAttr: THREE.InstancedBufferAttribute;
-  private dustEmitTimer = 0;
-  private dustSideToggle = false;
-
-  // Paired tire tracks InstancedMesh ring buffer (allocated at max 480; count scaled by graphics preset)
-  private trackMarkCount = 480;
-  private trackMarkCursor = 0;
-  private trackMarkMesh: THREE.InstancedMesh;
-  private trackEmitDist = 0;
+  // Sky-matched HDRI PMREM cache, GPU-instanced FBM particles, and continuous ribbon skid decals
+  private hdriEnv: HdriEnvironmentCache;
+  private enhancedParticles: EnhancedParticleSystem;
+  private skidDecals: SkidDecalRibbonSystem;
   private lastAppliedRenderMetrics: AppliedRendererMetrics | null = null;
   private shadowTexelWorld = 84 / 2048;
 
@@ -586,10 +563,12 @@ export class RallyEngine {
     );
     this.applyRendererResolution(width, height);
 
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.54;
-    pmrem.dispose();
+    this.hdriEnv = new HdriEnvironmentCache(
+      this.renderer,
+      this.isSoftwareGl || this.isMobilePerf
+    );
+    this.hdriEnv.applyToScene(this.scene, this.lastFixedTimePhase);
+    this.scene.environmentIntensity = 0.48;
 
     this.textures = createProceduralTextures(
       this.renderer.capabilities.getMaxAnisotropy()
@@ -614,9 +593,15 @@ export class RallyEngine {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 340;
-    this.sunLight.shadow.bias = -0.00025;
-    this.sunLight.shadow.normalBias = 0.018;
-    this.sunLight.shadow.radius = this.isSoftwareGl ? 1.2 : 2.0;
+    this.sunLight.shadow.bias = -0.00024;
+    this.sunLight.shadow.normalBias = 0.016;
+    this.sunLight.shadow.radius = this.isSoftwareGl
+      ? 1.15
+      : this.graphicsSettings.shadowQuality === 'ultra'
+        ? 2.4
+        : this.graphicsSettings.shadowQuality === 'high'
+          ? 1.8
+          : 1.2;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -713,116 +698,23 @@ export class RallyEngine {
     this.snowPoints.renderOrder = 6;
     this.scene.add(this.snowPoints);
 
-    // Pooled soft billboard smoke/dust/spray InstancedMesh with smooth per-particle alpha fade
-    const dustCapacity = 160;
-    const dustGeo = new THREE.PlaneGeometry(1.0, 1.0);
-    const dustAlphas = new Float32Array(dustCapacity);
-    this.dustAlphaAttr = new THREE.InstancedBufferAttribute(dustAlphas, 1);
-    this.dustAlphaAttr.setUsage(THREE.DynamicDrawUsage);
-    dustGeo.setAttribute('aAlpha', this.dustAlphaAttr);
-    const dustMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uMap: { value: this.textures.smokePuff },
-      },
-      vertexShader: /* glsl */ `
-        attribute float aAlpha;
-        varying vec2 vUv;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          vUv = uv;
-          #ifdef USE_INSTANCING_COLOR
-            vColor = instanceColor;
-          #else
-            vColor = vec3(1.0);
-          #endif
-          vAlpha = aAlpha;
-          vec4 mvPos = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D uMap;
-        varying vec2 vUv;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          if (vAlpha <= 0.005) discard;
-          vec4 tex = texture2D(uMap, vUv);
-          float a = tex.a * vAlpha;
-          if (a <= 0.005) discard;
-          gl_FragColor = vec4(tex.rgb * vColor, a);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, dustCapacity);
-    this.dustMesh.frustumCulled = false;
-    this.dustMesh.renderOrder = 4;
-    _particleColor.setHex(0xd9c3a3);
-    for (let i = 0; i < dustCapacity; i++) {
-      this.dustPool.push({
-        active: false,
-        x: 0,
-        y: -999,
-        z: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        age: 0,
-        maxAge: 0.6,
-        size: 1,
-        rot: 0,
-        spin: 0,
-      });
-      dustAlphas[i] = 0;
-      _dummy.position.set(0, -999, 0);
-      _dummy.scale.setScalar(0.001);
-      _dummy.updateMatrix();
-      this.dustMesh.setMatrixAt(i, _dummy.matrix);
-      this.dustMesh.setColorAt(i, _particleColor);
-    }
-    if (this.dustMesh.instanceColor) {
-      this.dustMesh.instanceColor.needsUpdate = true;
-    }
-    this.dustAlphaAttr.needsUpdate = true;
-    this.scene.add(this.dustMesh);
+    // Enhanced GPU-instanced particle system (FBM drift smoke, gravel pebbles, HDR nitro sparks, river mist)
+    this.enhancedParticles = new EnhancedParticleSystem(
+      this.isSoftwareGl || this.isMobilePerf
+    );
+    this.enhancedParticles.setQualities(
+      this.graphicsSettings.particleQuality,
+      this.graphicsSettings.smokeQuality,
+      this.graphicsSettings.nitroEffectsQuality
+    );
+    this.enhancedParticles.setVisible(false);
+    this.scene.add(this.enhancedParticles.group);
 
-    // Paired tire tracks InstancedMesh (supports surface-tinted marks & dynamic limit)
-    const trackGeo = new THREE.PlaneGeometry(0.36, 1.08);
-    trackGeo.rotateX(-Math.PI / 2);
-    const trackMat = new THREE.MeshBasicMaterial({
-      map: this.textures.tireTrack,
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.58,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    this.trackMarkMesh = new THREE.InstancedMesh(
-      trackGeo,
-      trackMat,
-      this.trackMarkCount
-    );
-    this.trackMarkMesh.frustumCulled = false;
-    this.trackMarkMesh.renderOrder = 2;
-    this.trackMarkMesh.count = Math.min(
-      this.trackMarkCount,
-      this.graphicsSettings.tireMarkLimit
-    );
-    _trackColor.setHex(0x1f2226);
-    for (let i = 0; i < this.trackMarkCount; i++) {
-      this.trackMarkMesh.setColorAt(i, _trackColor);
-    }
-    if (this.trackMarkMesh.instanceColor) {
-      this.trackMarkMesh.instanceColor.needsUpdate = true;
-    }
-    this.resetTireTracks();
-    this.scene.add(this.trackMarkMesh);
+    // Continuous curved ribbon skid-mark decal system (player + local remote multiplayer vehicles)
+    this.skidDecals = new SkidDecalRibbonSystem(this.isMobilePerf ? 360 : 720);
+    this.skidDecals.setSegmentLimit(this.graphicsSettings.tireMarkLimit);
+    this.skidDecals.setVisible(false);
+    this.scene.add(this.skidDecals.mesh);
 
     // Build connected 6 km x 4 km world & industrial car showroom once
     this.world = buildHighlandsWorld(
@@ -916,14 +808,9 @@ export class RallyEngine {
   }
 
   private resetTireTracks(): void {
-    _dummy.position.set(0, -999, 0);
-    _dummy.scale.setScalar(0.001);
-    _dummy.updateMatrix();
-    for (let i = 0; i < this.trackMarkCount; i++) {
-      this.trackMarkMesh.setMatrixAt(i, _dummy.matrix);
-    }
-    this.trackMarkMesh.instanceMatrix.needsUpdate = true;
-    this.trackMarkCursor = 0;
+    this.skidDecals?.reset();
+    this.enhancedParticles?.reset();
+    this.postProcessor?.resetMotionBlur();
   }
 
   private getBotColor(botIndex: number): CarColorId {
@@ -1485,8 +1372,15 @@ export class RallyEngine {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.updateProjectionMatrix();
-    this.sunLight.shadow.radius =
-      next.shadowQuality === 'ultra' ? 2.0 : next.shadowQuality === 'high' ? 1.5 : 1.0;
+    this.sunLight.shadow.radius = this.isSoftwareGl
+      ? 1.15
+      : next.shadowQuality === 'ultra'
+        ? 2.4
+        : next.shadowQuality === 'high'
+          ? 1.8
+          : next.shadowQuality === 'medium'
+            ? 1.2
+            : 1.0;
 
     if (this.world) {
       this.world.chunkManager.setLowQuality(next.treeQuality === 'low');
@@ -1494,12 +1388,12 @@ export class RallyEngine {
       this.world.chunkManager.setRenderDistanceScale(next.renderDistanceScale);
     }
     this.foliageParticles?.setEffectsQuality(next.particleQuality);
-
-    const trackLimit = Math.max(40, Math.min(this.trackMarkCount, next.tireMarkLimit));
-    this.trackMarkMesh.count = trackLimit;
-    if (this.trackMarkCursor >= trackLimit) {
-      this.trackMarkCursor = 0;
-    }
+    this.enhancedParticles?.setQualities(
+      next.particleQuality,
+      next.smokeQuality,
+      next.nitroEffectsQuality
+    );
+    this.skidDecals?.setSegmentLimit(next.tireMarkLimit);
 
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
@@ -1579,20 +1473,48 @@ export class RallyEngine {
   private renderSceneFrame(lighting?: EvaluatedTimeLighting): void {
     const l = lighting ?? this.getLighting();
     const speedFrac = Math.min(1, this.car.speed / RALLY_TUNING.maxForwardSpeed);
-    const nitroBoost = this.car.nitroActive ? 0.45 + this.car.nitroStage * 0.18 : 0;
+    const nitroBoost = this.car.nitroActive ? 0.35 + this.car.nitroStage * 0.16 : 0;
     const motionBlurStrength =
       this.screen === 'playing' && this.graphicsSettings.motionBlur
-        ? Math.min(1.0, Math.max(0, (speedFrac - 0.45) * 0.5 + nitroBoost))
+        ? Math.min(0.85, Math.max(0, (speedFrac - 0.42) * 0.48 + nitroBoost))
         : 0;
+
+    const reg = getRegionalWeights(this.car.x, this.car.z);
+    const total = reg.mustang + reg.ridge + reg.rain || 1;
+    const weather = this.getEffectiveWeather();
+    const grade = computeColorGradeForScene({
+      phase: l.activePhaseId,
+      mustangWeight: reg.mustang / total,
+      rainWeight: reg.rain / total,
+      sakuraInfluence: getSakuraInfluenceAt(this.car.x, this.car.z),
+      isSnowWeather: weather === 'snow',
+      isRainWeather: weather === 'rain',
+      baseWarmth: l.gradeWarmth,
+    });
+
+    // Subtle HDR-only selective bloom strictly on Ultra & Cinematic presets (no Bloom UI toggle)
+    const preset = this.graphicsSettings.preset;
+    const selectiveBloomStrength =
+      this.screen !== 'title' && !this.isSoftwareGl
+        ? preset === 'cinematic'
+          ? 0.28
+          : preset === 'ultra'
+            ? 0.22
+            : 0.0
+        : 0.0;
+
     const cfg: PostProcessConfig = {
       colorGrading: this.graphicsSettings.fogQuality !== 'low',
       vignette: this.graphicsSettings.colorGrading && this.screen !== 'title',
       motionBlur: this.graphicsSettings.motionBlur && motionBlurStrength > 0.01,
-      saturation: this.getEffectiveWeather() === 'rain' ? 0.96 : 1.04,
-      contrast: 1.03,
-      warmth: l.gradeWarmth * 0.65,
-      vignetteIntensity: 0.1,
+      saturation: grade.saturation,
+      contrast: grade.contrast,
+      warmth: grade.warmth,
+      shadowTint: grade.shadowTint,
+      highlightTint: grade.highlightTint,
+      vignetteIntensity: 0.10,
       motionBlurStrength,
+      selectiveBloomStrength,
     };
     this.postProcessor.render(this.scene, this.camera, cfg);
   }
@@ -1655,6 +1577,7 @@ export class RallyEngine {
     this.rimLight.intensity = preset.rimIntensity;
 
     this.renderer.toneMappingExposure = preset.exposure;
+    this.hdriEnv.applyToScene(this.scene, preset.activePhaseId);
     this.scene.environmentIntensity =
       preset.envIntensity * getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
     this.showroom?.updateAtmosphere(preset);
@@ -1713,8 +1636,8 @@ export class RallyEngine {
     if (this.world) {
       this.world.root.visible = !isTitle;
     }
-    this.dustMesh.visible = !isTitle;
-    this.trackMarkMesh.visible = !isTitle;
+    this.enhancedParticles.setVisible(!isTitle);
+    this.skidDecals.setVisible(!isTitle);
     const weather = this.getEffectiveWeather();
     this.rainLines.visible = !isTitle && weather === 'rain';
     this.snowPoints.visible = !isTitle && weather === 'snow';
@@ -1789,8 +1712,14 @@ export class RallyEngine {
         weather === 'clear'
           ? preset.activePhaseId === 'night'
             ? 0.16
-            : 0.94
+            : 0.92
           : 0.80,
+      cloudDetail:
+        this.isSoftwareGl || this.isMobilePerf || this.graphicsSettings.preset === 'low'
+          ? 0.35
+          : this.graphicsSettings.preset === 'medium'
+            ? 0.65
+            : 1.0,
     };
   }
 
@@ -2493,6 +2422,7 @@ export class RallyEngine {
   public setCameraMode(mode: CameraViewId, emitCareer = false): void {
     if (this.cameraMode === mode) return;
     this.cameraMode = mode;
+    this.postProcessor?.resetMotionBlur();
     document.body.dataset.cameraMode = mode;
     if (emitCareer) {
       this.callbacks.onCameraModeChange?.(mode);
@@ -3680,6 +3610,37 @@ export class RallyEngine {
           }
         }
       }
+
+      // Generate local continuous skid ribbons for nearby remote multiplayer cars (zero Firebase payload)
+      const distSqPlayer =
+        (entry.renderedX - this.car.x) * (entry.renderedX - this.car.x) +
+        (entry.renderedZ - this.car.z) * (entry.renderedZ - this.car.z);
+      if (distSqPlayer < 140 * 140 && entry.state.connected && entry.renderedSpeed > 4.0) {
+        const velYaw = Math.hypot(pose.vx, pose.vz) > 2.0 ? Math.atan2(-pose.vx, -pose.vz) : pose.yaw;
+        let slip = velYaw - pose.yaw;
+        while (slip > Math.PI) slip -= Math.PI * 2;
+        while (slip < -Math.PI) slip += Math.PI * 2;
+        const weatherNow = this.getEffectiveWeather();
+        this.skidDecals.sampleVehicle({
+          vehicleId: `remote_${entry.state.uid}`,
+          x: entry.renderedX,
+          y: entry.renderedY,
+          z: entry.renderedZ,
+          yaw: entry.renderedYaw,
+          pitch: 0,
+          roll: 0,
+          speed: entry.renderedSpeed,
+          slipAngle: slip,
+          brake: latest?.brake ? 0.9 : 0,
+          handbrake: 0,
+          grounded: true,
+          surface: weatherNow === 'rain' ? 'wet_pavement' : 'dry_pavement',
+          isSnowWeather: weatherNow === 'snow',
+          isWetWeather: weatherNow === 'rain',
+        });
+      } else {
+        this.skidDecals.breakVehicleTrail(`remote_${entry.state.uid}`);
+      }
     }
   }
 
@@ -4007,186 +3968,48 @@ export class RallyEngine {
   }
 
   private updateDustAndTracks(dt: number): void {
-    const absSlip = Math.abs(this.car.slipAngle);
     const weather = this.getEffectiveWeather();
     const isSnow = weather === 'snow';
     const isWet = weather === 'rain' || this.car.surface === 'wet_pavement';
-    const isGravelOrMud =
-      this.car.surface === 'gravel' || this.car.surface === 'mud';
-    const isOffRoadDust = isGravelOrMud || isSnow;
 
-    // On normal roads, smoke appears strictly while braking, drifting, or launching from a stop
-    const isBraking = this.car.brake > 0.35 && this.car.speed > 3.2;
-    const isDrifting =
-      (absSlip > 0.2 || this.car.handbrake > 0.25) && this.car.speed > 4.0;
-    const isLaunching =
-      this.car.throttle > 0.35 && this.car.speed > 0.35 && this.car.speed < 8.0;
+    this.enhancedParticles.update(dt, this.camera, {
+      x: this.car.x,
+      y: this.car.y,
+      z: this.car.z,
+      vx: this.car.vx,
+      vz: this.car.vz,
+      yaw: this.car.yaw,
+      speed: this.car.speed,
+      slipAngle: this.car.slipAngle,
+      throttle: this.car.throttle,
+      brake: this.car.brake,
+      handbrake: this.car.handbrake,
+      grounded: this.car.grounded,
+      surface: this.car.surface,
+      isSnowWeather: isSnow,
+      isWetWeather: isWet,
+      nitroActive: this.car.nitroActive,
+      nitroStage: this.car.nitroStage,
+    });
 
-    const slipEmit =
-      this.car.grounded &&
-      (isOffRoadDust ? this.car.speed > 3.5 : isBraking || isDrifting || isLaunching);
-
-    const smokeScale = Math.min(
-      getDustEmitScale(this.graphicsSettings.smokeQuality),
-      getDustEmitScale(this.graphicsSettings.particleQuality)
-    );
-    const baseInterval = isDrifting
-      ? 0.032
-      : isBraking
-        ? 0.045
-        : isLaunching
-          ? 0.068
-          : 0.052;
-    const emitInterval = baseInterval / Math.max(0.25, smokeScale);
-
-    this.dustEmitTimer += dt;
-    if (slipEmit && this.dustEmitTimer >= emitInterval) {
-      this.dustEmitTimer = Math.random() * emitInterval * 0.3;
-      const rightX = Math.cos(this.car.yaw);
-      const rightZ = -Math.sin(this.car.yaw);
-      const fwdX = -Math.sin(this.car.yaw);
-      const fwdZ = -Math.cos(this.car.yaw);
-
-      if (isSnow) {
-        _particleColor.setHex(0xebf4ff);
-      } else if (isGravelOrMud) {
-        _particleColor.setHex(0xc8aa80);
-      } else {
-        _particleColor.setHex(0xe8edf2);
-      }
-
-      // Emit alternating/staggered wisps for organic smoke trails (never robotic polka-dot pairs)
-      const emitBoth = isDrifting || (isGravelOrMud && this.car.speed > 14);
-      const sides: number[] = emitBoth
-        ? [-0.8 + (Math.random() - 0.5) * 0.16, 0.8 + (Math.random() - 0.5) * 0.16]
-        : [(this.dustSideToggle ? 0.78 : -0.78) + (Math.random() - 0.5) * 0.22];
-      this.dustSideToggle = !this.dustSideToggle;
-
-      for (const side of sides) {
-        const idx = this.dustCursor;
-        const p = this.dustPool[idx];
-        this.dustCursor = (idx + 1) % this.dustPool.length;
-        const jitterBack = 1.4 + Math.random() * 0.35;
-        p.active = true;
-        p.age = 0;
-        p.maxAge = (isDrifting ? 0.58 : isGravelOrMud ? 0.62 : 0.44) + Math.random() * 0.26;
-        p.size =
-          (isGravelOrMud ? 1.45 : isDrifting ? 1.2 : 0.88) +
-          Math.min(1.1, absSlip * 1.4) +
-          Math.random() * 0.38;
-        p.x = this.car.x + rightX * side - fwdX * jitterBack;
-        p.y = this.car.y + 0.24 + Math.random() * 0.14;
-        p.z = this.car.z + rightZ * side - fwdZ * jitterBack;
-        const spread = (Math.random() - 0.5) * (isDrifting ? 2.1 : 1.15);
-        p.vx = rightX * spread - fwdX * (0.9 + Math.random() * 1.4);
-        p.vy = 0.6 + Math.random() * 0.75;
-        p.vz = rightZ * spread - fwdZ * (0.9 + Math.random() * 1.4);
-        p.rot = Math.random() * Math.PI * 2;
-        p.spin = (Math.random() - 0.5) * 1.4;
-        this.dustMesh.setColorAt(idx, _particleColor);
-      }
-      if (this.dustMesh.instanceColor) {
-        this.dustMesh.instanceColor.needsUpdate = true;
-      }
-    }
-
-    let dustDirty = false;
-    const peakOpacity = isGravelOrMud ? 0.42 : isSnow ? 0.38 : isDrifting ? 0.36 : 0.26;
-    const alphas = this.dustAlphaAttr.array as Float32Array;
-    for (let i = 0; i < this.dustPool.length; i++) {
-      const p = this.dustPool[i];
-      if (!p.active) continue;
-      dustDirty = true;
-      p.age += dt;
-      if (p.age >= p.maxAge) {
-        p.active = false;
-        alphas[i] = 0;
-        _dummy.position.set(0, -999, 0);
-        _dummy.scale.setScalar(0.001);
-        _dummy.updateMatrix();
-        this.dustMesh.setMatrixAt(i, _dummy.matrix);
-        continue;
-      }
-      const drag = 1 - Math.min(1, dt * 1.8);
-      p.vx *= drag;
-      p.vz *= drag;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z += p.vz * dt;
-      p.rot += p.spin * dt;
-      const t = p.age / p.maxAge;
-      const fadeIn = Math.min(1, t / 0.16);
-      const fadeOut = (1 - t) * (1 - t);
-      alphas[i] = fadeIn * fadeOut * peakOpacity;
-      const s = p.size * (0.62 + t * 1.75);
-      _dummy.position.set(p.x, p.y, p.z);
-      _quatZ.setFromAxisAngle(_zAxis, p.rot);
-      _dummy.quaternion.copy(this.camera.quaternion).multiply(_quatZ);
-      _dummy.scale.setScalar(Math.max(0.01, s));
-      _dummy.updateMatrix();
-      this.dustMesh.setMatrixAt(i, _dummy.matrix);
-    }
-    if (dustDirty) {
-      this.dustMesh.instanceMatrix.needsUpdate = true;
-      this.dustAlphaAttr.needsUpdate = true;
-    }
-
-    this.trackEmitDist += this.car.speed * dt;
-    const leavingTracks =
-      this.car.grounded &&
-      this.car.speed > 3.5 &&
-      (absSlip > 0.14 ||
-        this.car.handbrake > 0.3 ||
-        this.car.brake > 0.5 ||
-        isGravelOrMud ||
-        isSnow);
-
-    const activeLimit = Math.max(
-      40,
-      Math.min(this.trackMarkCount, this.graphicsSettings.tireMarkLimit)
-    );
-    if (leavingTracks && this.trackEmitDist >= 0.72) {
-      this.trackEmitDist = 0;
-      const rightX = Math.cos(this.car.yaw);
-      const rightZ = -Math.sin(this.car.yaw);
-      const fwdX = -Math.sin(this.car.yaw);
-      const fwdZ = -Math.cos(this.car.yaw);
-      const trackYaw =
-        this.car.speed > 2.0
-          ? Math.atan2(-this.car.vx, -this.car.vz)
-          : this.car.yaw;
-
-      if (isSnow) {
-        _trackColor.setHex(0x8899ad);
-      } else if (isGravelOrMud) {
-        _trackColor.setHex(0x5c462e);
-      } else if (isWet) {
-        _trackColor.setHex(0x283545);
-      } else {
-        _trackColor.setHex(0x16181c);
-      }
-
-      for (const side of [-0.82, 0.82]) {
-        const idx = this.trackMarkCursor % activeLimit;
-        this.trackMarkCursor = (this.trackMarkCursor + 1) % activeLimit;
-        _dummy.position.set(
-          this.car.x + rightX * side - fwdX * 1.15,
-          this.car.y + 0.068,
-          this.car.z + rightZ * side - fwdZ * 1.15
-        );
-        _dummy.rotation.order = 'YXZ';
-        _dummy.rotation.set(this.car.pitch * 0.85, trackYaw, this.car.roll * 0.5);
-        _dummy.scale.set(1, 1, 1);
-        _dummy.updateMatrix();
-        _dummy.rotation.order = 'XYZ';
-        this.trackMarkMesh.setMatrixAt(idx, _dummy.matrix);
-        this.trackMarkMesh.setColorAt(idx, _trackColor);
-      }
-      this.trackMarkMesh.instanceMatrix.needsUpdate = true;
-      if (this.trackMarkMesh.instanceColor) {
-        this.trackMarkMesh.instanceColor.needsUpdate = true;
-      }
-    }
+    this.skidDecals.sampleVehicle({
+      vehicleId: 'player',
+      x: this.car.x,
+      y: this.car.y,
+      z: this.car.z,
+      yaw: this.car.yaw,
+      pitch: this.car.pitch,
+      roll: this.car.roll,
+      speed: this.car.speed,
+      slipAngle: this.car.slipAngle,
+      brake: this.car.brake,
+      handbrake: this.car.handbrake,
+      grounded: this.car.grounded,
+      surface: this.car.surface,
+      isSnowWeather: isSnow,
+      isWetWeather: isWet,
+    });
+    this.skidDecals.update(dt);
   }
 
   private getRacerProgressInputs(): RacerProgressInput[] {
@@ -4408,10 +4231,9 @@ export class RallyEngine {
     (this.rainLines.material as THREE.Material).dispose();
     this.snowPoints.geometry.dispose();
     (this.snowPoints.material as THREE.Material).dispose();
-    this.dustMesh.geometry.dispose();
-    (this.dustMesh.material as THREE.Material).dispose();
-    this.trackMarkMesh.geometry.dispose();
-    (this.trackMarkMesh.material as THREE.Material).dispose();
+    this.hdriEnv?.dispose();
+    this.enhancedParticles?.dispose();
+    this.skidDecals?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

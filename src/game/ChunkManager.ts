@@ -40,9 +40,11 @@ import {
 } from './obstacles';
 import { evaluateChunkTerrainVertexY, sampleChunkTriangleHeightAt } from './roadAudit';
 import {
+  domainWarpedFbm,
   getNearestRoadDistance,
   getRegionalWeights,
   getRoadSurfaceY,
+  ridgedFbm,
   sampleNaturalTerrainHeightAt,
   sampleRiverDistance,
   smoothNoise,
@@ -228,17 +230,61 @@ export class ChunkManager {
     this.root.name = 'World_Chunks';
 
     this.assets = {
-      terrainMat: new THREE.MeshStandardMaterial({
-        map: textures.terrainGround,
-        normalMap: textures.terrainNormal,
-        normalScale: new THREE.Vector2(0.28, 0.28),
-        vertexColors: true,
-        roughness: 0.96,
-        metalness: 0.0,
-        envMapIntensity: 0.14,
-        flatShading: false,
-        side: THREE.DoubleSide,
-      }),
+      terrainMat: (() => {
+        const m = new THREE.MeshStandardMaterial({
+          map: textures.terrainGround,
+          normalMap: textures.terrainNormal,
+          normalScale: new THREE.Vector2(0.28, 0.28),
+          vertexColors: true,
+          roughness: 0.97,
+          metalness: 0.0,
+          envMapIntensity: 0.08,
+          flatShading: false,
+          side: THREE.DoubleSide,
+        });
+        if (!isSoftwareGl && !isMobilePerf) {
+          const uWind = this.windUniform;
+          m.onBeforeCompile = (shader) => {
+            shader.uniforms.uCloudShadowTime = uWind;
+            shader.vertexShader = shader.vertexShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+                varying vec2 vCloudShadowPos;`
+              )
+              .replace(
+                '#include <worldpos_vertex>',
+                `#include <worldpos_vertex>
+                vec4 csWorldPos = vec4(transformed, 1.0);
+                #ifdef USE_INSTANCING
+                  csWorldPos = instanceMatrix * csWorldPos;
+                #endif
+                csWorldPos = modelMatrix * csWorldPos;
+                vCloudShadowPos = csWorldPos.xz;`
+              );
+            shader.fragmentShader = shader.fragmentShader
+              .replace(
+                '#include <common>',
+                `#include <common>
+                uniform float uCloudShadowTime;
+                varying vec2 vCloudShadowPos;`
+              )
+              .replace(
+                '#include <dithering_fragment>',
+                `{
+                  vec2 csUv = vCloudShadowPos * 0.0022 + vec2(uCloudShadowTime * 0.011, uCloudShadowTime * 0.004);
+                  float csPatch = sin(csUv.x * 2.1 + sin(csUv.y * 1.6)) * 0.5 + 0.5;
+                  csPatch *= sin(csUv.y * 2.5 - csUv.x * 0.9 + 1.4) * 0.5 + 0.5;
+                  float cloudShade = mix(1.0, 0.91, smoothstep(0.46, 0.80, csPatch));
+                  gl_FragColor.rgb *= cloudShade;
+                }
+                #include <dithering_fragment>`
+              );
+          };
+          m.customProgramCacheKey = () => 'terrain_cloud_shadow_v1';
+        }
+        return m;
+      })(),
       wallMat: new THREE.MeshStandardMaterial({
         map: textures.stoneWall,
         normalMap: textures.stoneWallNormal,
@@ -773,23 +819,31 @@ export class ChunkManager {
       if (riv.dist < riv.halfWidth + 24 && hy < riv.riverY + 5.5) {
         c.setHex(riv.isBraided ? 0xaba295 : 0x8b8172);
       } else if (riv.dist < riv.halfWidth + 46 && hy < riv.riverY + 26 && reg.mustang <= 0.55) {
-        c.setHex(n > 0.5 ? 0x7a6e60 : 0x675e53); // rocky river gorge canyon cliff walls
+        const strata = domainWarpedFbm(wx * 0.018, hy * 0.09);
+        c.setHex(strata > 0.52 ? 0x7a6e60 : 0x62594e); // rocky river gorge canyon cliff walls
       } else if (reg.mustang > 0.55) {
-        c.setHex(n > 0.48 ? 0xcd9760 : 0xb37e4e);
+        const strata = ridgedFbm(wx * 0.012, hy * 0.08 + wz * 0.008, 3);
+        if (slopeApprox > 0.72) {
+          c.setHex(strata > 0.54 ? 0xb58152 : 0x936946); // dramatic Mustang sandstone cliff strata
+        } else {
+          c.setHex(n > 0.48 ? 0xcd9760 : 0xb37e4e);
+        }
       } else if (reg.rain > 0.5) {
         const terraceFrac = ((hy / 3.6) % 1 + 1) % 1;
-        if (slopeApprox > 1.02) c.setHex(nFine > 0.5 ? 0x5d6854 : 0x4f5a48);
-        else if (terraceFrac > 0.82 && nearRoadDist > 22) c.setHex(0x466d3e);
-        else c.setHex(n > 0.52 ? 0x3b7339 : 0x4d883f);
+        const ridgeAccent = ridgedFbm(wx * 0.009, wz * 0.009, 3);
+        if (slopeApprox > 0.96) c.setHex(ridgeAccent > 0.52 ? 0x69705b : 0x505a48);
+        else if (terraceFrac > 0.82 && nearRoadDist > 22) c.setHex(0x3f763c);
+        else c.setHex(n > 0.52 ? 0x3f763c : 0x5f8f42);
       } else {
-        // Soft painterly anime hillsides: natural sage, meadow, and olive greens (zero neon)
+        // Painterly anime hillsides tuned to #7DA84D sunlit grass, #3F763C foliage, #345747 shadow hollows
         const band = Math.floor(hy / 4.2);
         const frac = ((hy / 4.2) % 1 + 1) % 1;
         const plotGold = smoothNoise(Math.floor(wx / 60) * 0.7 + band * 0.37, Math.floor(wz / 60) * 0.7);
-        if (slopeApprox > 1.04) {
-          c.setHex(nFine > 0.52 ? 0x5d6854 : 0x4f5a48); // muted mossy-slate cliff cut
+        const ridgeMix = ridgedFbm(wx * 0.0085, wz * 0.0085, 3);
+        if (slopeApprox > 0.98) {
+          c.setHex(ridgeMix > 0.55 ? 0x6d725e : 0x525b49); // muted mossy-slate cliff cut
         } else if (frac > 0.82 && nearRoadDist > 24 && slopeApprox < 0.65) {
-          c.setHex(0x467635); // soft mossy terrace riser
+          c.setHex(0x3f763c); // natural mossy terrace riser
         } else if (
           nearRoadDist > 34 &&
           slopeApprox < 0.48 &&
@@ -799,15 +853,15 @@ export class ChunkManager {
         ) {
           c.setHex(n > 0.5 ? 0xb5a454 : 0xa39348); // gentle dry meadow patch far from road
         } else {
-          const grassBlend = n * 0.65 + nFine * 0.35;
+          const grassBlend = n * 0.5 + nFine * 0.25 + ridgeMix * 0.25;
           if (nearRoadDist < 12.0) {
-            c.setHex(grassBlend > 0.48 ? 0x55893d : 0x467635); // soft natural green verge
-          } else if (grassBlend > 0.62) {
-            c.setHex(0x5c9140); // sunlit sage meadow green
-          } else if (grassBlend > 0.34) {
-            c.setHex(0x4b8038); // balanced mid-hill green
+            c.setHex(grassBlend > 0.48 ? 0x709c48 : 0x52823d); // natural warm grass verge
+          } else if (grassBlend > 0.64) {
+            c.setHex(0x7da84d); // exact sunlit meadow grass #7DA84D
+          } else if (grassBlend > 0.36) {
+            c.setHex(0x5c8f42); // balanced mid-hill green
           } else {
-            c.setHex(0x3b6a38); // cool olive-moss shaded hollows
+            c.setHex(0x345747); // deep shaded vegetation hollow #345747
           }
         }
       }

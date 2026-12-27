@@ -29,6 +29,38 @@ export function fbm(x: number, z: number): number {
   );
 }
 
+/**
+ * Deterministic ridged multifractal FBM (0..1) producing crisp alpine crestlines
+ * and layered rock ridges for off-road terrain and vertex shading.
+ */
+export function ridgedFbm(x: number, z: number, octaves = 4): number {
+  let sum = 0;
+  let amp = 0.52;
+  let freq = 1.0;
+  let norm = 0;
+  let prev = 1.0;
+  for (let i = 0; i < octaves; i++) {
+    const n = smoothNoise(x * freq + i * 13.7, z * freq - i * 9.3) * 2.0 - 1.0;
+    const ridge = 1.0 - Math.abs(n);
+    const sharp = ridge * ridge * prev;
+    prev = Math.min(1.0, Math.max(0.25, sharp * 1.6));
+    sum += sharp * amp;
+    norm += amp;
+    freq *= 2.07;
+    amp *= 0.48;
+  }
+  return norm > 0 ? Math.max(0, Math.min(1, sum / norm)) : 0;
+}
+
+/**
+ * Deterministic domain-warped FBM (0..1) for organic painterly soil/strata bands.
+ */
+export function domainWarpedFbm(x: number, z: number): number {
+  const wx = (fbm(x + 3.1, z + 1.7) - 0.5) * 1.35;
+  const wz = (fbm(x - 4.8, z + 6.3) - 0.5) * 1.35;
+  return fbm(x + wx, z + wz);
+}
+
 export function terraceQuantize(h: number, stepH: number, sharpness = 0.68): number {
   const scaled = h / stepH;
   const floorVal = Math.floor(scaled);
@@ -260,7 +292,12 @@ export function getNearestRoadDistance(x: number, z: number, maxRadius = 150): n
  * sculpted terraced ridges in Ridge Road, steep wooded spurs in After the Rain,
  * and broad valley flats with tall canyon walls in Wind Valley.
  */
-function naturalLandscapeHeight(x: number, z: number, w: RegionalWeights): number {
+function naturalLandscapeHeight(
+  x: number,
+  z: number,
+  w: RegionalWeights,
+  isFarOffRoad = false
+): number {
   const nMacro = (fbm(x * 0.0017, z * 0.0017) - 0.5) * 48;
   const nDetail = (fbm(x * 0.0085 + 11.4, z * 0.0085 - 7.2) - 0.5) * 15;
 
@@ -306,7 +343,12 @@ function naturalLandscapeHeight(x: number, z: number, w: RegionalWeights): numbe
   // 3. Wind Valley (Mustang dry valley): broad open riverbed floor + dramatic tall canyon walls
   const distFromBed = Math.max(0, w.gorgeDist - (w.riverHalfW + 38));
   const canyonRise = Math.min(188, Math.pow(distFromBed * 0.044, 1.38) * 16);
-  let mustangH = w.riverY + 2.2 + canyonRise + nDetail * 0.65;
+  const canyonWallMask = w.mustang > 0.08 ? smoothstep(58, 175, distFromBed) : 0;
+  const mustangRidgeDetail =
+    canyonWallMask > 0.01
+      ? (ridgedFbm(x * 0.0046, z * 0.0046, 3) - 0.35) * 26 * canyonWallMask
+      : 0;
+  let mustangH = w.riverY + 2.2 + canyonRise + nDetail * 0.65 + mustangRidgeDetail;
   const hawaDist = Math.hypot((x + 2320) * 0.65, z + 600);
   if (hawaDist < 190) {
     const hawaBlend = 1 - smoothstep(55, 190, hawaDist);
@@ -317,10 +359,17 @@ function naturalLandscapeHeight(x: number, z: number, w: RegionalWeights): numbe
   const weightSum = w.mustang + w.ridge + w.rain || 1;
   let baseH = (mustangH * w.mustang + ridgeH * w.ridge + rainH * w.rain) / weightSum;
 
+  // Off-road alpine crest detail applied strictly when caller confirms no nearby road samples
+  if (isFarOffRoad) {
+    const alpineCrest = (ridgedFbm(x * 0.0038 + 4.1, z * 0.0038 - 2.3, 3) - 0.38) * 14;
+    baseH += alpineCrest;
+  }
+
   // Northern far-mountain foothills boost rising steeply toward Himalayan skyline
   if (z < -1250) {
     const northRamp = Math.min(1, (-1250 - z) / 720);
-    baseH += northRamp * northRamp * 155;
+    const himalayanSpurs = (ridgedFbm(x * 0.0029, z * 0.0029, 3) - 0.28) * 42;
+    baseH += northRamp * northRamp * 155 + northRamp * himalayanSpurs;
   }
 
   // Carve the central turquoise river gorge cleanly down to riverbed (keeps >= 24m clearance under bridge!)
