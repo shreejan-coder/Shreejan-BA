@@ -12,6 +12,7 @@ import {
 import { assignBotCarModels, GLB_CAR_SPEC_BY_ID } from './glbCarCatalog';
 import { GlbCarLibrary } from './glbCarLoader';
 import {
+  computeEffectiveExposure,
   getEnvIntensityMultiplier,
   getTargetFrameIntervalMs,
   getWeatherParticleLimit,
@@ -1728,7 +1729,12 @@ export class RallyEngine {
       warmth: grade.warmth,
       shadowTint: grade.shadowTint,
       highlightTint: grade.highlightTint,
-      vignetteIntensity: 0.10,
+      vignetteIntensity:
+        l.activePhaseId === 'night'
+          ? 0.10
+          : l.activePhaseId === 'golden_hour'
+            ? 0.06
+            : 0.045,
       motionBlurStrength,
       selectiveBloomStrength,
     };
@@ -1795,7 +1801,10 @@ export class RallyEngine {
     this.rimLight.color.setHex(preset.rimColor);
     this.rimLight.intensity = preset.rimIntensity;
 
-    this.renderer.toneMappingExposure = preset.exposure;
+    this.renderer.toneMappingExposure = computeEffectiveExposure(
+      preset.exposure,
+      this.graphicsSettings.brightness
+    );
     this.hdriEnv.applyToScene(this.scene, preset.activePhaseId);
     this.scene.environmentIntensity =
       preset.envIntensity * getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
@@ -1928,6 +1937,14 @@ export class RallyEngine {
           : weather === 'mist' || weather === 'snow'
             ? 0.22
             : Math.min(1.0, 0.35 + preset.sunHaloOpacity * 0.7),
+      sunRays:
+        weather === 'rain'
+          ? 0.0
+          : weather === 'snow'
+            ? preset.sunRays * 0.2
+            : weather === 'mist'
+              ? preset.sunRays * 0.65
+              : preset.sunRays,
       cloudOpacity:
         weather === 'clear'
           ? preset.activePhaseId === 'night'

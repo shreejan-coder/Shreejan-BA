@@ -64,6 +64,7 @@ export interface SkyAnimationOptions {
   skyMidColor?: THREE.Color;
   skyHorizonColor?: THREE.Color;
   sunGlow?: number;
+  sunRays?: number;
   cloudOpacity?: number;
   cloudQuality?: number;
 }
@@ -1091,9 +1092,82 @@ export function buildHighlandsWorld(
   sunHaloSprite.scale.set(1750, 1750, 1);
   sunHaloSprite.renderOrder = -9;
   sunGroup.add(sunHaloSprite);
+
+  // Soft anime radial morning sun-rays sprite (additive, only active when sunRays > 0)
+  const rayCanvas = document.createElement('canvas');
+  rayCanvas.width = 512;
+  rayCanvas.height = 512;
+  const rCtx = rayCanvas.getContext('2d');
+  if (rCtx) {
+    const cx = 256;
+    const cy = 256;
+    const maxR = 252;
+    rCtx.clearRect(0, 0, 512, 512);
+    // Soft radial rays with natural uneven lengths & widths
+    const rayDefs = [
+      { ang: 0.08, width: 0.11, len: 1.0, alpha: 0.42 },
+      { ang: 0.52, width: 0.07, len: 0.86, alpha: 0.34 },
+      { ang: 0.96, width: 0.13, len: 0.98, alpha: 0.40 },
+      { ang: 1.48, width: 0.06, len: 0.80, alpha: 0.28 },
+      { ang: 1.92, width: 0.10, len: 0.94, alpha: 0.36 },
+      { ang: 2.38, width: 0.08, len: 0.84, alpha: 0.30 },
+      { ang: 2.86, width: 0.12, len: 0.96, alpha: 0.38 },
+      { ang: 3.36, width: 0.06, len: 0.78, alpha: 0.26 },
+      { ang: 3.82, width: 0.11, len: 0.95, alpha: 0.36 },
+      { ang: 4.30, width: 0.07, len: 0.82, alpha: 0.28 },
+      { ang: 4.82, width: 0.12, len: 0.98, alpha: 0.40 },
+      { ang: 5.36, width: 0.06, len: 0.84, alpha: 0.30 },
+      { ang: 5.82, width: 0.09, len: 0.92, alpha: 0.34 },
+    ];
+    for (const r of rayDefs) {
+      rCtx.save();
+      rCtx.translate(cx, cy);
+      rCtx.rotate(r.ang);
+      const grad = rCtx.createLinearGradient(0, 0, maxR * r.len, 0);
+      grad.addColorStop(0.0, `rgba(255, 248, 220, ${r.alpha})`);
+      grad.addColorStop(0.18, `rgba(255, 232, 178, ${r.alpha * 0.85})`);
+      grad.addColorStop(0.55, `rgba(255, 220, 150, ${r.alpha * 0.32})`);
+      grad.addColorStop(1.0, 'rgba(255, 210, 130, 0)');
+      rCtx.fillStyle = grad;
+      const spread = Math.tan(r.width) * maxR * r.len;
+      rCtx.beginPath();
+      rCtx.moveTo(0, 0);
+      rCtx.lineTo(maxR * r.len, -spread);
+      rCtx.lineTo(maxR * r.len, spread);
+      rCtx.closePath();
+      rCtx.fill();
+      rCtx.restore();
+    }
+    // Smooth central glow veil so shafts feather naturally out of the sun core
+    const centerGlow = rCtx.createRadialGradient(cx, cy, 8, cx, cy, 92);
+    centerGlow.addColorStop(0, 'rgba(255, 250, 230, 0.55)');
+    centerGlow.addColorStop(0.5, 'rgba(255, 234, 185, 0.18)');
+    centerGlow.addColorStop(1, 'rgba(255, 220, 155, 0)');
+    rCtx.fillStyle = centerGlow;
+    rCtx.beginPath();
+    rCtx.arc(cx, cy, 92, 0, Math.PI * 2);
+    rCtx.fill();
+  }
+  const sunRaysTex = new THREE.CanvasTexture(rayCanvas);
+  sunRaysTex.colorSpace = THREE.SRGBColorSpace;
+  const sunRaysMat = new THREE.SpriteMaterial({
+    map: sunRaysTex,
+    color: 0xffe9be,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    depthWrite: false,
+  });
+  const sunRaysSprite = new THREE.Sprite(sunRaysMat);
+  sunRaysSprite.scale.set(5200, 5200, 1);
+  sunRaysSprite.renderOrder = -9;
+  sunRaysSprite.visible = false;
+  sunGroup.add(sunRaysSprite);
+
   sunCoreMesh.renderOrder = -8;
   sunGroup.renderOrder = -9;
-  disposables.push(sunCoreGeo, sunCoreMat, sunHaloMat);
+  disposables.push(sunCoreGeo, sunCoreMat, sunHaloMat, sunRaysTex, sunRaysMat);
   root.add(sunGroup);
 
   // Real photographic circular Full Moon Sprite (always camera-facing -> zero oval stretching) + soft glow halos
@@ -1498,6 +1572,7 @@ export function buildHighlandsWorld(
   const _cloudHalf = 2400;
   const _sunDirNorm = new THREE.Vector3(0.7, 0.35, -0.3).normalize();
   const _moonDirNorm = new THREE.Vector3(-0.35, 0.32, -0.88).normalize();
+  const _cWhite = new THREE.Color(0xffffff);
 
   const updateAnimatedProps = (
     elapsedSec: number,
@@ -1527,6 +1602,9 @@ export function buildHighlandsWorld(
     }
     if (typeof options?.sunGlow === 'number') {
       skyUniforms.uSunGlow.value = options.sunGlow;
+    }
+    if (typeof options?.sunRays === 'number') {
+      skyUniforms.uSunRays.value = options.sunRays;
     }
     if (typeof options?.cloudOpacity === 'number') {
       skyUniforms.uCloudOpacity.value = options.cloudOpacity;
@@ -1580,6 +1658,13 @@ export function buildHighlandsWorld(
       sunCoreMat.opacity = sunOpacity;
       if (typeof options?.sunHaloOpacity === 'number') {
         sunHaloMat.opacity = options.sunHaloOpacity * sunOpacity;
+      }
+      const rayLevel = (options?.sunRays ?? 0) * sunOpacity;
+      sunRaysSprite.visible = rayLevel > 0.02;
+      if (sunRaysSprite.visible) {
+        sunRaysMat.opacity = rayLevel * 0.44;
+        sunRaysMat.rotation = elapsedSec * 0.018;
+        if (options?.sunHaloColor) sunRaysMat.color.copy(options.sunHaloColor).lerp(_cWhite, 0.35);
       }
     }
 

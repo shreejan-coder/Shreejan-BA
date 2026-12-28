@@ -63,31 +63,32 @@ export function computeColorGradeForScene(params: {
   let hiB = -0.006;
 
   if (phase === 'golden_hour') {
-    saturation = 1.07;
-    contrast = 1.05;
-    shR = 0.012;
-    shG = -0.010;
-    shB = 0.026; // cool lavender-purple shadows
-    hiR = 0.036;
-    hiG = 0.014;
-    hiB = -0.022; // warm peach-gold highlights
+    saturation = 1.08;
+    contrast = 1.03;
+    shR = 0.016;
+    shG = 0.002;
+    shB = 0.022; // lifted soft lavender shadows
+    hiR = 0.044;
+    hiG = 0.022;
+    hiB = -0.016; // radiant peach-gold highlights
   } else if (phase === 'morning') {
-    saturation = 1.03;
-    shR = -0.004;
-    shG = 0.006;
-    shB = 0.022;
+    saturation = 1.04;
+    contrast = 1.02;
+    shR = 0.002;
+    shG = 0.010;
+    shB = 0.024;
     hiR = 0.024;
-    hiG = 0.014;
-    hiB = -0.006;
+    hiG = 0.018;
+    hiB = 0.004;
   } else if (phase === 'afternoon') {
-    saturation = 1.01;
-    contrast = 1.04;
-    shR = -0.004;
-    shG = 0.001;
-    shB = 0.006; // subtle neutral-cool shadows without cyan cast
-    hiR = 0.016;
-    hiG = 0.012;
-    hiB = -0.006; // warm sunlit highlights matching #FFF2D9
+    saturation = 1.04;
+    contrast = 1.02;
+    shR = 0.002;
+    shG = 0.006;
+    shB = 0.010; // bright airy neutral-cool shadows
+    hiR = 0.018;
+    hiG = 0.016;
+    hiB = 0.002; // crisp sunlit daylight highlights
   } else if (phase === 'night') {
     saturation = 0.98;
     contrast = 1.06;

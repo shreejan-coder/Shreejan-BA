@@ -20,6 +20,7 @@ export interface GraphicsSettings {
   // Display
   resolutionScale: number; // 0.5 .. 1.25
   maxDpr: number; // 1.0 .. 2.0
+  brightness: number; // 0.5 .. 1.5 (1.0 = default exposure)
   fpsLimit: FpsLimitOption;
   autoOptimize: boolean;
   batterySaver: boolean;
@@ -75,6 +76,7 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     preset: 'low',
     resolutionScale: 0.78,
     maxDpr: 1.25,
+    brightness: 1.0,
     fpsLimit: 30,
     autoOptimize: true,
     batterySaver: false,
@@ -104,6 +106,7 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     preset: 'medium',
     resolutionScale: 0.9,
     maxDpr: 1.5,
+    brightness: 1.0,
     fpsLimit: 60,
     autoOptimize: true,
     batterySaver: false,
@@ -133,6 +136,7 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     preset: 'high',
     resolutionScale: 0.96,
     maxDpr: 1.35,
+    brightness: 1.0,
     fpsLimit: 60,
     autoOptimize: true,
     batterySaver: false,
@@ -162,6 +166,7 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     preset: 'ultra',
     resolutionScale: 1.05,
     maxDpr: 2.0,
+    brightness: 1.0,
     fpsLimit: 'unlimited',
     autoOptimize: false,
     batterySaver: false,
@@ -191,6 +196,7 @@ export const GRAPHICS_PRESET_CONFIGS: Record<
     preset: 'cinematic',
     resolutionScale: 1.15,
     maxDpr: 2.0,
+    brightness: 1.0,
     fpsLimit: 'unlimited',
     autoOptimize: false,
     batterySaver: false,
@@ -342,6 +348,9 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
   const maxDpr = typeof raw.maxDpr === 'number' && Number.isFinite(raw.maxDpr)
     ? Math.max(1.0, Math.min(2.0, raw.maxDpr))
     : fallback.maxDpr;
+  const brightness = typeof raw.brightness === 'number' && Number.isFinite(raw.brightness)
+    ? Math.round(Math.max(0.5, Math.min(1.5, raw.brightness)) * 100) / 100
+    : fallback.brightness;
   const grassDensity = typeof raw.grassDensity === 'number' && Number.isFinite(raw.grassDensity)
     ? Math.max(0, Math.min(1, raw.grassDensity))
     : fallback.grassDensity;
@@ -381,6 +390,7 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
     preset,
     resolutionScale: res,
     maxDpr,
+    brightness,
     fpsLimit,
     autoOptimize: typeof raw.autoOptimize === 'boolean' ? raw.autoOptimize : fallback.autoOptimize,
     batterySaver: typeof raw.batterySaver === 'boolean' ? raw.batterySaver : fallback.batterySaver,
@@ -461,6 +471,12 @@ export function saveGraphicsSettings(settings: GraphicsSettings): void {
   } catch {
     // Ignore storage quota errors
   }
+}
+
+export function computeEffectiveExposure(baseExposure: number, brightness = 1.0): number {
+  const safeBase = Number.isFinite(baseExposure) ? Math.max(0.1, baseExposure) : 1.0;
+  const safeScale = Number.isFinite(brightness) ? Math.max(0.5, Math.min(1.5, brightness)) : 1.0;
+  return safeBase * safeScale;
 }
 
 export function getEnvIntensityMultiplier(quality: ReflectionTier): number {

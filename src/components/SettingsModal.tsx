@@ -173,6 +173,7 @@ export function SettingsModal({
       const next = getPresetSettings('auto', hw);
       onChangeGraphicsSettings({
         ...next,
+        brightness: graphicsSettings.brightness,
         showPerfOverlay: graphicsSettings.showPerfOverlay,
       });
       setStatusNote(
@@ -185,6 +186,7 @@ export function SettingsModal({
     const next = getPresetSettings(preset);
     onChangeGraphicsSettings({
       ...next,
+      brightness: graphicsSettings.brightness,
       showPerfOverlay: graphicsSettings.showPerfOverlay,
     });
     setStatusNote(`Applied ${GRAPHICS_PRESETS_META.find((p) => p.id === preset)?.label ?? preset} preset`);
@@ -631,6 +633,34 @@ export function SettingsModal({
                     />
                     <span className="font-mono-tabular w-10 text-right text-xs text-amber-300 font-semibold">
                       {Math.round(graphicsSettings.renderDistanceScale * 100)}%
+                    </span>
+                  </div>
+                </label>
+
+                <label className="flex items-center justify-between gap-3 text-xs text-stone-200">
+                  <span className="font-medium">Brightness</span>
+                  <div className="flex items-center gap-2.5">
+                    <input
+                      type="range"
+                      data-testid="gfx-brightness"
+                      aria-label="Brightness"
+                      min={0.5}
+                      max={1.5}
+                      step={0.05}
+                      value={graphicsSettings.brightness}
+                      onChange={(e) =>
+                        onChangeGraphicsSettings({
+                          ...graphicsSettings,
+                          brightness: parseFloat(e.target.value),
+                        })
+                      }
+                      className="w-36 sm:w-44 accent-amber-400 cursor-pointer"
+                    />
+                    <span
+                      data-testid="gfx-brightness-value"
+                      className="font-mono-tabular w-10 text-right text-xs text-amber-300 font-semibold"
+                    >
+                      {Math.round(graphicsSettings.brightness * 100)}%
                     </span>
                   </div>
                 </label>

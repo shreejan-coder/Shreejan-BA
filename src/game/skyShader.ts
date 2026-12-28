@@ -8,6 +8,7 @@ export interface SkyShaderUniforms {
   uSunDir: THREE.IUniform<THREE.Vector3>;
   uSunColor: THREE.IUniform<THREE.Color>;
   uSunGlow: THREE.IUniform<number>;
+  uSunRays: THREE.IUniform<number>;
   uCloudMap: THREE.IUniform<THREE.Texture | null>;
   uCloudTime: THREE.IUniform<number>;
   uCloudColor: THREE.IUniform<THREE.Color>;
@@ -32,11 +33,12 @@ export function createAtmosphericSkyMaterial(
     uMidColor: { value: new THREE.Color(0x65b5e8) },
     uHorizonColor: { value: new THREE.Color(0xbde0f5) },
     uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.41).normalize() },
-    uSunColor: { value: new THREE.Color(0xfff2d9) },
+    uSunColor: { value: new THREE.Color(0xfff8ea) },
     uSunGlow: { value: 0.45 },
+    uSunRays: { value: 0.0 },
     uCloudMap: { value: cloudTexture },
     uCloudTime: { value: 0.0 },
-    uCloudColor: { value: new THREE.Color(0xf3f5f3) },
+    uCloudColor: { value: new THREE.Color(0xffffff) },
     uCloudOpacity: { value: 0.92 },
     uCloudQuality: { value: 2.0 },
   };
@@ -60,6 +62,7 @@ export function createAtmosphericSkyMaterial(
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform float uSunGlow;
+      uniform float uSunRays;
       uniform float uCloudTime;
       uniform vec3 uCloudColor;
       uniform float uCloudOpacity;
@@ -123,10 +126,41 @@ export function createAtmosphericSkyMaterial(
         return v;
       }
 
+      // Multi-octave rotated FBM producing organic irregular cumulus clouds (never oval cells)
+      float fbm4(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+        for (int i = 0; i < 4; i++) {
+          v += a * valueNoise(p);
+          p = rot * p * 2.09 + vec2(17.1, 31.7);
+          a *= 0.50;
+        }
+        return v;
+      }
+
+      // Billow noise: inverted ridge creates crisp rounded cauliflower cumulus bumps clustered organically
+      float billowFbm(vec2 p, int octaves) {
+        float v = 0.0;
+        float a = 0.52;
+        float norm = 0.0;
+        mat2 rot = mat2(0.76, 0.65, -0.65, 0.76);
+        for (int i = 0; i < 5; i++) {
+          if (i >= octaves) break;
+          float n = valueNoise(p);
+          float billow = 1.0 - abs(n * 2.0 - 1.0);
+          v += a * billow;
+          norm += a;
+          p = rot * p * 2.13 + vec2(11.3, 23.9);
+          a *= 0.52;
+        }
+        return norm > 0.0 ? v / norm : 0.0;
+      }
+
       // True curved planetary shell intersection: prevents horizon stretching & ribbon artifacts
       vec2 projectToCloudShell(vec3 dir, float shellHeight) {
         const float earthR = 9.5;
-        float dy = max(dir.y, 0.015);
+        float dy = max(dir.y, 0.025);
         float b = earthR * dy;
         float c = earthR * earthR - (earthR + shellHeight) * (earthR + shellHeight);
         float t = -b + sqrt(max(0.0, b * b - c));
@@ -134,26 +168,29 @@ export function createAtmosphericSkyMaterial(
       }
 
       float sampleCumulusDensity(vec2 uv, float coverage, float q) {
-        // Gentle domain warp (strictly capped to prevent liquid/stretched shapes)
-        vec2 warp = q >= 1.5
-          ? (vec2(valueNoise(uv * 0.42 + vec2(3.1, 1.7)), valueNoise(uv * 0.42 + vec2(8.4, 5.2))) - 0.5) * 0.38
-          : vec2(0.0);
-        vec2 p = uv + warp;
+        // Two-stage domain warp breaks any geometric regularity into natural drifting cloud wisps
+        vec2 w1 = vec2(
+          fbm2(uv * 0.42 + vec2(3.1, 1.7)),
+          fbm2(uv * 0.42 + vec2(8.4, 5.2))
+        ) - 0.5;
+        vec2 p = uv + w1 * 1.15;
 
-        // Low-frequency cluster layout (wide open blue sky separation)
-        float macro = q >= 1.5 ? fbm3(p * 0.58) : fbm2(p * 0.58);
-        // Worley billows carve crisp rounded anime cauliflower silhouettes
-        float puff = q >= 0.9
-          ? (worleyPuff(p * 1.15) * 0.65 + worleyPuff(p * 2.35 + vec2(4.2, 2.1)) * 0.35)
-          : worleyPuff(p * 1.25);
+        // Large-scale cloud bank clusters with wide open sky gaps
+        float macro = fbm4(p * 0.46);
+        // Multi-scale cumulus tufts (no circular Voronoi ovals!)
+        int bOct = q >= 1.5 ? 5 : 4;
+        float tufts = billowFbm(p * 0.92 + w1 * 0.55, bOct);
+        // High-frequency cottony edge erosion carves authentic ragged cumulus silhouettes
+        float detail = fbm3(p * 2.65 + vec2(5.7, 13.2));
 
-        float baseShape = macro * 0.56 + puff * 0.44;
-        float density = smoothstep(coverage, coverage + 0.105, baseShape);
+        float shape = macro * 0.58 + tufts * 0.42;
+        // Subtract high-frequency erosion strongest near cloud borders so interiors stay full & edges stay wispy
+        float eroded = shape - (1.0 - detail) * 0.24;
+        float density = smoothstep(coverage, coverage + 0.145, eroded);
 
-        // High-frequency crisp edge erosion on High / Ultra / Cinematic
-        if (q >= 1.5 && density > 0.005) {
-          float erode = valueNoise(p * 4.4 + vec2(11.3, 6.9));
-          density = smoothstep(0.08, 0.70, density - (1.0 - erode) * 0.18);
+        if (q >= 1.5 && density > 0.004) {
+          float fine = valueNoise(p * 6.8 + vec2(19.1, 4.3));
+          density = smoothstep(0.05, 0.80, density - (1.0 - fine) * 0.12);
         }
         return clamp(density, 0.0, 1.0);
       }
@@ -177,86 +214,108 @@ export function createAtmosphericSkyMaterial(
         float lowScatter = 1.0 - smoothstep(0.0, 0.56, max(h, 0.0)) * 0.50;
         sky += uSunColor * (broadMie * lowScatter + coreMie);
 
-        // 3. Multi-layer world-locked anime clouds (monotonic wind drift, zero wrap snap)
+        // 2b. Soft anime crepuscular morning sun rays fanning out across the vivid blue sky
+        if (uSunRays > 0.01 && sunDot > 0.08 && h > -0.02) {
+          vec3 refUp = abs(sunDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+          vec3 sunRight = normalize(cross(refUp, sunDir));
+          vec3 sunUp = cross(sunDir, sunRight);
+          vec3 ortho = d - sunDir * sunDot;
+          float ang = atan(dot(ortho, sunUp), dot(ortho, sunRight));
+          float rayDrift = uCloudTime * 0.032;
+
+          float r1 = pow(max(0.0, sin(ang * 10.0 + rayDrift) * 0.5 + 0.5), 4.2);
+          float r2 = pow(max(0.0, sin(ang * 16.0 - rayDrift * 0.6 + 1.2) * 0.5 + 0.5), 4.8);
+          float r3 = pow(max(0.0, sin(ang * 24.0 + rayDrift * 0.35 + 2.7) * 0.5 + 0.5), 3.8);
+          float modNoise = valueNoise(vec2(ang * 2.8 + rayDrift * 0.7, 1.7));
+          float beamPattern = (r1 * 0.62 + r2 * 0.45 + r3 * 0.25) * (0.55 + 0.60 * modNoise);
+
+          float radialMask = smoothstep(0.28, 0.96, sunDot) * (1.0 - smoothstep(0.996, 1.0, sunDot) * 0.18);
+          float horizonFade = smoothstep(-0.01, 0.08, h);
+          float rayStrength = beamPattern * radialMask * horizonFade * uSunRays;
+
+          vec3 rayColor = mix(uSunColor, vec3(1.0, 0.95, 0.78), 0.45);
+          sky += rayColor * (rayStrength * 0.26 + pow(sunDot, 18.0) * horizonFade * uSunRays * 0.06);
+        }
+
+        // 3. Multi-layer realistic billowing white anime clouds (monotonic wind drift, zero oval cells)
         if (uCloudOpacity > 0.01 && h > 0.025) {
           float tWind = uCloudTime;
           vec2 windDir = normalize(vec2(0.86, 0.51));
           vec2 crossDir = vec2(-windDir.y, windDir.x);
 
-          // Cloud palette derived directly from the active approved TOD lighting preset
-          float sunTint = clamp(0.10 + pow(sunDot, 6.0) * 0.34 * uSunGlow, 0.0, 0.38);
+          // Crisp natural white cloud shading with subtle cool/sky undersides for true 3D volume
+          float sunTint = clamp(0.05 + pow(sunDot, 6.0) * 0.20 * uSunGlow, 0.0, 0.25);
           vec3 cloudLit = mix(uCloudColor, uSunColor, sunTint);
-          vec3 cloudMid = mix(uMidColor * 0.72 + vec3(0.14, 0.16, 0.20), uCloudColor, 0.58);
-          vec3 cloudShade = mix(uMidColor * 0.46 + vec3(0.13, 0.16, 0.22), uCloudColor, 0.24);
+          vec3 cloudMid = mix(uMidColor * 0.22 + vec3(0.74, 0.77, 0.82), uCloudColor, 0.72);
+          vec3 cloudShade = mix(uMidColor * 0.28 + vec3(0.56, 0.61, 0.69), uCloudColor, 0.42);
 
           // Soft atmospheric fade toward distant horizon so clouds slip naturally behind Himalayan peaks
           float distFade = smoothstep(0.02, 0.085, h);
           float globalAlpha = clamp(uCloudOpacity, 0.0, 1.0) * distFade;
           vec2 sunStep2D = normalize(sunDir.xz + vec2(1e-4));
-          float silverMask = pow(sunDot, 9.0) * uSunGlow;
+          float silverMask = pow(sunDot, 8.0) * uSunGlow;
 
           // --- Layer 3 (Highest): Delicate wispy cirrus streaks (Medium+) ---
-          if (q >= 0.9 && h > 0.10) {
-            vec2 cirrusP = projectToCloudShell(d, 2.35) * 0.24 + windDir * (tWind * 0.012);
-            vec2 streakUv = vec2(dot(cirrusP, windDir) * 0.62, dot(cirrusP, crossDir) * 1.65);
-            float warpC = valueNoise(streakUv * 0.9 + vec2(4.1, 1.9));
-            float wisp = fbm2(streakUv * 1.85 + vec2(warpC * 0.85, -warpC * 0.35));
+          if (q >= 0.9 && h > 0.12) {
+            vec2 cirrusP = projectToCloudShell(d, 2.35) * 0.36 + windDir * (tWind * 0.010);
+            vec2 streakUv = vec2(dot(cirrusP, windDir) * 0.68, dot(cirrusP, crossDir) * 1.90);
+            float warpC = valueNoise(streakUv * 0.95 + vec2(4.1, 1.9));
+            float wisp = fbm3(streakUv * 2.1 + vec2(warpC * 0.80, -warpC * 0.32));
             float cirrusAlpha = smoothstep(0.60, 0.82, wisp)
-              * smoothstep(0.10, 0.26, h)
+              * smoothstep(0.12, 0.28, h)
               * (1.0 - smoothstep(0.75, 0.98, h) * 0.35);
-            vec3 cirrusCol = mix(cloudMid, cloudLit, 0.68);
+            vec3 cirrusCol = mix(cloudMid, cloudLit, 0.80);
             sky = mix(sky, cirrusCol, cirrusAlpha * globalAlpha * 0.28);
           }
 
-          // --- Layer 2 (Medium Altitude): Smaller scattered airy cumulus puffs (Medium+) ---
+          // --- Layer 2 (Medium Altitude): Scattered secondary white cumulus wisps (Medium+) ---
           if (q >= 0.9 && h > 0.05) {
-            vec2 midP = projectToCloudShell(d, 1.25) * 0.30
+            vec2 midP = projectToCloudShell(d, 1.38) * 1.05
               + windDir * (tWind * 0.020)
               + crossDir * (tWind * 0.005)
               + vec2(19.4, -12.8);
-            float midDens = sampleCumulusDensity(midP, 0.64, min(q, 1.2));
-            if (midDens > 0.01) {
-              float midLitDens = sampleCumulusDensity(midP + sunStep2D * 0.18, 0.64, 0.0);
-              float midLight = clamp((midDens - midLitDens) * 2.1 + 0.54 + h * 0.24, 0.0, 1.0);
-              vec3 midCol = mix(cloudShade, cloudMid, smoothstep(0.18, 0.52, midLight));
-              midCol = mix(midCol, cloudLit, smoothstep(0.56, 0.84, midLight));
-              float midFade = smoothstep(0.05, 0.13, h) * 0.78;
+            float midDens = sampleCumulusDensity(midP, 0.49, min(q, 1.2));
+            if (midDens > 0.008) {
+              float midLitDens = sampleCumulusDensity(midP + sunStep2D * 0.18, 0.49, 0.0);
+              float midLight = clamp((midDens - midLitDens) * 1.85 + 0.60 + h * 0.20, 0.0, 1.0);
+              vec3 midCol = mix(cloudShade, cloudMid, smoothstep(0.14, 0.46, midLight));
+              midCol = mix(midCol, cloudLit, smoothstep(0.50, 0.78, midLight));
+              float midFade = smoothstep(0.05, 0.12, h) * 0.80;
               sky = mix(sky, midCol, midDens * globalAlpha * midFade);
             }
           }
 
-          // --- Layer 1 (Low Altitude): Hero billowing anime cumulus formations ---
-          vec2 heroP = projectToCloudShell(d, 0.72) * 0.31 + windDir * (tWind * 0.014) + vec2(3.7, 7.2);
-          float heroDens = sampleCumulusDensity(heroP, 0.60, q);
+          // --- Layer 1 (Main): Natural fluffy multi-lobed white cumulus clouds ---
+          vec2 heroP = projectToCloudShell(d, 0.92) * 0.92 + windDir * (tWind * 0.016) + vec2(3.7, 7.2);
+          float heroDens = sampleCumulusDensity(heroP, 0.46, q);
           if (heroDens > 0.006) {
-            // Directional light attenuation & self-shadowing (multi-step march on Ultra/Cinematic)
+            // Directional light attenuation & self-shadowing gives true 3D puffy cloud volume
             float shadowAcc = 0.0;
             if (q >= 2.5) {
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.10, 0.60, 1.0) * 0.42;
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.26, 0.60, 1.0) * 0.34;
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.48, 0.60, 0.0) * 0.24;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.12, 0.46, 1.0) * 0.42;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.28, 0.46, 1.0) * 0.34;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.50, 0.46, 0.0) * 0.24;
             } else if (q >= 1.5) {
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.14, 0.60, 1.0) * 0.62;
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.34, 0.60, 0.0) * 0.38;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.16, 0.46, 1.0) * 0.62;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.36, 0.46, 0.0) * 0.38;
             } else {
-              shadowAcc = sampleCumulusDensity(heroP + sunStep2D * 0.20, 0.60, 0.0);
+              shadowAcc = sampleCumulusDensity(heroP + sunStep2D * 0.20, 0.46, 0.0);
             }
 
-            // Soft Beer-Lambert-inspired transmittance + crisp vertical crown illumination
-            float transmittance = exp(-shadowAcc * 1.55);
-            float crownLift = smoothstep(0.05, 0.32, h) * 0.30 + (1.0 - heroDens) * 0.16;
-            float lightVal = clamp(transmittance * 0.76 + crownLift, 0.0, 1.0);
+            // Crisp bright white sunlit crests & soft shaded lower bellies
+            float transmittance = exp(-shadowAcc * 1.45);
+            float crownLift = smoothstep(0.04, 0.26, h) * 0.26 + (1.0 - heroDens) * 0.22;
+            float lightVal = clamp(transmittance * 0.72 + crownLift, 0.0, 1.0);
 
-            // Painterly 3-tone anime shading (cool blue-gray belly -> mid bounce -> crisp sunlit crown)
-            vec3 heroCol = mix(cloudShade, cloudMid, smoothstep(0.16, 0.46, lightVal));
-            heroCol = mix(heroCol, cloudLit, smoothstep(0.50, 0.80, lightVal));
+            vec3 heroCol = mix(cloudShade, cloudMid, smoothstep(0.14, 0.42, lightVal));
+            heroCol = mix(heroCol, cloudLit, smoothstep(0.46, 0.76, lightVal));
 
-            // Forward Mie silver lining along sunlit outer edges
-            float rimMask = heroDens * (1.0 - smoothstep(0.28, 0.82, heroDens));
-            heroCol += uSunColor * (rimMask * silverMask * 0.64);
+            // Forward Mie silver lining along sunlit fluffy outer rims
+            float rimMask = heroDens * (1.0 - smoothstep(0.22, 0.78, heroDens));
+            heroCol += uSunColor * (rimMask * silverMask * 0.48);
 
             // Blend lower distant cloud bases softly into atmospheric horizon color
-            heroCol = mix(uHorizonColor, heroCol, smoothstep(0.02, 0.14, h));
+            heroCol = mix(uHorizonColor, heroCol, smoothstep(0.02, 0.10, h));
             sky = mix(sky, heroCol, heroDens * globalAlpha * 0.96);
           }
         }

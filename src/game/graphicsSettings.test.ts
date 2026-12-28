@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   clampGraphicsSettings,
+  computeEffectiveExposure,
   getEnvIntensityMultiplier,
   getPresetSettings,
   getTargetFrameIntervalMs,
@@ -49,6 +50,7 @@ test('clampGraphicsSettings sanitizes out-of-range values safely', () => {
     {
       resolutionScale: 9.5,
       maxDpr: 0.2,
+      brightness: 3.0,
       grassDensity: -3,
       shadowDistance: 999,
       tireMarkLimit: 10000,
@@ -57,6 +59,11 @@ test('clampGraphicsSettings sanitizes out-of-range values safely', () => {
   );
   assert.equal(clamped.resolutionScale, 1.25);
   assert.equal(clamped.maxDpr, 1.0);
+  assert.equal(clamped.brightness, 1.5);
+  assert.equal(clampGraphicsSettings({ brightness: 0.1 }, fb).brightness, 0.5);
+  assert.equal(computeEffectiveExposure(1.0, 1.2), 1.2);
+  assert.equal(computeEffectiveExposure(1.0, 0.8), 0.8);
+  assert.equal(computeEffectiveExposure(1.0, 9.0), 1.5);
   assert.equal(clamped.grassDensity, 0);
   assert.equal(clamped.shadowDistance, 56);
   assert.equal(clamped.tireMarkLimit, 480);

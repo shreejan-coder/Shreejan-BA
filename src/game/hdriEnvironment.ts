@@ -27,39 +27,39 @@ export function getHdriPaletteForPhase(phase: FixedTimeOfDayId): HdriSkyPalette 
   switch (phase) {
     case 'morning':
       return {
-        zenith: [0.20, 0.44, 0.88],
-        midSky: [0.56, 0.78, 1.05],
-        horizon: [1.32, 0.96, 0.78],
-        ground: [0.22, 0.25, 0.28],
+        zenith: [0.24, 0.56, 1.08],
+        midSky: [0.58, 0.84, 1.18],
+        horizon: [1.18, 1.16, 1.12],
+        ground: [0.30, 0.34, 0.30],
         sunDir: normalize3([154, 40, -52]),
-        sunColor: [2.8, 1.95, 1.25],
-        sunPower: 42,
-        sunIntensity: 1.05,
-        baseEnvIntensity: 0.48,
+        sunColor: [3.2, 2.45, 1.65],
+        sunPower: 38,
+        sunIntensity: 1.2,
+        baseEnvIntensity: 0.56,
       };
     case 'afternoon':
       return {
-        zenith: [0.34, 0.58, 0.92],
-        midSky: [0.62, 0.80, 0.98],
-        horizon: [0.98, 1.02, 1.05],
-        ground: [0.32, 0.33, 0.24],
+        zenith: [0.32, 0.64, 1.08],
+        midSky: [0.64, 0.86, 1.12],
+        horizon: [1.08, 1.14, 1.20],
+        ground: [0.38, 0.40, 0.30],
         sunDir: normalize3([96, 128, 72]),
-        sunColor: [2.85, 2.70, 2.40],
-        sunPower: 56,
-        sunIntensity: 1.0,
-        baseEnvIntensity: 0.34,
+        sunColor: [3.25, 3.12, 2.82],
+        sunPower: 52,
+        sunIntensity: 1.18,
+        baseEnvIntensity: 0.48,
       };
     case 'golden_hour':
       return {
-        zenith: [0.18, 0.28, 0.62],
-        midSky: [0.88, 0.50, 0.48],
-        horizon: [1.62, 0.94, 0.54],
-        ground: [0.24, 0.19, 0.20],
+        zenith: [0.28, 0.46, 0.86],
+        midSky: [0.98, 0.66, 0.56],
+        horizon: [1.75, 1.18, 0.72],
+        ground: [0.34, 0.28, 0.26],
         sunDir: normalize3([-156, 38, 46]),
-        sunColor: [3.2, 1.72, 0.82],
-        sunPower: 36,
-        sunIntensity: 1.2,
-        baseEnvIntensity: 0.46,
+        sunColor: [3.5, 2.15, 1.12],
+        sunPower: 34,
+        sunIntensity: 1.32,
+        baseEnvIntensity: 0.54,
       };
     case 'night':
       return {

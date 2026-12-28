@@ -18,6 +18,10 @@ test('Morning and Afternoon presets have unmistakably distinct sky, fog, and sun
   assert.notEqual(morning.skyBg, afternoon.skyBg);
   assert.equal(morning.streetLightLevel, 0);
   assert.equal(morning.headlightLevel, 0);
+  assert.ok(morning.sunRays > 0.8, 'Morning should display prominent sun rays');
+  assert.equal(afternoon.sunRays, 0);
+  assert.equal(goldenHour.sunRays, 0);
+  assert.ok(afternoon.exposure >= 0.98 && goldenHour.exposure >= 0.98, 'Daytime and golden hour should stay balanced and brighter than night under ACES tone mapping');
   assert.equal(afternoon.streetLightLevel, 0);
   assert.equal(afternoon.headlightLevel, 0);
   assert.equal(goldenHour.streetLightLevel, 0);
