@@ -248,6 +248,50 @@ test('car purchasing checks affordability, deducts once, blocks unowned selectio
   assert.equal(switched.coins, 0);
 });
 
+test('winning all 3 maps in 1st place auto-advances Easy -> Medium -> Hard -> complete and ignores duplicate wins', () => {
+  let c = createDefaultCareerState();
+  c = { ...c, botDifficulty: 'easy' };
+  // Easy sweep
+  let res = applyStageCompletion(c, 'ridge_road', 100, { runId: 'e1', racePosition: 1, totalRacers: 7, standings: [], botDifficulty: 'easy' });
+  c = res.nextCareer;
+  assert.equal(res.summary.difficultyUpgrade, null);
+  // Duplicate win on map 1 must not advance
+  res = applyStageCompletion(c, 'ridge_road', 99, { runId: 'e1b', racePosition: 1, totalRacers: 7, standings: [], botDifficulty: 'easy' });
+  c = res.nextCareer;
+  assert.equal(c.botDifficulty, 'easy');
+  res = applyStageCompletion(c, 'after_the_rain', 80, { runId: 'e2', racePosition: 1, totalRacers: 7, standings: [], botDifficulty: 'easy' });
+  c = res.nextCareer;
+  assert.equal(res.summary.difficultyUpgrade, null);
+  // Multiplayer finish must NOT count toward campaign progression
+  res = applyStageCompletion(c, 'wind_valley', 75, { runId: 'mp1', racePosition: 1, totalRacers: 4, standings: [], botDifficulty: 'easy', isCampaignRace: false });
+  c = res.nextCareer;
+  assert.equal(c.botDifficulty, 'easy');
+  // 3rd single-player win completes Easy -> Medium
+  res = applyStageCompletion(c, 'wind_valley', 74, { runId: 'e3', racePosition: 1, totalRacers: 7, standings: [], botDifficulty: 'easy' });
+  c = res.nextCareer;
+  assert.equal(c.botDifficulty, 'medium');
+  assert.equal(c.selectedEvent, 'ridge_road');
+  assert.deepEqual(res.summary.difficultyUpgrade, {
+    completedDifficulty: 'easy',
+    unlockedDifficulty: 'medium',
+    allChampionshipsComplete: false,
+  });
+  // Complete Medium -> Hard
+  for (const [idx, ev] of (['ridge_road', 'after_the_rain', 'wind_valley'] as const).entries()) {
+    res = applyStageCompletion(c, ev, 70, { runId: `m${idx}`, racePosition: 1, totalRacers: 7, standings: [], botDifficulty: 'medium' });
+    c = res.nextCareer;
+  }
+  assert.equal(c.botDifficulty, 'hard');
+  assert.equal(res.summary.difficultyUpgrade?.unlockedDifficulty, 'hard');
+  // Complete Hard -> all championships complete
+  for (const [idx, ev] of (['ridge_road', 'after_the_rain', 'wind_valley'] as const).entries()) {
+    res = applyStageCompletion(c, ev, 68, { runId: `h${idx}`, racePosition: 1, totalRacers: 7, standings: [], botDifficulty: 'hard' });
+    c = res.nextCareer;
+  }
+  assert.equal(res.summary.difficultyUpgrade?.allChampionshipsComplete, true);
+  assert.equal(res.summary.difficultyUpgrade?.unlockedDifficulty, null);
+});
+
 test('localStorage persistence validates corrupted saves and resetCareerProgress restores defaults', () => {
   const store = new Map<string, string>();
   const mockStorage = {

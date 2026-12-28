@@ -4,6 +4,7 @@ import {
   AUTO_CYCLE_DURATION_SEC,
   evaluateTimeLighting,
   getAutoPhaseStartSeconds,
+  interpolateTimeLighting,
   TIME_LIGHTING_PRESETS,
 } from './timeCycle';
 
@@ -48,4 +49,22 @@ test('Auto time mode cycles smoothly through all 4 phases over exactly 5 minutes
   assert.equal(pWrap.activePhaseId, 'morning');
   assert.equal(pWrap.skyBg, p0.skyBg);
   assert.equal(getAutoPhaseStartSeconds('night'), 225);
+});
+
+test('interpolateTimeLighting blends smoothly and preserves exact preset endpoints', () => {
+  const afternoon = evaluateTimeLighting('afternoon');
+  const night = evaluateTimeLighting('night');
+
+  const start = interpolateTimeLighting(afternoon, night, 0);
+  const mid = interpolateTimeLighting(afternoon, night, 0.5);
+  const end = interpolateTimeLighting(afternoon, night, 1);
+
+  assert.equal(start.sunIntensity, afternoon.sunIntensity);
+  assert.equal(start.skyBg, afternoon.skyBg);
+  assert.equal(end.sunIntensity, night.sunIntensity);
+  assert.equal(end.skyBg, night.skyBg);
+  assert.ok(mid.sunIntensity < afternoon.sunIntensity && mid.sunIntensity > night.sunIntensity);
+  assert.ok(mid.starOpacity > 0 && mid.starOpacity < 1);
+  assert.ok(mid.streetLightLevel > 0 && mid.streetLightLevel < 1);
+  assert.ok(mid.headlightLevel > 0 && mid.headlightLevel < 1);
 });

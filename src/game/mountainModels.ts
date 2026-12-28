@@ -67,15 +67,24 @@ function buildEllipseRingPlacements(opts: {
   angleOffset: number;
   baseY: number;
   widthOverlapFactor: number;
+  sampleTerrainY?: (x: number, z: number) => number;
 }): MountainPlacement[] {
-  const { ring, count, rx, rz, angleOffset, baseY, widthOverlapFactor } = opts;
+  const { ring, count, rx, rz, angleOffset, baseY, widthOverlapFactor, sampleTerrainY } = opts;
 
-  const centers: { x: number; z: number }[] = [];
+  const centers: { x: number; z: number; rx: number; rz: number; a: number }[] = [];
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2 + angleOffset;
+    // Gentle deterministic radial offset so silhouettes don't form a rigid geometric ring
+    const jitter = Math.sin(i * 2.31 + (ring === 'himalayan_range' ? 1.7 : 0.4));
+    const rScale = 1 + jitter * (ring === 'himalayan_range' ? 0.035 : 0.025);
+    const prx = rx * rScale;
+    const prz = rz * rScale;
     centers.push({
-      x: Math.cos(a) * rx,
-      z: Math.sin(a) * rz,
+      x: Math.cos(a) * prx,
+      z: Math.sin(a) * prz,
+      rx: prx,
+      rz: prz,
+      a,
     });
   }
 
@@ -88,7 +97,9 @@ function buildEllipseRingPlacements(opts: {
     const distPrev = Math.hypot(curr.x - prev.x, curr.z - prev.z);
     const distNext = Math.hypot(next.x - curr.x, next.z - curr.z);
     const centerChord = (distPrev + distNext) * 0.5;
-    const targetWidth = centerChord * widthOverlapFactor;
+    // Mild natural uniform scale variation per ridge (never stretches axes)
+    const sizeVar = 1 + Math.cos(i * 1.93 + (ring === 'himalayan_range' ? 0.8 : 2.1)) * 0.06;
+    const targetWidth = centerChord * widthOverlapFactor * sizeVar;
 
     // Strictly uniform scale — preserves exact original mountain.glb proportions (zero vertical stretching)
     const s = targetWidth / MOUNTAIN_BASE_WIDTH;
@@ -96,9 +107,41 @@ function buildEllipseRingPlacements(opts: {
     const targetHeight = MOUNTAIN_BASE_HEIGHT * s;
 
     // Exact inward ellipse normal so local +Z (low valley apron) faces the playable road basin
-    const inX = -curr.x / (rx * rx);
-    const inZ = -curr.z / (rz * rz);
-    const rotY = Math.atan2(inX, inZ);
+    const inX = -curr.x / (curr.rx * curr.rx);
+    const inZ = -curr.z / (curr.rz * curr.rz);
+    const yawJitter = Math.sin(i * 3.17 + (ring === 'himalayan_range' ? 2.4 : 0.9)) * 0.08;
+    const rotY = Math.atan2(inX, inZ) + yawJitter;
+
+    // Sample actual terrain elevation across the footprint so the mountain base is solidly embedded
+    // with zero floating gaps or exposed undersides from any viewing angle.
+    let groundedY = baseY;
+    if (sampleTerrainY) {
+      const fwdX = Math.sin(rotY);
+      const fwdZ = Math.cos(rotY);
+      const rightX = Math.cos(rotY);
+      const rightZ = -Math.sin(rotY);
+      const halfW = targetWidth * 0.42;
+      const halfD = targetDepth * 0.42;
+      const samplePts: [number, number][] = [
+        [curr.x, curr.z],
+        [curr.x + fwdX * halfD, curr.z + fwdZ * halfD],
+        [curr.x - fwdX * halfD, curr.z - fwdZ * halfD],
+        [curr.x + rightX * halfW, curr.z + rightZ * halfW],
+        [curr.x - rightX * halfW, curr.z - rightZ * halfW],
+        [curr.x + fwdX * halfD * 0.7 + rightX * halfW * 0.65, curr.z + fwdZ * halfD * 0.7 + rightZ * halfW * 0.65],
+        [curr.x + fwdX * halfD * 0.7 - rightX * halfW * 0.65, curr.z + fwdZ * halfD * 0.7 - rightZ * halfW * 0.65],
+      ];
+      let minY = Infinity;
+      for (const [sx, sz] of samplePts) {
+        const ty = sampleTerrainY(sx, sz);
+        if (Number.isFinite(ty) && ty < minY) minY = ty;
+      }
+      if (Number.isFinite(minY)) {
+        // Embed base below lowest sampled terrain edge so valleys/slopes never show air underneath
+        const embedDepth = ring === 'himalayan_range' ? 38 : 26;
+        groundedY = Math.min(baseY, minY - embedDepth);
+      }
+    }
 
     const sector = (curr.x >= 0 ? 0 : 1) + (curr.z >= 0 ? 2 : 0);
 
@@ -106,7 +149,7 @@ function buildEllipseRingPlacements(opts: {
       ring,
       sector,
       x: curr.x,
-      y: baseY,
+      y: groundedY,
       z: curr.z,
       rotY,
       scale: s,
@@ -116,8 +159,8 @@ function buildEllipseRingPlacements(opts: {
       targetWidth,
       targetDepth,
       targetHeight,
-      ellipseRx: rx,
-      ellipseRz: rz,
+      ellipseRx: curr.rx,
+      ellipseRz: curr.rz,
     });
   }
 
@@ -129,9 +172,11 @@ function buildEllipseRingPlacements(opts: {
  * - Strictly uniform scaling (`scaleX === scaleY === scaleZ`) preserves exact original silhouettes.
  * - Ring 1 (`foothill_range`) and Ring 2 (`himalayan_range`) stay cleanly separated radially
  *   with zero inter-ring collision and staggered angular placement.
+ * - Grounded against actual terrain elevation with embedded skirts so bases never float.
  */
 export function generateMountainPlacements(
-  isCompactTier = false
+  isCompactTier = false,
+  sampleTerrainY?: (x: number, z: number) => number
 ): MountainPlacement[] {
   const count = isCompactTier ? 6 : 6;
 
@@ -141,18 +186,20 @@ export function generateMountainPlacements(
     rx: 3850,
     rz: 3050,
     angleOffset: 0,
-    baseY: -12,
-    widthOverlapFactor: 1.04,
+    baseY: -36,
+    widthOverlapFactor: 1.08,
+    sampleTerrainY,
   });
 
   const himalayas = buildEllipseRingPlacements({
     ring: 'himalayan_range',
     count,
-    rx: 6200,
-    rz: 5400,
+    rx: 6250,
+    rz: 5450,
     angleOffset: Math.PI / count,
-    baseY: -8,
-    widthOverlapFactor: 1.04,
+    baseY: -44,
+    widthOverlapFactor: 1.08,
+    sampleTerrainY,
   });
 
   return [...foothills, ...himalayas];
@@ -251,8 +298,9 @@ export class MountainLibrary {
             geometry.computeBoundingBox();
             geometry.computeBoundingSphere();
 
-            // Preserve the exact original GLB material & embedded textures untouched.
-            // Disable scene fog only so the distant 4–6 km horizon model remains visible.
+            // Preserve exact original GLB textures & geometry while integrating natural matte
+            // rock/snow lighting and capped atmospheric perspective haze so distant peaks respond
+            // smoothly to morning, afternoon, golden hour, night, rain, and snow.
             const rawMat = Array.isArray(mesh.material)
               ? mesh.material[0]
               : mesh.material;
@@ -260,24 +308,85 @@ export class MountainLibrary {
             const stdMat =
               material instanceof THREE.MeshStandardMaterial ? material : null;
             const aniso = Math.max(1, Math.min(8, maxAnisotropy));
+
+            const uniforms: LoadedMountainAsset['uniforms'] = {
+              uHazeColor: { value: new THREE.Color(0xc2d7e2) },
+              uHazeStrength: { value: 0.34 },
+              uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.41).normalize() },
+              uAmbientTint: { value: new THREE.Color(0xffffff) },
+            };
+
             if (stdMat) {
-              // Disable scene fog only so the distant horizon GLB model remains visible
+              // Keep scene exp-fog off so heavy rain/snow never whites out the 4-6 km peaks;
+              // apply calibrated capped atmospheric haze fade in the fragment shader instead.
               stdMat.fog = false;
+              stdMat.metalness = 0.0;
+              stdMat.roughness = Math.max(0.88, Math.min(1.0, stdMat.roughness || 0.92));
+              stdMat.envMapIntensity = 0.14;
               if (stdMat.map) stdMat.map.anisotropy = aniso;
+
+              stdMat.onBeforeCompile = (shader) => {
+                shader.uniforms.uHazeColor = uniforms.uHazeColor;
+                shader.uniforms.uHazeStrength = uniforms.uHazeStrength;
+                shader.uniforms.uSunDir = uniforms.uSunDir;
+                shader.uniforms.uAmbientTint = uniforms.uAmbientTint;
+
+                shader.vertexShader = shader.vertexShader
+                  .replace(
+                    '#include <common>',
+                    `#include <common>
+                    varying vec3 vMtnWorldPos;
+                    varying vec3 vMtnWorldNormal;`
+                  )
+                  .replace(
+                    '#include <worldpos_vertex>',
+                    `#include <worldpos_vertex>
+                    vec4 mtnWp = vec4( transformed, 1.0 );
+                    #ifdef USE_INSTANCING
+                      mtnWp = instanceMatrix * mtnWp;
+                    #endif
+                    mtnWp = modelMatrix * mtnWp;
+                    vMtnWorldPos = mtnWp.xyz;
+                    vec3 mtnWn = objectNormal;
+                    #ifdef USE_INSTANCING
+                      mtnWn = mat3( instanceMatrix ) * mtnWn;
+                    #endif
+                    vMtnWorldNormal = normalize( mat3( modelMatrix ) * mtnWn );`
+                  );
+
+                shader.fragmentShader = shader.fragmentShader
+                  .replace(
+                    '#include <common>',
+                    `#include <common>
+                    uniform vec3 uHazeColor;
+                    uniform float uHazeStrength;
+                    uniform vec3 uSunDir;
+                    uniform vec3 uAmbientTint;
+                    varying vec3 vMtnWorldPos;
+                    varying vec3 vMtnWorldNormal;`
+                  )
+                  .replace(
+                    '#include <dithering_fragment>',
+                    `
+                    // Soft sunlit directional rim & capped aerial perspective haze
+                    float mtnDist = length( vMtnWorldPos.xz );
+                    float mtnDistFade = smoothstep( 2200.0, 6600.0, mtnDist );
+                    float mtnBaseBlend = 1.0 - smoothstep( -45.0, 95.0, vMtnWorldPos.y );
+                    float mtnHazeAmt = clamp( mtnDistFade * uHazeStrength + mtnBaseBlend * 0.28 * uHazeStrength, 0.0, 0.72 );
+                    float mtnRim = pow( clamp( dot( normalize( vMtnWorldNormal ), normalize( uSunDir ) ), 0.0, 1.0 ), 1.4 );
+                    vec3 mtnHazeTint = mix( uHazeColor, uAmbientTint * 0.92, mtnRim * 0.16 );
+                    gl_FragColor.rgb = mix( gl_FragColor.rgb, mtnHazeTint, mtnHazeAmt );
+                    #include <dithering_fragment>`
+                  );
+              };
+              stdMat.customProgramCacheKey = () => 'himalayan_glb_atmosphere_v1';
+              stdMat.needsUpdate = true;
             }
 
             const vertexCount = geometry.attributes.position?.count ?? 0;
             const triangleCount = geometry.index
               ? Math.round(geometry.index.count / 3)
               : Math.round(vertexCount / 3);
-
-            // Kept strictly as interface fields for callers; original GLB material uses no custom shader
-            const uniforms: LoadedMountainAsset['uniforms'] = {
-              uHazeColor: { value: new THREE.Color(0xc2d7e2) },
-              uHazeStrength: { value: 0 },
-              uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.41).normalize() },
-              uAmbientTint: { value: new THREE.Color(0xffffff) },
-            };
 
             const asset: LoadedMountainAsset = {
               geometry,
@@ -344,14 +453,15 @@ export class MountainLibrary {
  */
 export function buildInstancedMountainRanges(
   asset: LoadedMountainAsset,
-  isCompactTier: boolean
+  isCompactTier: boolean,
+  sampleTerrainY?: (x: number, z: number) => number
 ): {
   group: THREE.Group;
   instancedMeshes: THREE.InstancedMesh[];
   placements: MountainPlacement[];
   dispose: () => void;
 } {
-  const placements = generateMountainPlacements(isCompactTier);
+  const placements = generateMountainPlacements(isCompactTier, sampleTerrainY);
   const group = new THREE.Group();
   group.name = 'Imported_Himalayan_Mountains_GLB';
 

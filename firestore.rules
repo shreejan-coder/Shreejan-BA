@@ -24,7 +24,7 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
@@ -116,6 +116,8 @@ service cloud.firestore {
           'selectedColor',
           'selectedCarModel',
           'selectedGlbCar',
+          'completedByDifficulty',
+          'championshipsWon',
           'guestMigrated',
           'createdAt',
           'updatedAt'
@@ -170,6 +172,8 @@ service cloud.firestore {
         && isValidCarModel(data.selectedCarModel)
         && isValidGlbCar(data.selectedGlbCar)
         && data.ownedCars.hasAny([data.selectedGlbCar])
+        && (!('completedByDifficulty' in data) || (data.completedByDifficulty is map && data.completedByDifficulty.keys().hasOnly(['easy', 'medium', 'hard'])))
+        && (!('championshipsWon' in data) || (data.championshipsWon is list && data.championshipsWon.size() <= 3 && data.championshipsWon.hasOnly(['easy', 'medium', 'hard'])))
         && data.guestMigrated is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -243,6 +247,8 @@ service cloud.firestore {
               'selectedColor',
               'selectedCarModel',
               'selectedGlbCar',
+              'completedByDifficulty',
+              'championshipsWon',
               'guestMigrated',
               'updatedAt'
             ]))
@@ -260,6 +266,27 @@ service cloud.firestore {
             ]))
         );
 
+      allow delete: if false;
+    }
+
+    // Unique multiplayer username reservations (owner-only updates, authenticated reads for uniqueness check)
+    match /usernames/{normalizedName} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && normalizedName.matches('^[a-z0-9_]{3,20}$')
+        && incoming().keys().hasAll(['uid', 'username', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'username', 'updatedAt'])
+        && incoming().uid == request.auth.uid
+        && incoming().username is string
+        && incoming().username.size() >= 3
+        && incoming().username.size() <= 20
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && existing().uid == request.auth.uid
+        && incoming().uid == request.auth.uid
+        && incoming().keys().hasOnly(['uid', 'username', 'updatedAt'])
+        && incoming().updatedAt == request.time;
       allow delete: if false;
     }
   }

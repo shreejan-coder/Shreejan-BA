@@ -346,3 +346,24 @@ export function computeRaceStandings(
     position: idx + 1,
   }));
 }
+
+export function areAllConnectedPlayersLoadedReady(
+  players: readonly Pick<RoomPlayerSnapshot, 'connected' | 'loadState'>[]
+): boolean {
+  const connected = players.filter((p) => p.connected);
+  if (connected.length === 0) return false;
+  return connected.every((p) => p.loadState === 'ready');
+}
+
+export function computeMultiplayerLoadSummary(
+  players: readonly Pick<RoomPlayerSnapshot, 'connected' | 'loadState' | 'loadPct'>[]
+): { readyCount: number; totalConnected: number; allReady: boolean } {
+  const connected = players.filter((p) => p.connected);
+  const readyCount = connected.filter((p) => p.loadState === 'ready').length;
+  return {
+    readyCount,
+    totalConnected: connected.length,
+    allReady: connected.length > 0 && readyCount === connected.length,
+  };
+}
+

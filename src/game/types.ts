@@ -213,6 +213,8 @@ export interface CareerState {
   selectedColor: CarColorId;
   selectedCarModel: CarModelId;
   selectedGlbCar: GlbCarId;
+  completedByDifficulty?: Partial<Record<BotDifficulty, EventId[]>>;
+  championshipsWon?: BotDifficulty[];
 }
 
 export interface GlbCarLoadInfo {
@@ -236,7 +238,7 @@ export interface BotStandingsEntry {
   z: number;
 }
 
-export type LocalWeatherPreview = 'clear' | 'rain' | 'mist' | 'snow';
+export type LocalWeatherPreview = 'clear' | 'rain' | 'mist' | 'snow' | 'random';
 
 export interface PerfStats {
   fps: number;
@@ -309,6 +311,11 @@ export interface FinishSummary {
   playerCarId: GlbCarId;
   playerCarName: string;
   standings: BotStandingsEntry[];
+  difficultyUpgrade?: {
+    completedDifficulty: BotDifficulty;
+    unlockedDifficulty: BotDifficulty | null;
+    allChampionshipsComplete: boolean;
+  } | null;
 }
 
 export interface CustomCarAdjustments {

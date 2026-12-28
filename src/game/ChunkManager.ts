@@ -239,6 +239,9 @@ export class ChunkManager {
           roughness: 0.97,
           metalness: 0.0,
           envMapIntensity: 0.08,
+          emissive: new THREE.Color(0xcde0f2),
+          emissiveMap: textures.snowTerrainMask,
+          emissiveIntensity: 0.0,
           flatShading: false,
           side: THREE.DoubleSide,
         });
@@ -656,6 +659,18 @@ export class ChunkManager {
     }
     this.chunks.clear();
     this.chunkTreeFootprints.clear();
+  }
+
+  public setWeatherMode(weather: 'clear' | 'rain' | 'mist' | 'snow'): void {
+    const isSnow = weather === 'snow';
+    this.assets.terrainMat.emissiveIntensity = isSnow ? 0.50 : 0.0;
+    this.assets.terrainMat.roughness = weather === 'rain' ? 0.88 : 0.97;
+    this.assets.terrainMat.color.setHex(
+      isSnow ? 0xf2f7fc : weather === 'rain' ? 0xedf2f6 : 0xffffff
+    );
+    this.assets.rockMat.color.setHex(isSnow ? 0xc2d0dc : 0x8d8273);
+    this.assets.ditchMat.color.setHex(isSnow ? 0xd2dee9 : 0x9b8e7c);
+    this.assets.culvertMat.color.setHex(isSnow ? 0xdce6f0 : 0xb7aa96);
   }
 
   public update(

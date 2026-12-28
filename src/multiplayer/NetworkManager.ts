@@ -24,6 +24,7 @@ export interface NetworkManagerCallbacks {
   onPingUpdate?: (pingMs: number) => void;
   onPublicRoomsChange?: (rooms: PublicRoomSummary[]) => void;
   onRoomChange?: (room: RoomStateSnapshot | null) => void;
+  onLoadingSessionStart?: (room: RoomStateSnapshot) => void;
   onSessionLaunch?: (payload: {
     room: RoomStateSnapshot;
     spawns: Record<string, PlayerSpawnPoint>;
@@ -63,6 +64,9 @@ export class NetworkManager {
       },
       onRoomChange: (room) => {
         this.callbacks.onRoomChange?.(room);
+      },
+      onLoadingSessionStart: (room) => {
+        this.callbacks.onLoadingSessionStart?.(room);
       },
       onSessionLaunch: (payload) => {
         this.callbacks.onSessionLaunch?.(payload);
@@ -180,6 +184,14 @@ export class NetworkManager {
 
   public async startSession(): Promise<AckResult<{ room: RoomStateSnapshot }>> {
     return this.rtdbTransport.startSession();
+  }
+
+  public async reportLoadProgress(
+    runId: string,
+    loadPct: number,
+    loadState: 'loading' | 'ready' | 'error'
+  ): Promise<void> {
+    await this.rtdbTransport.reportLoadProgress(runId, loadPct, loadState);
   }
 
   public async resetToLobby(): Promise<AckResult<{ room: RoomStateSnapshot }>> {

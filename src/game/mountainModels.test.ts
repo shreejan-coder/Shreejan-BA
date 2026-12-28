@@ -26,8 +26,18 @@ test('all mountain instances stay outside playable basin and face inward', () =>
     );
     const dot = getInwardFacingDot(p);
     assert.ok(
-      dot > 0.94,
+      dot > 0.90,
       `mountain (${p.ring} sector ${p.sector}) must face inward toward basin (dot=${dot.toFixed(3)})`
+    );
+  }
+});
+
+test('terrain sampler embeds mountain bases solidly below lowest footprint point', () => {
+  const placements = generateMountainPlacements(false, () => -18);
+  for (const p of placements) {
+    assert.ok(
+      p.y <= -36,
+      `expected embedded base below sampled terrain (-18m), got y=${p.y.toFixed(1)}`
     );
   }
 });

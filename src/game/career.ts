@@ -247,6 +247,8 @@ export function createDefaultCareerState(): CareerState {
     selectedColor: 'crimson',
     selectedCarModel: 'hatchback',
     selectedGlbCar: PROGRESSION_CONFIG.starterCarId,
+    completedByDifficulty: {},
+    championshipsWon: [],
   };
 }
 
@@ -392,6 +394,35 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
         ? parsed.cameraMode
         : defaults.cameraMode;
 
+    const completedByDifficulty: Partial<Record<BotDifficulty, EventId[]>> = {};
+    if (
+      parsed.completedByDifficulty &&
+      typeof parsed.completedByDifficulty === 'object' &&
+      !Array.isArray(parsed.completedByDifficulty)
+    ) {
+      for (const diff of VALID_DIFFS) {
+        const rawArr = parsed.completedByDifficulty[diff];
+        if (Array.isArray(rawArr)) {
+          const clean = Array.from(
+            new Set(rawArr.filter((e): e is EventId => VALID_EVENTS.includes(e)))
+          );
+          if (clean.length > 0) {
+            completedByDifficulty[diff] = clean;
+          }
+        }
+      }
+    }
+
+    const championshipsWon: BotDifficulty[] = Array.isArray(parsed.championshipsWon)
+      ? Array.from(
+          new Set(
+            parsed.championshipsWon.filter((d): d is BotDifficulty =>
+              VALID_DIFFS.includes(d)
+            )
+          )
+        )
+      : [];
+
     return {
       coins,
       ownedCars,
@@ -416,6 +447,8 @@ export function loadCareerState(storage?: Pick<Storage, 'getItem'>): CareerState
       selectedColor,
       selectedCarModel,
       selectedGlbCar,
+      completedByDifficulty,
+      championshipsWon,
     };
   } catch {
     return createDefaultCareerState();
@@ -592,6 +625,12 @@ export function calculateRaceCoinReward(
   };
 }
 
+export function getNextDifficulty(diff: BotDifficulty): BotDifficulty | null {
+  if (diff === 'easy') return 'medium';
+  if (diff === 'medium') return 'hard';
+  return null;
+}
+
 export function applyStageCompletion(
   career: CareerState,
   eventId: EventId,
@@ -604,6 +643,7 @@ export function applyStageCompletion(
     botDifficulty: BotDifficulty;
     playerCarId?: GlbCarId;
     playerCarName?: string;
+    isCampaignRace?: boolean;
   }
 ): { nextCareer: CareerState; summary: FinishSummary } {
   const meta = EVENTS_META.find((e) => e.id === eventId) ?? EVENTS_META[0];
@@ -725,6 +765,47 @@ export function applyStageCompletion(
     ? [...career.awardedRunIds, raceResult.runId].slice(-MAX_AWARDED_RUN_IDS)
     : [...career.awardedRunIds];
 
+  const completedByDifficulty: Partial<Record<BotDifficulty, EventId[]>> = {
+    ...(career.completedByDifficulty ?? {}),
+  };
+  const championshipsWon: BotDifficulty[] = [...(career.championshipsWon ?? [])];
+  let difficultyUpgrade: FinishSummary['difficultyUpgrade'] = null;
+  let nextBotDifficulty: BotDifficulty = career.botDifficulty;
+  let nextSelectedEvent: EventId = career.selectedEvent;
+
+  // Strictly single-player campaign races (never Free Roam, never Multiplayer, never solo TT)
+  const isCampaignRace =
+    raceResult?.isCampaignRace !== false && totalRacers > 1;
+  if (isCampaignRace && wonRace) {
+    const prevList = completedByDifficulty[botDifficulty] ?? [];
+    const alreadyHadChampionship = championshipsWon.includes(botDifficulty);
+    if (!prevList.includes(eventId)) {
+      const updatedList = [...prevList, eventId];
+      completedByDifficulty[botDifficulty] = updatedList;
+
+      const allThreeWon = VALID_EVENTS.every((ev) => updatedList.includes(ev));
+      if (allThreeWon && !alreadyHadChampionship) {
+        championshipsWon.push(botDifficulty);
+        const nextDiff = getNextDifficulty(botDifficulty);
+        if (nextDiff) {
+          nextBotDifficulty = nextDiff;
+          nextSelectedEvent = PROGRESSION_CONFIG.starterEventId;
+          difficultyUpgrade = {
+            completedDifficulty: botDifficulty,
+            unlockedDifficulty: nextDiff,
+            allChampionshipsComplete: false,
+          };
+        } else {
+          difficultyUpgrade = {
+            completedDifficulty: botDifficulty,
+            unlockedDifficulty: null,
+            allChampionshipsComplete: true,
+          };
+        }
+      }
+    }
+  }
+
   const nextCareer: CareerState = {
     ...career,
     coins: totalCoinsAfter,
@@ -739,6 +820,10 @@ export function applyStageCompletion(
     awardedRunIds,
     unlockedUpgrades,
     firstRunCompleted: true,
+    botDifficulty: nextBotDifficulty,
+    selectedEvent: nextSelectedEvent,
+    completedByDifficulty,
+    championshipsWon,
   };
 
   return {
@@ -769,6 +854,7 @@ export function applyStageCompletion(
       playerCarId,
       playerCarName,
       standings,
+      difficultyUpgrade,
     },
   };
 }

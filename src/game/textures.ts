@@ -286,6 +286,11 @@ export interface ProceduralTextureSet {
   stoneWallNormal: THREE.CanvasTexture;
   terrainNormal: THREE.CanvasTexture;
   snowPavement: THREE.CanvasTexture;
+  snowWetPavement: THREE.CanvasTexture;
+  snowGravel: THREE.CanvasTexture;
+  snowBridgeDeck: THREE.CanvasTexture;
+  snowShoulder: THREE.CanvasTexture;
+  snowTerrainMask: THREE.CanvasTexture;
   smokePuff: THREE.CanvasTexture;
   grassTuftCard: THREE.CanvasTexture;
   wildflowerCard: THREE.CanvasTexture;
@@ -1571,29 +1576,217 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const stoneWallNormal = buildNormalFromHeight(stC, 2.1, 2, 1);
   const terrainNormal = buildNormalFromHeight(tgC, 1.45, 1, 1);
 
-  // 30. Compacted Winter Snow Road Texture (used dynamically when Snow weather is active)
-  const [snC, snCtx] = makeCanvas(512, 512);
-  snCtx.fillStyle = '#d7e2ec';
-  snCtx.fillRect(0, 0, 512, 512);
-  for (const lane of [158, 354]) {
-    const g = snCtx.createLinearGradient(lane - 54, 0, lane + 54, 0);
-    g.addColorStop(0, 'rgba(130,148,166,0)');
-    g.addColorStop(0.5, 'rgba(122,138,156,0.38)');
-    g.addColorStop(1, 'rgba(130,148,166,0)');
-    snCtx.fillStyle = g;
-    snCtx.fillRect(lane - 54, 0, 108, 512);
-  }
-  const sL = snCtx.createLinearGradient(0, 0, 72, 0);
-  sL.addColorStop(0, 'rgba(248,252,255,0.92)');
-  sL.addColorStop(1, 'rgba(248,252,255,0)');
-  snCtx.fillStyle = sL;
-  snCtx.fillRect(0, 0, 72, 512);
-  const sR = snCtx.createLinearGradient(512, 0, 440, 0);
-  sR.addColorStop(0, 'rgba(248,252,255,0.92)');
-  sR.addColorStop(1, 'rgba(248,252,255,0)');
-  snCtx.fillStyle = sR;
-  snCtx.fillRect(440, 0, 72, 512);
+  // 30. Partial Winter Snow Road, Off-Road, Bridge, Shoulder & Terrain Textures
+  // Helper: paints smooth, organic scalloped snow banks along road left/right edges + sparse windblown drifts
+  const paintSnowRoadOverlay = (
+    ctx: CanvasRenderingContext2D,
+    size: number,
+    opts: {
+      bankReach: number;
+      bankAlpha: number;
+      patchCount: number;
+      patchMaxAlpha: number;
+      dustAlpha: number;
+      seed: number;
+    }
+  ) => {
+    const { bankReach, bankAlpha, patchCount, patchMaxAlpha, dustAlpha, seed } = opts;
+    // Faint cool winter frost sheen over the road (keeps dark asphalt & lane markings crisp!)
+    if (dustAlpha > 0) {
+      ctx.fillStyle = `rgba(220,234,248,${dustAlpha})`;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    // Smooth continuous snowbanks along left/right edges (low-frequency sine only -> ZERO horizontal striping)
+    const step = 4;
+    for (let y = 0; y < size; y += step) {
+      const ang = (y / size) * Math.PI * 2;
+      const waveL =
+        0.74 +
+        0.16 * Math.sin(ang + seed) +
+        0.10 * Math.sin(ang * 2 + seed * 1.4) +
+        0.05 * Math.sin(ang * 3 + seed * 2.1);
+      const waveR =
+        0.74 +
+        0.16 * Math.cos(ang + seed * 0.7) +
+        0.10 * Math.sin(ang * 2 + seed * 1.9) +
+        0.05 * Math.cos(ang * 3 + seed * 1.1);
+      const reachL = Math.max(24, bankReach * waveL);
+      const reachR = Math.max(24, bankReach * waveR);
+
+      const gL = ctx.createLinearGradient(0, y, reachL, y);
+      gL.addColorStop(0, `rgba(244,249,255,${bankAlpha})`);
+      gL.addColorStop(0.38, `rgba(236,244,252,${bankAlpha * 0.85})`);
+      gL.addColorStop(0.72, `rgba(226,236,247,${bankAlpha * 0.30})`);
+      gL.addColorStop(1, 'rgba(226,236,247,0)');
+      ctx.fillStyle = gL;
+      ctx.fillRect(0, y, reachL, step + 1);
+
+      const gR = ctx.createLinearGradient(size, y, size - reachR, y);
+      gR.addColorStop(0, `rgba(244,249,255,${bankAlpha})`);
+      gR.addColorStop(0.38, `rgba(236,244,252,${bankAlpha * 0.85})`);
+      gR.addColorStop(0.72, `rgba(226,236,247,${bankAlpha * 0.30})`);
+      gR.addColorStop(1, 'rgba(226,236,247,0)');
+      ctx.fillStyle = gR;
+      ctx.fillRect(size - reachR, y, reachR, step + 1);
+    }
+
+    // Soft overlapping radial edge drifts break up straight borders organically (seamless vertically)
+    const driftCount = Math.max(10, Math.round(size / 36));
+    for (let i = 0; i < driftCount; i++) {
+      const sideLeft = i % 2 === 0;
+      const cy = hash2(i, 1, seed + 11) * size;
+      const rad = bankReach * (0.48 + hash2(i, 2, seed + 11) * 0.42);
+      const cx = sideLeft
+        ? bankReach * (0.18 + hash2(i, 3, seed + 11) * 0.48)
+        : size - bankReach * (0.18 + hash2(i, 3, seed + 11) * 0.48);
+      for (const wy of [cy, cy - size, cy + size]) {
+        ctx.save();
+        ctx.translate(cx, wy);
+        ctx.scale(0.85, 1.35);
+        const dg = ctx.createRadialGradient(0, 0, rad * 0.1, 0, 0, rad);
+        dg.addColorStop(0, `rgba(245,250,255,${bankAlpha * 0.65})`);
+        dg.addColorStop(0.6, `rgba(234,243,252,${bankAlpha * 0.32})`);
+        dg.addColorStop(1, 'rgba(234,243,252,0)');
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Sparse organic windblown snow patches (kept light so asphalt, lanes & tire tracks remain clear)
+    for (let i = 0; i < patchCount; i++) {
+      const px = size * (0.16 + hash2(i, 1, seed + 19) * 0.68);
+      const py = hash2(i, 2, seed + 19) * size;
+      const rx = 20 + hash2(i, 3, seed + 19) * 36;
+      const ry = 14 + hash2(i, 4, seed + 19) * 28;
+      const alpha = patchMaxAlpha * (0.42 + hash2(i, 5, seed + 19) * 0.48);
+      // Avoid completely covering driving wheel tracks
+      const distCenter = Math.abs(px - size * 0.5) / (size * 0.5);
+      const centerScale = distCenter < 0.16 ? 0.90 : distCenter > 0.62 ? 1.0 : 0.38;
+      for (const wy of [py, py - size, py + size]) {
+        ctx.save();
+        ctx.translate(px, wy);
+        ctx.scale(1, ry / rx);
+        const pg = ctx.createRadialGradient(0, 0, rx * 0.08, 0, 0, rx);
+        pg.addColorStop(0, `rgba(244,249,255,${alpha * centerScale})`);
+        pg.addColorStop(0.55, `rgba(232,241,250,${alpha * centerScale * 0.52})`);
+        pg.addColorStop(1, 'rgba(232,241,250,0)');
+        ctx.fillStyle = pg;
+        ctx.beginPath();
+        ctx.arc(0, 0, rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  };
+
+  // 30a. Snow-edged Dry Asphalt (keeps dark matte road & markings clearly visible)
+  const [snC, snCtx] = makeCanvas(roadRes, roadRes);
+  snCtx.drawImage(dryC, 0, 0);
+  paintSnowRoadOverlay(snCtx, roadRes, {
+    bankReach: 82,
+    bankAlpha: 0.94,
+    patchCount: 14,
+    patchMaxAlpha: 0.44,
+    dustAlpha: 0.04,
+    seed: 311,
+  });
   const snowPavement = finalizeTexture(snC, ani, 1, 4);
+
+  // 30b. Snow-edged Wet Valley Asphalt (seamlessly matches snowPavement across transitions)
+  const [snWetC, snWetCtx] = makeCanvas(roadRes, roadRes);
+  snWetCtx.drawImage(wetC, 0, 0);
+  paintSnowRoadOverlay(snWetCtx, roadRes, {
+    bankReach: 82,
+    bankAlpha: 0.94,
+    patchCount: 14,
+    patchMaxAlpha: 0.44,
+    dustAlpha: 0.04,
+    seed: 317,
+  });
+  const snowWetPavement = finalizeTexture(snWetC, ani, 1, 4);
+
+  // 30c. Snow-dusted Off-Road Gravel & Dirt Track (heavier snowy edges + patchy snow on ruts)
+  const [snGravC, snGravCtx] = makeCanvas(roadRes, roadRes);
+  snGravCtx.drawImage(gravC, 0, 0);
+  paintSnowRoadOverlay(snGravCtx, roadRes, {
+    bankReach: 108,
+    bankAlpha: 0.96,
+    patchCount: 24,
+    patchMaxAlpha: 0.58,
+    dustAlpha: 0.08,
+    seed: 331,
+  });
+  const snowGravel = finalizeTexture(snGravC, ani, 1, 4);
+
+  // 30d. Snow-dusted Steel Bridge Deck (curb snowbanks + thin windswept frost patches)
+  const [snBrC, snBrCtx] = makeCanvas(256, 256);
+  snBrCtx.drawImage(brC, 0, 0);
+  paintSnowRoadOverlay(snBrCtx, 256, {
+    bankReach: 40,
+    bankAlpha: 0.92,
+    patchCount: 8,
+    patchMaxAlpha: 0.40,
+    dustAlpha: 0.05,
+    seed: 347,
+  });
+  const snowBridgeDeck = finalizeTexture(snBrC, ani, 1, 6);
+
+  // 30e. Snow-blanketed Roadside Shoulders (smoothly connects snowy road edges to terrain)
+  const [snShC, snShCtx] = makeCanvas(roadRes, roadRes);
+  snShCtx.drawImage(gravC, 0, 0);
+  snShCtx.fillStyle = 'rgba(232,241,250,0.72)';
+  snShCtx.fillRect(0, 0, roadRes, roadRes);
+  for (let i = 0; i < 32; i++) {
+    const px = hash2(i, 1, 353) * roadRes;
+    const py = hash2(i, 2, 353) * roadRes;
+    const rad = 42 + hash2(i, 3, 353) * 68;
+    const isDrift = i % 3 !== 0;
+    for (const wx of [px, px - roadRes, px + roadRes]) {
+      for (const wy of [py, py - roadRes, py + roadRes]) {
+        const g = snShCtx.createRadialGradient(wx, wy, rad * 0.1, wx, wy, rad);
+        g.addColorStop(
+          0,
+          isDrift ? 'rgba(248,252,255,0.58)' : 'rgba(136,120,98,0.16)'
+        );
+        g.addColorStop(1, isDrift ? 'rgba(248,252,255,0)' : 'rgba(136,120,98,0)');
+        snShCtx.fillStyle = g;
+        snShCtx.beginPath();
+        snShCtx.arc(wx, wy, rad, 0, Math.PI * 2);
+        snShCtx.fill();
+      }
+    }
+  }
+  const snowShoulder = finalizeTexture(snShC, ani, 1, 4);
+
+  // 30f. Seamless Terrain Snow Emissive Mask (smooth broad winter snow blanket — zero distant polka dots)
+  const [snTmC, snTmCtx] = makeCanvas(512, 512);
+  snTmCtx.fillStyle = '#aebbc7';
+  snTmCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 36; i++) {
+    const px = hash2(i, 1, 367) * 512;
+    const py = hash2(i, 2, 367) * 512;
+    const rad = 72 + hash2(i, 3, 367) * 110;
+    const isSnow = i % 3 !== 0;
+    for (const wx of [px, px - 512, px + 512]) {
+      for (const wy of [py, py - 512, py + 512]) {
+        const g = snTmCtx.createRadialGradient(wx, wy, rad * 0.15, wx, wy, rad);
+        g.addColorStop(
+          0,
+          isSnow ? 'rgba(244,249,255,0.42)' : 'rgba(116,126,136,0.28)'
+        );
+        g.addColorStop(1, isSnow ? 'rgba(244,249,255,0)' : 'rgba(116,126,136,0)');
+        snTmCtx.fillStyle = g;
+        snTmCtx.beginPath();
+        snTmCtx.arc(wx, wy, rad, 0, Math.PI * 2);
+        snTmCtx.fill();
+      }
+    }
+  }
+  const snowTerrainMask = finalizeTexture(snTmC, Math.min(4, ani), 1, 1, false);
 
   // 31. Soft Wispy Feathered Tire Smoke / Dust Plume Sprite
   const [smC, smCtx] = makeCanvas(128, 128);
@@ -1952,6 +2145,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     stoneWallNormal,
     terrainNormal,
     snowPavement,
+    snowWetPavement,
+    snowGravel,
+    snowBridgeDeck,
+    snowShoulder,
+    snowTerrainMask,
     smokePuff,
     grassTuftCard,
     wildflowerCard,
@@ -2010,6 +2208,11 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     stoneWallNormal,
     terrainNormal,
     snowPavement,
+    snowWetPavement,
+    snowGravel,
+    snowBridgeDeck,
+    snowShoulder,
+    snowTerrainMask,
     smokePuff,
     grassTuftCard,
     wildflowerCard,

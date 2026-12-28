@@ -5,15 +5,21 @@ import {
   type Analytics,
 } from 'firebase/analytics';
 import {
+  browserLocalPersistence,
   browserPopupRedirectResolver,
+  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendPasswordResetEmail,
+  setPersistence,
   signInAnonymously,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   type Auth,
   type User,
 } from 'firebase/auth';
@@ -32,6 +38,8 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  runTransaction,
+  serverTimestamp,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -172,6 +180,9 @@ function ensureInitialized(): void {
   try {
     cachedApp = initializeApp(cachedConfig);
     cachedAuth = getAuth(cachedApp);
+    if (typeof window !== 'undefined') {
+      void setPersistence(cachedAuth, browserLocalPersistence).catch(() => {});
+    }
     cachedDb = cachedConfig.firestoreDatabaseId
       ? getFirestore(cachedApp, cachedConfig.firestoreDatabaseId)
       : getFirestore(cachedApp);
@@ -536,3 +547,147 @@ export async function signOutFirebaseUser(): Promise<void> {
   if (!auth) return;
   await signOut(auth);
 }
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+}
+
+export function validateUsernameInput(raw: string): {
+  valid: boolean;
+  clean: string;
+  normalized: string;
+  error: string | null;
+} {
+  const clean = raw.trim().replace(/\s+/g, ' ');
+  const normalized = clean.toLowerCase().replace(/[^a-z0-9_]/g, '');
+  if (clean.length < 3) {
+    return {
+      valid: false,
+      clean,
+      normalized,
+      error: 'Username must be at least 3 characters.',
+    };
+  }
+  if (clean.length > 20) {
+    return {
+      valid: false,
+      clean,
+      normalized,
+      error: 'Username must be 20 characters or fewer.',
+    };
+  }
+  if (!/^[a-zA-Z0-9_]+$/.test(clean)) {
+    return {
+      valid: false,
+      clean,
+      normalized,
+      error: 'Use only letters, numbers, and underscores.',
+    };
+  }
+  return { valid: true, clean, normalized, error: null };
+}
+
+/**
+ * Atomically reserves a unique username in Firestore under `usernames/{normalized}`.
+ * Gracefully allows continuing with the display name if rules/offline prevent reservation.
+ */
+export async function reserveUniqueUsername(
+  uid: string,
+  rawUsername: string
+): Promise<{ ok: boolean; displayName: string; error: string | null }> {
+  const check = validateUsernameInput(rawUsername);
+  if (!check.valid) {
+    return { ok: false, displayName: check.clean, error: check.error };
+  }
+  const db = getFirebaseDb();
+  if (!db) {
+    return { ok: true, displayName: check.clean, error: null };
+  }
+  try {
+    const usernameRef = doc(db, 'usernames', check.normalized);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(usernameRef);
+      if (snap.exists()) {
+        const ownerUid = snap.data()?.uid as string | undefined;
+        if (ownerUid && ownerUid !== uid) {
+          throw new Error('USERNAME_TAKEN');
+        }
+      }
+      tx.set(usernameRef, {
+        uid,
+        username: check.clean,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return { ok: true, displayName: check.clean, error: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg === 'USERNAME_TAKEN') {
+      return {
+        ok: false,
+        displayName: check.clean,
+        error: `Username "${check.clean}" is already taken.`,
+      };
+    }
+    // Non-fatal fallback if Firestore rules/network don't yet permit `usernames` writes
+    return { ok: true, displayName: check.clean, error: null };
+  }
+}
+
+export async function signInWithEmailAccount(
+  email: string,
+  password: string
+): Promise<User> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error('Firebase Authentication is not configured yet.');
+  }
+  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+  return cred.user;
+}
+
+export async function createEmailAccount(params: {
+  email: string;
+  password: string;
+  username?: string;
+}): Promise<User> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error('Firebase Authentication is not configured yet.');
+  }
+  const trimmedUsername = params.username?.trim() ?? '';
+  if (trimmedUsername) {
+    const check = validateUsernameInput(trimmedUsername);
+    if (!check.valid) {
+      throw new Error(check.error ?? 'Invalid username.');
+    }
+  }
+  const cred = await createUserWithEmailAndPassword(
+    auth,
+    params.email.trim(),
+    params.password
+  );
+  if (trimmedUsername) {
+    await updateProfile(cred.user, { displayName: trimmedUsername }).catch(() => {});
+    await reserveUniqueUsername(cred.user.uid, trimmedUsername).catch(() => {});
+  }
+  return cred.user;
+}
+
+export async function sendAccountPasswordReset(email: string): Promise<void> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error('Firebase Authentication is not configured yet.');
+  }
+  await sendPasswordResetEmail(auth, email.trim());
+}
+
+export async function signInAsGuestAccount(): Promise<User> {
+  const auth = getFirebaseAuth();
+  if (!auth) {
+    throw new Error('Firebase Authentication is not configured yet.');
+  }
+  const cred = await signInAnonymously(auth);
+  return cred.user;
+}
+

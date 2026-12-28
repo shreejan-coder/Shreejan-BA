@@ -12,6 +12,7 @@ import {
   Moon,
   Move,
   RotateCcw,
+  Shuffle,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
@@ -59,6 +60,7 @@ const WEATHER_OPTIONS: { id: LocalWeatherPreview; label: string }[] = [
   { id: 'rain', label: 'Rain' },
   { id: 'mist', label: 'Fog' },
   { id: 'snow', label: 'Snow' },
+  { id: 'random', label: 'Random' },
 ];
 
 const FPS_OPTIONS: { value: FpsLimitOption; label: string }[] = [
@@ -343,9 +345,10 @@ export function SettingsModal({
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400 mb-1.5">
                       Weather (Solo / Free Roam)
                     </div>
-                    <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Weather">
-                      {WEATHER_OPTIONS.map((w) => {
+                    <div className="grid grid-cols-6 gap-1.5" role="group" aria-label="Weather">
+                      {WEATHER_OPTIONS.map((w, idx) => {
                         const active = weatherPreview === w.id;
+                        const spanClass = idx < 3 ? 'col-span-2' : 'col-span-3';
                         const Icon =
                           w.id === 'rain'
                             ? CloudRain
@@ -353,7 +356,9 @@ export function SettingsModal({
                               ? CloudFog
                               : w.id === 'snow'
                                 ? CloudSnow
-                                : Cloud;
+                                : w.id === 'random'
+                                  ? Shuffle
+                                  : Cloud;
                         return (
                           <button
                             key={w.id}
@@ -361,7 +366,7 @@ export function SettingsModal({
                             data-testid={`btn-weather-${w.id}`}
                             aria-pressed={active}
                             onClick={() => onSelectWeatherPreview(w.id)}
-                            className={`min-h-[34px] inline-flex items-center justify-center gap-1 rounded border py-1 px-1.5 text-xs font-semibold cursor-pointer ${
+                            className={`${spanClass} min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded border py-1 px-2 text-xs font-semibold cursor-pointer ${
                               active
                                 ? 'border-sky-400 bg-sky-500/20 text-sky-200'
                                 : 'border-stone-700 bg-stone-900 text-stone-300 hover:border-stone-500'

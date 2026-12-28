@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  areAllConnectedPlayersLoadedReady,
+  computeMultiplayerLoadSummary,
   computeRaceStandings,
   generateMpRoomCode,
   MP_ROOM_CODE_ALPHABET,
@@ -267,3 +269,46 @@ test('computeRaceStandings orders finished racers by finishTimeSec then active p
   assert.equal(standings[1].playerId, 'p1');
   assert.equal(standings[1].position, 2);
 });
+
+test('multiplayer synchronized loading requires all connected players ready and ignores disconnected players', () => {
+  assert.equal(areAllConnectedPlayersLoadedReady([]), false);
+  assert.equal(
+    areAllConnectedPlayersLoadedReady([
+      { connected: false, loadState: 'ready' },
+    ]),
+    false
+  );
+  assert.equal(
+    areAllConnectedPlayersLoadedReady([
+      { connected: true, loadState: 'ready' },
+      { connected: true, loadState: 'loading' },
+    ]),
+    false
+  );
+  assert.equal(
+    areAllConnectedPlayersLoadedReady([
+      { connected: true, loadState: 'ready' },
+      { connected: false, loadState: 'loading' },
+      { connected: true, loadState: 'ready' },
+    ]),
+    true
+  );
+
+  const summary = computeMultiplayerLoadSummary([
+    { connected: true, loadState: 'ready', loadPct: 100 },
+    { connected: true, loadState: 'loading', loadPct: 62 },
+    { connected: false, loadState: 'loading', loadPct: 10 },
+  ]);
+  assert.equal(summary.readyCount, 1);
+  assert.equal(summary.totalConnected, 2);
+  assert.equal(summary.allReady, false);
+
+  const allDone = computeMultiplayerLoadSummary([
+    { connected: true, loadState: 'ready', loadPct: 100 },
+    { connected: true, loadState: 'ready', loadPct: 100 },
+  ]);
+  assert.equal(allDone.readyCount, 2);
+  assert.equal(allDone.totalConnected, 2);
+  assert.equal(allDone.allReady, true);
+});
+

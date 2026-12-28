@@ -154,8 +154,22 @@ export function normalizeAuthErrorMessage(
     case 'auth/redirect-cancelled-by-user':
       return 'Google sign-in was cancelled before completing.';
     case 'auth/user-disabled':
-      return 'This Google account has been disabled in Firebase Authentication.';
+      return 'This account has been disabled in Firebase Authentication.';
+    case 'auth/invalid-email':
+      return 'Enter a valid email address.';
+    case 'auth/email-already-in-use':
+      return 'An account already exists for this email. Try signing in instead.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+    case 'auth/invalid-credential':
+      return 'Incorrect email or password. Please check your details and try again.';
+    case 'auth/too-many-requests':
+      return 'Too many failed attempts. Wait a moment and try again.';
+    case 'auth/missing-password':
+      return 'Enter your password to continue.';
     default:
-      return raw || 'Google sign-in failed. Please try again.';
+      return raw || 'Sign-in failed. Please try again.';
   }
 }

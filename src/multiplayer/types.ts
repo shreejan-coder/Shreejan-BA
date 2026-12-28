@@ -19,7 +19,8 @@ export const MP_SPAWN_PROTECTION_MS = 4_000;
 
 export type GameModeId = 'free_roam' | 'stage_race';
 export type WeatherModeId = 'clear' | 'mist' | 'rain';
-export type RoomPhase = 'lobby' | 'countdown' | 'active' | 'results' | 'closed';
+export type RoomPhase = 'lobby' | 'loading' | 'countdown' | 'active' | 'results' | 'closed';
+export type PlayerLoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type MultiplayerTransportMode = 'rtdb';
 
 export type ConnectionStatus =
@@ -58,6 +59,8 @@ export interface RoomPlayerSnapshot {
   joinedAt: number;
   raceStatus: PlayerRaceStatus;
   finishTimeSec: number | null;
+  loadState?: PlayerLoadState;
+  loadPct?: number;
   customization: VehicleCustomization;
 }
 
@@ -72,6 +75,7 @@ export interface RoomStateSnapshot {
   players: RoomPlayerSnapshot[];
   countdownStartAtMs: number | null;
   raceStartAtMs: number | null;
+  loadStartedAtMs?: number | null;
   serverNowMs: number;
   createdAtMs: number;
 }

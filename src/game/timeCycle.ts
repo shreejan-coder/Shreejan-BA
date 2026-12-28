@@ -305,3 +305,66 @@ export function evaluateTimeLighting(
     cycleProgress,
   };
 }
+
+export const MANUAL_TIME_TRANSITION_SEC = 3.8;
+
+export function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 1));
+  return c * c * (3 - 2 * c);
+}
+
+/**
+ * Smoothly blends every lighting, sky, cloud, fog, exposure, and grade parameter
+ * between two EvaluatedTimeLighting snapshots using a smoothstep curve.
+ * Preserves the exact authored colors and intensities of TIME_LIGHTING_PRESETS at t=0 and t=1.
+ */
+export function interpolateTimeLighting(
+  from: EvaluatedTimeLighting,
+  to: EvaluatedTimeLighting,
+  rawT: number
+): EvaluatedTimeLighting {
+  if (rawT <= 0) return from;
+  if (rawT >= 1) return to;
+  const t = smoothstep01(rawT);
+  return {
+    sunDir: lerpVec3Tuple(from.sunDir, to.sunDir, t),
+    moonDir: lerpVec3Tuple(from.moonDir, to.moonDir, t),
+    sunColor: lerpHexColor(from.sunColor, to.sunColor, t),
+    sunIntensity: lerpNumber(from.sunIntensity, to.sunIntensity, t),
+    hemiSky: lerpHexColor(from.hemiSky, to.hemiSky, t),
+    hemiGround: lerpHexColor(from.hemiGround, to.hemiGround, t),
+    hemiIntensity: lerpNumber(from.hemiIntensity, to.hemiIntensity, t),
+    rimColor: lerpHexColor(from.rimColor, to.rimColor, t),
+    rimIntensity: lerpNumber(from.rimIntensity, to.rimIntensity, t),
+    skyBg: lerpHexColor(from.skyBg, to.skyBg, t),
+    fogColor: lerpHexColor(from.fogColor, to.fogColor, t),
+    fogDensityScale: lerpNumber(from.fogDensityScale, to.fogDensityScale, t),
+    skyDomeTint: lerpHexColor(from.skyDomeTint, to.skyDomeTint, t),
+    cloudDiffuse: lerpHexColor(from.cloudDiffuse, to.cloudDiffuse, t),
+    cloudEmissive: lerpHexColor(from.cloudEmissive, to.cloudEmissive, t),
+    cloudEmissiveIntensity: lerpNumber(
+      from.cloudEmissiveIntensity,
+      to.cloudEmissiveIntensity,
+      t
+    ),
+    sunCoreColor: lerpHexColor(from.sunCoreColor, to.sunCoreColor, t),
+    sunHaloColor: lerpHexColor(from.sunHaloColor, to.sunHaloColor, t),
+    sunHaloOpacity: lerpNumber(from.sunHaloOpacity, to.sunHaloOpacity, t),
+    sunOpacity: lerpNumber(from.sunOpacity, to.sunOpacity, t),
+    moonOpacity: lerpNumber(from.moonOpacity, to.moonOpacity, t),
+    starOpacity: lerpNumber(from.starOpacity, to.starOpacity, t),
+    streetLightLevel: lerpNumber(from.streetLightLevel, to.streetLightLevel, t),
+    headlightLevel: lerpNumber(from.headlightLevel, to.headlightLevel, t),
+    exposure: lerpNumber(from.exposure, to.exposure, t),
+    envIntensity: lerpNumber(from.envIntensity, to.envIntensity, t),
+    skyTopColor: lerpHexColor(from.skyTopColor, to.skyTopColor, t),
+    skyMidColor: lerpHexColor(from.skyMidColor, to.skyMidColor, t),
+    skyHorizonColor: lerpHexColor(from.skyHorizonColor, to.skyHorizonColor, t),
+    gradeWarmth: lerpNumber(from.gradeWarmth, to.gradeWarmth, t),
+    bloomStrength: lerpNumber(from.bloomStrength, to.bloomStrength, t),
+    activePhaseId: t < 0.5 ? from.activePhaseId : to.activePhaseId,
+    activePhaseLabel: t < 0.5 ? from.activePhaseLabel : to.activePhaseLabel,
+    cycleProgress: lerpNumber(from.cycleProgress, to.cycleProgress, t),
+  };
+}
+

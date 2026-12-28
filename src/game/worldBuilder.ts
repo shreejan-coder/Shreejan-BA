@@ -168,47 +168,132 @@ export function buildHighlandsWorld(
   };
   Object.values(roadMaterials).forEach((m) => disposables.push(m));
 
-  const setRoadWeatherVisuals = (weather: 'clear' | 'rain' | 'mist' | 'snow') => {
-    const dry = roadMaterials.dry_pavement;
-    const wet = roadMaterials.wet_pavement;
-    if (weather === 'snow') {
-      dry.map = textures.snowPavement;
-      dry.roughness = 0.96;
-      dry.metalness = 0.0;
-      dry.envMapIntensity = 0.04;
-      wet.map = textures.snowPavement;
-      wet.roughness = 0.94;
-      wet.metalness = 0.0;
-      wet.envMapIntensity = 0.06;
-    } else if (weather === 'rain') {
-      dry.map = textures.wetPavement;
-      dry.normalMap = textures.wetPavementNormal;
-      dry.normalScale.set(0.32, 0.32);
-      dry.roughnessMap = textures.wetPavementRoughness;
-      dry.roughness = 0.84;
-      dry.metalness = 0.0;
-      dry.envMapIntensity = 0.10;
-      wet.map = textures.wetPavement;
-      wet.normalScale.set(0.32, 0.32);
-      wet.roughness = 0.80;
-      wet.metalness = 0.0;
-      wet.envMapIntensity = 0.14;
-    } else {
-      dry.map = textures.dryPavement;
-      dry.normalMap = textures.dryPavementNormal;
-      dry.normalScale.set(0.34, 0.34);
-      dry.roughnessMap = textures.dryPavementRoughness;
-      dry.roughness = 1.0;
-      dry.metalness = 0.0;
-      dry.envMapIntensity = 0.02;
-      wet.map = textures.wetPavement;
-      wet.normalScale.set(0.32, 0.32);
-      wet.roughness = 1.0;
-      wet.metalness = 0.0;
-      wet.envMapIntensity = weather === 'mist' ? 0.06 : 0.02;
+  const transMaterials = new Map<keyof typeof roadMaterials, THREE.MeshStandardMaterial>();
+  let shoulderMaterialRef: THREE.MeshLambertMaterial | null = null;
+  let macroMaterialRef: THREE.MeshStandardMaterial | null = null;
+
+  const applyMaterialWeather = (
+    key: keyof typeof roadMaterials,
+    mat: THREE.MeshStandardMaterial,
+    weather: 'clear' | 'rain' | 'mist' | 'snow'
+  ) => {
+    if (key === 'dry_pavement') {
+      if (weather === 'snow') {
+        mat.map = textures.snowPavement;
+        mat.normalMap = textures.dryPavementNormal;
+        mat.normalScale.set(0.28, 0.28);
+        mat.roughnessMap = textures.dryPavementRoughness;
+        mat.roughness = 0.96;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = 0.04;
+      } else if (weather === 'rain') {
+        mat.map = textures.wetPavement;
+        mat.normalMap = textures.wetPavementNormal;
+        mat.normalScale.set(0.32, 0.32);
+        mat.roughnessMap = textures.wetPavementRoughness;
+        mat.roughness = 0.84;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = 0.10;
+      } else {
+        mat.map = textures.dryPavement;
+        mat.normalMap = textures.dryPavementNormal;
+        mat.normalScale.set(0.34, 0.34);
+        mat.roughnessMap = textures.dryPavementRoughness;
+        mat.roughness = 1.0;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = 0.02;
+      }
+      mat.color.setHex(0xffffff);
+    } else if (key === 'wet_pavement') {
+      if (weather === 'snow') {
+        mat.map = textures.snowWetPavement;
+        mat.normalMap = textures.wetPavementNormal;
+        mat.normalScale.set(0.28, 0.28);
+        mat.roughnessMap = textures.wetPavementRoughness;
+        mat.roughness = 0.94;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = 0.06;
+      } else if (weather === 'rain') {
+        mat.map = textures.wetPavement;
+        mat.normalScale.set(0.32, 0.32);
+        mat.roughness = 0.80;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = 0.14;
+      } else {
+        mat.map = textures.wetPavement;
+        mat.normalScale.set(0.32, 0.32);
+        mat.roughness = 1.0;
+        mat.metalness = 0.0;
+        mat.envMapIntensity = weather === 'mist' ? 0.06 : 0.02;
+      }
+      mat.color.setHex(0xffffff);
+    } else if (key === 'gravel' || key === 'mustang_gravel') {
+      const isMustang = key === 'mustang_gravel';
+      if (weather === 'snow') {
+        mat.map = textures.snowGravel;
+        mat.color.setHex(isMustang ? 0xf7f2eb : 0xffffff);
+        mat.roughness = 0.96;
+        mat.envMapIntensity = 0.03;
+      } else if (weather === 'rain') {
+        mat.map = textures.gravelRoad;
+        mat.color.setHex(isMustang ? 0xdfd3c2 : 0xe4dfd8);
+        mat.roughness = 0.88;
+        mat.envMapIntensity = 0.05;
+      } else {
+        mat.map = textures.gravelRoad;
+        mat.color.setHex(isMustang ? 0xf4ece0 : 0xffffff);
+        mat.roughness = 1.0;
+        mat.envMapIntensity = 0.0;
+      }
+    } else if (key === 'bridge') {
+      if (weather === 'snow') {
+        mat.map = textures.snowBridgeDeck;
+        mat.roughness = 0.90;
+        mat.metalness = 0.05;
+        mat.envMapIntensity = 0.08;
+      } else if (weather === 'rain') {
+        mat.map = textures.bridgeDeck;
+        mat.roughness = 0.68;
+        mat.metalness = 0.12;
+        mat.envMapIntensity = 0.20;
+      } else {
+        mat.map = textures.bridgeDeck;
+        mat.roughness = 0.88;
+        mat.metalness = 0.08;
+        mat.envMapIntensity = 0.14;
+      }
+      mat.color.setHex(0xffffff);
     }
-    dry.needsUpdate = true;
-    wet.needsUpdate = true;
+    mat.needsUpdate = true;
+  };
+
+  const setRoadWeatherVisuals = (weather: 'clear' | 'rain' | 'mist' | 'snow') => {
+    (Object.keys(roadMaterials) as (keyof typeof roadMaterials)[]).forEach((key) => {
+      applyMaterialWeather(key, roadMaterials[key], weather);
+      const trans = transMaterials.get(key);
+      if (trans) {
+        applyMaterialWeather(key, trans, weather);
+      }
+    });
+    if (shoulderMaterialRef) {
+      if (weather === 'snow') {
+        shoulderMaterialRef.map = textures.snowShoulder;
+        shoulderMaterialRef.color.setHex(0xf4f9ff);
+      } else if (weather === 'rain') {
+        shoulderMaterialRef.map = textures.gravelRoad;
+        shoulderMaterialRef.color.setHex(0xa89272);
+      } else {
+        shoulderMaterialRef.map = textures.gravelRoad;
+        shoulderMaterialRef.color.setHex(0xc5ae89);
+      }
+      shoulderMaterialRef.needsUpdate = true;
+    }
+    if (macroMaterialRef) {
+      macroMaterialRef.emissiveIntensity = weather === 'snow' ? 0.44 : 0.0;
+      macroMaterialRef.roughness = weather === 'rain' ? 0.90 : 0.96;
+      macroMaterialRef.color.setHex(weather === 'snow' ? 0xf2f7fc : 0xffffff);
+    }
+    chunkManager.setWeatherMode(weather);
   };
 
   const roadBuckets: Record<
@@ -388,7 +473,6 @@ export function buildHighlandsWorld(
       return seg.theme === 'mustang_valley' ? 'mustang_gravel' : 'gravel';
     };
 
-    const transMaterials = new Map<keyof typeof roadMaterials, THREE.MeshStandardMaterial>();
     const getTransMat = (key: keyof typeof roadMaterials): THREE.MeshStandardMaterial => {
       let m = transMaterials.get(key);
       if (!m) {
@@ -542,6 +626,7 @@ export function buildHighlandsWorld(
       map: textures.gravelRoad,
       color: 0xc5ae89,
     });
+    shoulderMaterialRef = shMat;
     const shGeo = new THREE.BufferGeometry();
     shGeo.setAttribute('position', new THREE.Float32BufferAttribute(shoulderPos, 3));
     shGeo.setAttribute('uv', new THREE.Float32BufferAttribute(shoulderUv, 2));
@@ -602,8 +687,12 @@ export function buildHighlandsWorld(
       roughness: 0.96,
       metalness: 0.0,
       envMapIntensity: 0.14,
+      emissive: new THREE.Color(0xcde0f2),
+      emissiveMap: textures.snowTerrainMask,
+      emissiveIntensity: 0.0,
       flatShading: false,
     });
+    macroMaterialRef = macroMat;
     disposables.push(macroGeo, macroMat);
 
     const macroMesh = new THREE.Mesh(macroGeo, macroMat);
@@ -952,7 +1041,8 @@ export function buildHighlandsWorld(
     }
     const built = buildInstancedMountainRanges(
       asset,
-      isSoftwareGl || isMobilePerf
+      isSoftwareGl || isMobilePerf,
+      evaluateMacroMeshVertexY
     );
     importedMountains = {
       group: built.group,
@@ -1455,7 +1545,8 @@ export function buildHighlandsWorld(
       if (options?.sunCoreColor) {
         mU.uAmbientTint.value.copy(options.sunCoreColor);
       }
-      mU.uHazeStrength.value = (options?.starOpacity ?? 0) > 0.5 ? 0.46 : 0.36;
+      const nightBlend = Math.max(0, Math.min(1, options?.starOpacity ?? 0));
+      mU.uHazeStrength.value = 0.36 + nightBlend * 0.12;
     }
     chunkManager.setWindTime(elapsedSec);
 

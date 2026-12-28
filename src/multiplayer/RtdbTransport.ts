@@ -89,10 +89,11 @@ interface RtdbRoomMetaRecord {
   maxPlayers: number;
   hasPassword?: boolean;
   passwordDigest?: string;
-  status: 'waiting' | 'countdown' | 'racing' | 'finished' | 'closed';
+  status: 'waiting' | 'loading' | 'countdown' | 'racing' | 'finished' | 'closed';
   runId: string;
   countdownStartAt?: number | null;
   raceStartAt?: number | null;
+  loadStartedAt?: number | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -111,6 +112,8 @@ interface RtdbRoomPlayerRecord {
   sessionId: string;
   raceStatus?: PlayerRaceStatus;
   finishTimeSec?: number | null;
+  loadState?: 'idle' | 'loading' | 'ready' | 'error';
+  loadPct?: number;
   headlightsOn?: boolean;
 }
 
@@ -169,6 +172,7 @@ export interface RtdbTransportCallbacks {
   onPingUpdate?: (pingMs: number) => void;
   onPublicRoomsChange?: (rooms: PublicRoomSummary[]) => void;
   onRoomChange?: (room: RoomStateSnapshot | null) => void;
+  onLoadingSessionStart?: (room: RoomStateSnapshot) => void;
   onSessionLaunch?: (payload: {
     room: RoomStateSnapshot;
     spawns: Record<string, PlayerSpawnPoint>;
@@ -237,6 +241,8 @@ function mapRtdbStatusToPhase(
   switch (status) {
     case 'waiting':
       return 'lobby';
+    case 'loading':
+      return 'loading';
     case 'countdown':
       return 'countdown';
     case 'racing':
@@ -255,6 +261,8 @@ function mapPhaseToRtdbStatus(
   switch (phase) {
     case 'lobby':
       return 'waiting';
+    case 'loading':
+      return 'loading';
     case 'countdown':
       return 'countdown';
     case 'active':
@@ -549,6 +557,8 @@ export class RtdbTransport {
         joinedAt: p.joinedAt ?? m.createdAt,
         raceStatus: p.raceStatus ?? 'grid',
         finishTimeSec: p.finishTimeSec ?? null,
+        loadState: p.loadState ?? 'idle',
+        loadPct: typeof p.loadPct === 'number' && Number.isFinite(p.loadPct) ? p.loadPct : 0,
         customization: {
           carId: p.carId,
           colorId: p.colorId ?? 'crimson',
@@ -577,6 +587,7 @@ export class RtdbTransport {
       players,
       countdownStartAtMs: m.countdownStartAt ?? null,
       raceStartAtMs: m.raceStartAt ?? null,
+      loadStartedAtMs: m.loadStartedAt ?? null,
       serverNowMs: this.getEstimatedServerNow(),
       createdAtMs: m.createdAt,
     };
@@ -656,7 +667,18 @@ export class RtdbTransport {
 
     this.callbacks.onRoomChange?.(snapshot);
 
-    if (
+    if (snapshot.phase === 'loading') {
+      if (this.launchedRunId !== snapshot.runId) {
+        this.callbacks.onLoadingSessionStart?.(snapshot);
+      }
+      // Host atomically begins shared server-time countdown once ALL connected players are loaded & ready
+      if (uid && snapshot.hostId === uid) {
+        const connected = snapshot.players.filter((p) => p.connected);
+        if (connected.length > 0 && connected.every((p) => p.loadState === 'ready')) {
+          void this.tryBeginSynchronizedCountdown(snapshot.roomCode, snapshot.runId, snapshot.settings.gameMode === 'stage_race');
+        }
+      }
+    } else if (
       (snapshot.phase === 'countdown' || snapshot.phase === 'active') &&
       this.launchedRunId !== snapshot.runId
     ) {
@@ -1532,29 +1554,101 @@ export class RtdbTransport {
       const now = this.getEstimatedServerNow();
       const runId = `rtdb_${this.activeRoomCode}_${now}`;
       const roomCode = this.activeRoomCode;
+      const connectedCount = Object.values(this.rawPlayers).filter((p) => p.connected).length;
+
+      // For multi-player sessions, enter synchronized 'loading' barrier first so all clients load before countdown.
+      const useSyncLoad = connectedCount >= 2 || isStageRace;
       const updates: Record<string, unknown> = {
-        [`lobbies/${roomCode}/meta/status`]: isStageRace ? 'countdown' : 'racing',
+        [`lobbies/${roomCode}/meta/status`]: useSyncLoad
+          ? 'loading'
+          : 'racing',
         [`lobbies/${roomCode}/meta/runId`]: runId,
-        [`lobbies/${roomCode}/meta/countdownStartAt`]: isStageRace ? now : null,
-        [`lobbies/${roomCode}/meta/raceStartAt`]: isStageRace ? now + 3400 : now,
+        [`lobbies/${roomCode}/meta/loadStartedAt`]: useSyncLoad ? now : null,
+        [`lobbies/${roomCode}/meta/countdownStartAt`]: null,
+        [`lobbies/${roomCode}/meta/raceStartAt`]: useSyncLoad ? null : now,
         [`lobbies/${roomCode}/meta/updatedAt`]: now,
       };
       for (const p of Object.values(this.rawPlayers)) {
-        updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = isStageRace
+        updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = useSyncLoad
           ? 'grid'
           : 'racing';
         updates[`lobbies/${roomCode}/players/${p.uid}/finishTimeSec`] = null;
+        updates[`lobbies/${roomCode}/players/${p.uid}/loadState`] = useSyncLoad
+          ? 'loading'
+          : 'ready';
+        updates[`lobbies/${roomCode}/players/${p.uid}/loadPct`] = useSyncLoad ? 0 : 100;
       }
       await update(ref(rtdb), updates);
 
       if (this.rawMeta.isPublic) {
         await update(ref(rtdb, `publicRooms/${roomCode}`), {
-          phase: isStageRace ? 'countdown' : 'active',
+          phase: useSyncLoad ? 'loading' : 'active',
           updatedAt: now,
         }).catch(() => {});
       }
 
-      if (isStageRace) {
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async reportLoadProgress(
+    runId: string,
+    loadPct: number,
+    loadState: 'loading' | 'ready' | 'error'
+  ): Promise<void> {
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    if (!rtdb || !this.activeRoomCode || !this.rawMeta || !uid) return;
+    // Ignore stale runId updates
+    if (this.rawMeta.runId !== runId || this.rawMeta.status !== 'loading') return;
+    const clampedPct = Math.max(0, Math.min(100, Math.round(loadPct)));
+    try {
+      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+        loadPct: loadState === 'ready' ? 100 : clampedPct,
+        loadState,
+        lastSeen: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal transient RTDB write failure
+    }
+  }
+
+  private async tryBeginSynchronizedCountdown(
+    roomCode: string,
+    runId: string,
+    isStageRace: boolean
+  ): Promise<void> {
+    const rtdb = getFirebaseRtdb();
+    if (!rtdb) return;
+    const metaRef = ref(rtdb, `lobbies/${roomCode}/meta`);
+    const now = this.getEstimatedServerNow();
+    const txRes = await runTransaction(metaRef, (curr: RtdbRoomMetaRecord | null) => {
+      if (!curr || curr.runId !== runId || curr.status !== 'loading') {
+        return curr;
+      }
+      return {
+        ...curr,
+        status: isStageRace ? 'countdown' : 'racing',
+        countdownStartAt: isStageRace ? now : null,
+        raceStartAt: isStageRace ? now + 3600 : now,
+        updatedAt: now,
+      };
+    }).catch(() => null);
+
+    if (!txRes || !txRes.committed) return;
+    const after = txRes.snapshot.val() as RtdbRoomMetaRecord | null;
+    if (!after || after.runId !== runId) return;
+    if (after.status === 'countdown' || after.status === 'racing') {
+      if (this.rawMeta?.isPublic) {
+        void update(ref(rtdb, `publicRooms/${roomCode}`), {
+          phase: isStageRace ? 'countdown' : 'active',
+          updatedAt: now,
+        }).catch(() => {});
+      }
+      if (isStageRace && after.status === 'countdown') {
+        if (this.countdownTimer) clearTimeout(this.countdownTimer);
         this.countdownTimer = setTimeout(() => {
           if (this.activeRoomCode !== roomCode) return;
           const activeNow = this.getEstimatedServerNow();
@@ -1572,12 +1666,8 @@ export class RtdbTransport {
               updatedAt: activeNow,
             }).catch(() => {});
           }
-        }, 3200);
+        }, 3500);
       }
-
-      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
-    } catch (err) {
-      return { ok: false, error: normalizeRtdbError(err) };
     }
   }
 
@@ -1595,6 +1685,7 @@ export class RtdbTransport {
       const now = this.getEstimatedServerNow();
       const updates: Record<string, unknown> = {
         [`lobbies/${roomCode}/meta/status`]: 'waiting',
+        [`lobbies/${roomCode}/meta/loadStartedAt`]: null,
         [`lobbies/${roomCode}/meta/countdownStartAt`]: null,
         [`lobbies/${roomCode}/meta/raceStartAt`]: null,
         [`lobbies/${roomCode}/meta/updatedAt`]: now,
@@ -1602,6 +1693,8 @@ export class RtdbTransport {
       for (const p of Object.values(this.rawPlayers)) {
         updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = 'grid';
         updates[`lobbies/${roomCode}/players/${p.uid}/finishTimeSec`] = null;
+        updates[`lobbies/${roomCode}/players/${p.uid}/loadState`] = 'idle';
+        updates[`lobbies/${roomCode}/players/${p.uid}/loadPct`] = 0;
         updates[`lobbies/${roomCode}/players/${p.uid}/ready`] = p.uid === uid;
         updates[`lobbies/${roomCode}/telemetry/${p.uid}`] = null;
       }

@@ -47,8 +47,8 @@ export function PauseModal({
 }: PauseModalProps) {
   return (
     <div
-      className="fixed inset-0 z-20 flex items-center justify-center p-2.5 sm:p-4 [@media(max-height:540px)]:p-1.5 safe-pt safe-pb safe-px"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.72)' }}
+      className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center p-2.5 sm:p-4 [@media(max-height:540px)]:p-1.5 safe-pt safe-pb safe-px"
+      style={{ backgroundColor: 'rgba(10, 12, 16, 0.76)' }}
       role="dialog"
       aria-modal="true"
       aria-label={

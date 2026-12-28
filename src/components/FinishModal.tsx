@@ -28,25 +28,28 @@ export function FinishModal({
   const newlyUnlockedMeta = summary.newlyUnlockedEvent
     ? EVENTS_META.find((e) => e.id === summary.newlyUnlockedEvent)
     : null;
-  const continueEventId = summary.wonRace
-    ? getNextEventId(summary.eventId) ?? EVENTS_META[0].id
-    : null;
+  const upgrade = summary.difficultyUpgrade ?? null;
+  const continueEventId = upgrade?.unlockedDifficulty
+    ? EVENTS_META[0].id
+    : summary.wonRace
+      ? getNextEventId(summary.eventId) ?? EVENTS_META[0].id
+      : null;
   const continueEventMeta = continueEventId
     ? EVENTS_META.find((e) => e.id === continueEventId) ?? EVENTS_META[0]
     : null;
 
   return (
     <div
-      className="fixed inset-0 z-20 flex items-center justify-center p-2.5 sm:p-4 [@media(max-height:540px)]:p-1.5 safe-pt safe-pb safe-px"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)' }}
+      className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center p-2.5 sm:p-4 [@media(max-height:540px)]:p-1.5 safe-pt safe-pb safe-px"
+      style={{ backgroundColor: 'rgba(10, 12, 16, 0.80)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Race Results"
       data-testid="finish-modal"
     >
       <div
-        className="w-full max-w-lg sm:max-w-2xl max-h-[94dvh] overflow-y-auto rounded-2xl border border-white/10 p-4 sm:p-6 [@media(max-height:540px)]:p-3 text-zinc-100 shadow-2xl"
-        style={{ backgroundColor: 'rgba(11, 14, 20, 0.96)' }}
+        className="w-full max-w-lg sm:max-w-2xl max-h-[94dvh] overflow-y-auto rounded-2xl border border-white/10 p-4 sm:p-6 [@media(max-height:540px)]:p-3 text-zinc-100 shadow-2xl pointer-events-auto"
+        style={{ backgroundColor: 'rgba(11, 14, 20, 0.97)' }}
       >
         {/* Top Meta + Coin Balance */}
         <div className="flex flex-wrap items-center justify-between gap-2 [@media(max-height:540px)]:gap-1.5">
@@ -89,6 +92,25 @@ export function FinishModal({
             </span>
           )}
         </div>
+
+        {upgrade && (
+          <div
+            data-testid="finish-difficulty-upgrade"
+            className="mt-2.5 rounded-xl border border-amber-400/70 bg-gradient-to-r from-amber-500/20 via-yellow-400/15 to-amber-500/20 px-3.5 py-2.5 text-center shadow-lg animate-pulse"
+          >
+            <div className="font-display text-sm sm:text-base font-extrabold italic tracking-wider text-amber-300 uppercase">
+              CHAMPIONSHIP COMPLETE
+            </div>
+            <div className="text-[11px] sm:text-xs font-semibold text-zinc-100 mt-0.5">
+              All 3 Maps Completed — 1st Position ({upgrade.completedDifficulty.toUpperCase()})
+            </div>
+            <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-300 mt-0.5">
+              {upgrade.unlockedDifficulty
+                ? `${upgrade.unlockedDifficulty.toUpperCase()} DIFFICULTY UNLOCKED`
+                : 'ALL DIFFICULTIES MASTERED'}
+            </div>
+          </div>
+        )}
 
         {/* Responsive 2-column grid */}
         <div
@@ -247,7 +269,11 @@ export function FinishModal({
               onClick={() => onStartNextEvent(continueEventMeta.id)}
               className="min-h-[44px] [@media(max-height:540px)]:min-h-[38px] inline-flex items-center gap-2 [@media(max-height:540px)]:gap-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-stone-950 font-display text-base sm:text-lg [@media(max-height:540px)]:text-sm font-extrabold italic tracking-wide px-5 [@media(max-height:540px)]:px-3.5 py-2 [@media(max-height:540px)]:py-1.5 cursor-pointer shadow-lg whitespace-nowrap"
             >
-              <span>Continue · {continueEventMeta.name}</span>
+              <span>
+                {upgrade?.unlockedDifficulty
+                  ? `Start ${upgrade.unlockedDifficulty.toUpperCase()} · ${continueEventMeta.name}`
+                  : `Continue · ${continueEventMeta.name}`}
+              </span>
               <ArrowRight className="w-4 h-4 [@media(max-height:540px)]:w-3.5 [@media(max-height:540px)]:h-3.5 shrink-0" />
             </button>
           )}

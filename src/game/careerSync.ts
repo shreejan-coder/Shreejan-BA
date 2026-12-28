@@ -171,6 +171,20 @@ export function mergeGuestCareerWithCloud(
         ? guest.selectedUpgrade
         : null;
 
+  const mergedByDifficulty: Partial<Record<'easy' | 'medium' | 'hard', EventId[]>> = {};
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const merged = Array.from(
+      new Set<EventId>([
+        ...(cloud.completedByDifficulty?.[diff] ?? []),
+        ...(guest.completedByDifficulty?.[diff] ?? []),
+      ])
+    ).filter((e) => VALID_EVENTS.includes(e));
+    if (merged.length > 0) mergedByDifficulty[diff] = merged;
+  }
+  const mergedChamps = Array.from(
+    new Set([...(cloud.championshipsWon ?? []), ...(guest.championshipsWon ?? [])])
+  );
+
   return {
     ...cloud,
     coins: Math.max(0, Math.floor(mergedCoins)),
@@ -186,6 +200,8 @@ export function mergeGuestCareerWithCloud(
     unlockedUpgrades,
     firstRunCompleted: cloud.firstRunCompleted || guest.firstRunCompleted,
     selectedGlbCar,
+    completedByDifficulty: mergedByDifficulty,
+    championshipsWon: mergedChamps,
   };
 }
 
@@ -219,6 +235,8 @@ export interface SerializedCareerDoc {
   selectedColor: CareerState['selectedColor'];
   selectedCarModel: CareerState['selectedCarModel'];
   selectedGlbCar: GlbCarId;
+  completedByDifficulty: Partial<Record<'easy' | 'medium' | 'hard', EventId[]>>;
+  championshipsWon: ('easy' | 'medium' | 'hard')[];
   guestMigrated: boolean;
   createdAt: unknown;
   updatedAt: FieldValue;
@@ -251,6 +269,17 @@ export function serializeCareerForFirestore(
     }
   }
 
+  const cleanByDiff: Partial<Record<'easy' | 'medium' | 'hard', EventId[]>> = {};
+  for (const diff of ['easy', 'medium', 'hard'] as const) {
+    const arr = career.completedByDifficulty?.[diff];
+    if (Array.isArray(arr) && arr.length > 0) {
+      cleanByDiff[diff] = Array.from(
+        new Set(arr.filter((e): e is EventId => VALID_EVENTS.includes(e)))
+      ).slice(0, 3);
+    }
+  }
+  const cleanChamps = Array.from(new Set(career.championshipsWon ?? [])).slice(0, 3);
+
   return {
     uid,
     coins: Math.max(0, Math.min(10000000, Math.floor(career.coins))),
@@ -273,6 +302,8 @@ export function serializeCareerForFirestore(
     selectedColor: career.selectedColor,
     selectedCarModel: career.selectedCarModel,
     selectedGlbCar,
+    completedByDifficulty: cleanByDiff,
+    championshipsWon: cleanChamps,
     guestMigrated,
     createdAt: existingCreatedAt ?? serverTimestamp(),
     updatedAt: serverTimestamp(),

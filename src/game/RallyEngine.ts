@@ -88,7 +88,19 @@ import {
   type RacerProgressInput,
 } from './raceAi';
 import { buildShowroomWorld, type BuiltShowroom } from './showroom';
-import { getRegionalWeights } from './terrainHeight';
+import {
+  getNearbyRoadSamples,
+  getRegionalWeights,
+  getRoadSurfaceY,
+} from './terrainHeight';
+import {
+  evaluateRainRippleEnvelope,
+  getRainRippleLimit,
+  pickRandomWeather,
+  RANDOM_WEATHER_ROTATE_INTERVAL_SEC,
+  resolveWeatherMode,
+  type ResolvedWeatherMode,
+} from './weatherSystem';
 import {
   createNepalPlateTextures,
   createProceduralTextures,
@@ -96,9 +108,15 @@ import {
   type ProceduralTextureSet,
 } from './textures';
 import {
+  yieldToNextPaint,
+  type LoadingStageId,
+} from './loadingProgress';
+import {
   AUTO_CYCLE_DURATION_SEC,
   evaluateTimeLighting,
   getAutoPhaseStartSeconds,
+  interpolateTimeLighting,
+  MANUAL_TIME_TRANSITION_SEC,
   type EvaluatedTimeLighting,
   type FixedTimeOfDayId,
 } from './timeCycle';
@@ -351,15 +369,37 @@ export class RallyEngine {
   private rainLines: THREE.LineSegments;
   private rainPosAttr: THREE.BufferAttribute;
   private rainOffsets: Float32Array;
+  private rainRipples: THREE.InstancedMesh;
+  private rainRippleProgressAttr: THREE.InstancedBufferAttribute;
+  private rainRippleOpacityAttr: THREE.InstancedBufferAttribute;
+  private rainRippleMax = 140;
+  private rainRippleData: {
+    x: number;
+    y: number;
+    z: number;
+    age: number;
+    life: number;
+    baseScale: number;
+    seed: number;
+  }[] = [];
+  private rainRippleDummy = new THREE.Object3D();
   private snowPoints: THREE.Points;
   private snowPosAttr: THREE.BufferAttribute;
   private snowOffsets: Float32Array;
+  private snowSpeeds: Float32Array;
+  private snowSwayFreqs: Float32Array;
   private weatherMaxRain = 900;
   private weatherMaxSnow = 600;
   private weatherOverride: LocalWeatherPreview | null = null;
-  private activeWeatherApplied: LocalWeatherPreview = 'clear';
+  private resolvedRandomWeather: ResolvedWeatherMode = 'snow';
+  private randomWeatherTimerSec = 0;
+  private activeWeatherApplied: ResolvedWeatherMode = 'clear';
   private autoCycleElapsedSec = 0;
   private lastFixedTimePhase: FixedTimeOfDayId = 'morning';
+  private timeTransitionFrom: EvaluatedTimeLighting | null = null;
+  private timeTransitionElapsedSec = MANUAL_TIME_TRANSITION_SEC;
+  private lastObservedTimeKey: CareerState['timeOfDay'] = 'morning';
+  private lastSmoothedBaseLighting: EvaluatedTimeLighting | null = null;
   private world: BuiltWorld | null = null;
   private showroom: BuiltShowroom | null = null;
   private plateTextureCache = new Map<string, NepalPlateTexturePair>();
@@ -508,6 +548,12 @@ export class RallyEngine {
     if (initialCareer.timeOfDay !== 'auto') {
       this.lastFixedTimePhase = initialCareer.timeOfDay;
     }
+    this.lastObservedTimeKey = initialCareer.timeOfDay;
+    this.lastSmoothedBaseLighting = evaluateTimeLighting(
+      initialCareer.timeOfDay,
+      this.autoCycleElapsedSec
+    );
+    this.timeTransitionElapsedSec = MANUAL_TIME_TRANSITION_SEC;
     this.currentEventId = initialCareer.selectedEvent;
     this.track = getTrackData(this.currentEventId);
     this.car = createInitialCarState(this.track);
@@ -662,9 +708,9 @@ export class RallyEngine {
     this.rainPosAttr.setUsage(THREE.DynamicDrawUsage);
     rainGeo.setAttribute('position', this.rainPosAttr);
     const rainMat = new THREE.LineBasicMaterial({
-      color: 0xd0e6fa,
+      color: 0xdbeeff,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.42,
       depthWrite: false,
     });
     this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
@@ -673,26 +719,146 @@ export class RallyEngine {
     this.rainLines.renderOrder = 6;
     this.scene.add(this.rainLines);
 
-    // Camera-anchored Snow flake Points
+    // GPU-instanced raindrop splash ripple rings on road / bridge / ground surfaces
+    const rippleGeo = new THREE.PlaneGeometry(1, 1);
+    rippleGeo.rotateX(-Math.PI / 2);
+    const rippleProgress = new Float32Array(this.rainRippleMax);
+    const rippleOpacity = new Float32Array(this.rainRippleMax);
+    this.rainRippleProgressAttr = new THREE.InstancedBufferAttribute(rippleProgress, 1);
+    this.rainRippleOpacityAttr = new THREE.InstancedBufferAttribute(rippleOpacity, 1);
+    this.rainRippleProgressAttr.setUsage(THREE.DynamicDrawUsage);
+    this.rainRippleOpacityAttr.setUsage(THREE.DynamicDrawUsage);
+    rippleGeo.setAttribute('aProgress', this.rainRippleProgressAttr);
+    rippleGeo.setAttribute('aOpacity', this.rainRippleOpacityAttr);
+    const rippleMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        attribute float aProgress;
+        attribute float aOpacity;
+        varying vec2 vUv;
+        varying float vProgress;
+        varying float vOpacity;
+        void main() {
+          vUv = uv;
+          vProgress = aProgress;
+          vOpacity = aOpacity;
+          gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv;
+        varying float vProgress;
+        varying float vOpacity;
+        void main() {
+          vec2 p = (vUv - 0.5) * 2.0;
+          float d = length(p);
+          if (d > 1.0 || vOpacity <= 0.005) discard;
+          float r1 = mix(0.08, 0.88, vProgress);
+          float w1 = mix(0.14, 0.08, vProgress);
+          float ring1 = smoothstep(w1, 0.0, abs(d - r1));
+          float r2 = max(0.0, r1 - 0.25);
+          float ring2 = smoothstep(0.08, 0.0, abs(d - r2)) * (1.0 - smoothstep(0.22, 0.88, vProgress)) * 0.55;
+          float splashDot = smoothstep(0.22, 0.0, d) * (1.0 - smoothstep(0.0, 0.26, vProgress)) * 0.68;
+          float alpha = clamp((ring1 * 0.72 + ring2 + splashDot) * vOpacity, 0.0, 0.72);
+          if (alpha <= 0.01) discard;
+          gl_FragColor = vec4(0.84, 0.92, 1.0, alpha);
+        }
+      `,
+    });
+    this.rainRipples = new THREE.InstancedMesh(rippleGeo, rippleMat, this.rainRippleMax);
+    this.rainRipples.visible = false;
+    this.rainRipples.frustumCulled = false;
+    this.rainRipples.renderOrder = 5;
+    for (let i = 0; i < this.rainRippleMax; i++) {
+      this.rainRippleData.push({
+        x: 0,
+        y: -1000,
+        z: 0,
+        age: Math.random() * 0.65,
+        life: 0.42 + Math.random() * 0.34,
+        baseScale: 0.42 + Math.random() * 0.46,
+        seed: Math.random() * Math.PI * 2,
+      });
+      this.rainRippleDummy.position.set(0, -1000, 0);
+      this.rainRippleDummy.scale.setScalar(0.001);
+      this.rainRippleDummy.updateMatrix();
+      this.rainRipples.setMatrixAt(i, this.rainRippleDummy.matrix);
+    }
+    this.rainRipples.instanceMatrix.needsUpdate = true;
+    this.scene.add(this.rainRipples);
+
+    // Camera-anchored crystalline Snow flake Points (varied sizes, gentle swirling speeds)
     const snowVerts = new Float32Array(this.weatherMaxSnow * 3);
+    const snowSizes = new Float32Array(this.weatherMaxSnow);
+    const snowAlphas = new Float32Array(this.weatherMaxSnow);
+    const snowPhases = new Float32Array(this.weatherMaxSnow);
     this.snowOffsets = new Float32Array(this.weatherMaxSnow * 3);
+    this.snowSpeeds = new Float32Array(this.weatherMaxSnow);
+    this.snowSwayFreqs = new Float32Array(this.weatherMaxSnow);
     for (let i = 0; i < this.weatherMaxSnow; i++) {
       this.snowOffsets[i * 3] = (Math.random() - 0.5) * 48;
-      this.snowOffsets[i * 3 + 1] = Math.random() * 22;
+      this.snowOffsets[i * 3 + 1] = Math.random() * 24;
       this.snowOffsets[i * 3 + 2] = (Math.random() - 0.5) * 48;
+      // Realistic flake size distribution: mostly fine flakes, occasional larger foreground crystals
+      const tier = Math.random();
+      snowSizes[i] = tier > 0.88 ? 16.0 + Math.random() * 7.0 : tier > 0.42 ? 8.5 + Math.random() * 5.5 : 4.5 + Math.random() * 3.5;
+      snowAlphas[i] = tier > 0.88 ? 0.90 : tier > 0.42 ? 0.78 : 0.56;
+      snowPhases[i] = Math.random() * Math.PI * 2;
+      this.snowSpeeds[i] = 1.6 + Math.random() * 2.2;
+      this.snowSwayFreqs[i] = 0.65 + Math.random() * 0.95;
     }
     const snowGeo = new THREE.BufferGeometry();
     this.snowPosAttr = new THREE.BufferAttribute(snowVerts, 3);
     this.snowPosAttr.setUsage(THREE.DynamicDrawUsage);
     snowGeo.setAttribute('position', this.snowPosAttr);
-    const snowMat = new THREE.PointsMaterial({
-      map: this.textures.smokePuff,
-      color: 0xf4f9ff,
-      size: 0.38,
-      sizeAttenuation: true,
+    snowGeo.setAttribute('aSize', new THREE.BufferAttribute(snowSizes, 1));
+    snowGeo.setAttribute('aAlpha', new THREE.BufferAttribute(snowAlphas, 1));
+    snowGeo.setAttribute('aPhase', new THREE.BufferAttribute(snowPhases, 1));
+    const snowMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.72,
       depthWrite: false,
+      uniforms: {
+        uPixelRatio: { value: Math.min(2, window.devicePixelRatio || 1) },
+      },
+      vertexShader: /* glsl */ `
+        attribute float aSize;
+        attribute float aAlpha;
+        attribute float aPhase;
+        uniform float uPixelRatio;
+        varying float vAlpha;
+        varying float vPhase;
+        void main() {
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float dist = max(1.8, -mv.z);
+          float nearFade = smoothstep(1.6, 4.2, dist);
+          float farFade = 1.0 - smoothstep(18.0, 32.0, dist);
+          vAlpha = aAlpha * nearFade * farFade;
+          vPhase = aPhase;
+          gl_PointSize = clamp(aSize * uPixelRatio * (11.5 / dist), 1.4, 14.0);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying float vAlpha;
+        varying float vPhase;
+        void main() {
+          vec2 p = gl_PointCoord - 0.5;
+          float d = length(p);
+          if (d > 0.5 || vAlpha <= 0.01) discard;
+          float angle = atan(p.y, p.x) + vPhase;
+          float crystal = 0.88 + 0.12 * cos(angle * 6.0);
+          float soft = smoothstep(0.5, 0.06, d / crystal);
+          float core = smoothstep(0.20, 0.0, d) * 0.45;
+          float a = clamp((soft * 0.82 + core) * vAlpha, 0.0, 0.95);
+          if (a <= 0.01) discard;
+          gl_FragColor = vec4(0.95, 0.98, 1.0, a);
+        }
+      `,
     });
     this.snowPoints = new THREE.Points(snowGeo, snowMat);
     this.snowPoints.visible = false;
@@ -1425,15 +1591,19 @@ export class RallyEngine {
     this.renderSceneFrame(lighting);
   }
 
-  public getEffectiveWeather(): LocalWeatherPreview {
+  public getEffectiveWeather(): ResolvedWeatherMode {
     if (this.multiplayerActive) {
       return this.mpWeather;
     }
-    return this.weatherOverride ?? 'clear';
+    return resolveWeatherMode(this.weatherOverride, this.resolvedRandomWeather);
   }
 
   public setWeatherOverride(weather: LocalWeatherPreview | null): void {
     this.weatherOverride = weather;
+    if (weather === 'random') {
+      this.resolvedRandomWeather = pickRandomWeather(this.activeWeatherApplied);
+      this.randomWeatherTimerSec = 0;
+    }
     const effective = this.getEffectiveWeather();
     this.syncWeatherVisuals(effective);
     const lighting = this.getLighting();
@@ -1442,20 +1612,51 @@ export class RallyEngine {
     this.updateDynamicStreetAndHeadlights(this.car, lighting);
   }
 
-  private syncWeatherVisuals(weather: LocalWeatherPreview): void {
+  private syncWeatherVisuals(weather: ResolvedWeatherMode): void {
     if (this.activeWeatherApplied === weather) return;
     this.activeWeatherApplied = weather;
     this.world?.setRoadWeatherVisuals(weather);
     this.rainLines.visible = this.screen !== 'title' && weather === 'rain';
+    this.rainRipples.visible = this.screen !== 'title' && weather === 'rain';
     this.snowPoints.visible = this.screen !== 'title' && weather === 'snow';
   }
 
+  private getActiveTimeKey(): CareerState['timeOfDay'] {
+    return this.multiplayerActive && this.mpOverrideTimeOfDay
+      ? this.mpOverrideTimeOfDay
+      : this.career.timeOfDay;
+  }
+
+  private beginTimeTransitionIfNeeded(activeTime: CareerState['timeOfDay']): void {
+    if (activeTime === this.lastObservedTimeKey) return;
+    const prevBase =
+      this.lastSmoothedBaseLighting ??
+      evaluateTimeLighting(this.lastObservedTimeKey, this.autoCycleElapsedSec);
+    this.timeTransitionFrom = prevBase;
+    this.timeTransitionElapsedSec = 0;
+    this.lastObservedTimeKey = activeTime;
+  }
+
+  private getBaseLighting(): EvaluatedTimeLighting {
+    const activeTime = this.getActiveTimeKey();
+    this.beginTimeTransitionIfNeeded(activeTime);
+    const target = evaluateTimeLighting(activeTime, this.autoCycleElapsedSec);
+    if (
+      this.timeTransitionFrom &&
+      this.timeTransitionElapsedSec < MANUAL_TIME_TRANSITION_SEC
+    ) {
+      const frac = this.timeTransitionElapsedSec / MANUAL_TIME_TRANSITION_SEC;
+      const blended = interpolateTimeLighting(this.timeTransitionFrom, target, frac);
+      this.lastSmoothedBaseLighting = blended;
+      return blended;
+    }
+    this.timeTransitionFrom = null;
+    this.lastSmoothedBaseLighting = target;
+    return target;
+  }
+
   private getLighting(): EvaluatedTimeLighting {
-    const activeTime =
-      this.multiplayerActive && this.mpOverrideTimeOfDay
-        ? this.mpOverrideTimeOfDay
-        : this.career.timeOfDay;
-    const base = evaluateTimeLighting(activeTime, this.autoCycleElapsedSec);
+    const base = this.getBaseLighting();
     const weather = this.getEffectiveWeather();
     if (weather === 'mist') {
       return {
@@ -1537,6 +1738,9 @@ export class RallyEngine {
     this.autoCycleElapsedSec =
       ((sec % AUTO_CYCLE_DURATION_SEC) + AUTO_CYCLE_DURATION_SEC) %
       AUTO_CYCLE_DURATION_SEC;
+    this.timeTransitionFrom = null;
+    this.timeTransitionElapsedSec = MANUAL_TIME_TRANSITION_SEC;
+    this.lastObservedTimeKey = this.getActiveTimeKey();
     const lighting = this.getLighting();
     this.updateRegionalAtmosphere(lighting);
     this.updateSunFollow(lighting);
@@ -1654,6 +1858,7 @@ export class RallyEngine {
     this.skidDecals.setVisible(!isTitle);
     const weather = this.getEffectiveWeather();
     this.rainLines.visible = !isTitle && weather === 'rain';
+    this.rainRipples.visible = !isTitle && weather === 'rain';
     this.snowPoints.visible = !isTitle && weather === 'snow';
     this.headlightConeMesh.visible = !isTitle && this.headlightConeMat.opacity > 0.01;
     for (let i = 0; i < this.nitroPickupMeshes.length; i++) {
@@ -1901,6 +2106,7 @@ export class RallyEngine {
       this.world.chunkManager.warmUp(this.car.x, this.car.z);
     }
     if (timeChanged) {
+      this.beginTimeTransitionIfNeeded(this.getActiveTimeKey());
       const lighting = this.getLighting();
       this.updateRegionalAtmosphere(lighting);
       this.updateSunFollow(lighting);
@@ -1931,6 +2137,11 @@ export class RallyEngine {
     }
     this.freeRoam = false;
     this.screen = 'playing';
+    if (this.weatherOverride === 'random') {
+      this.resolvedRandomWeather = pickRandomWeather(this.resolvedRandomWeather);
+      this.randomWeatherTimerSec = 0;
+      this.syncWeatherVisuals(this.getEffectiveWeather());
+    }
     this.previewGlbCarId = null;
     if (this.previewCustomCarTemplate) {
       if (this.previewCustomCarTemplate !== this.activeCustomCarTemplate) {
@@ -1963,6 +2174,11 @@ export class RallyEngine {
     }
     this.freeRoam = true;
     this.screen = 'playing';
+    if (this.weatherOverride === 'random') {
+      this.resolvedRandomWeather = pickRandomWeather(this.resolvedRandomWeather);
+      this.randomWeatherTimerSec = 0;
+      this.syncWeatherVisuals(this.getEffectiveWeather());
+    }
     this.previewGlbCarId = null;
     if (this.previewCustomCarTemplate) {
       if (this.previewCustomCarTemplate !== this.activeCustomCarTemplate) {
@@ -2471,6 +2687,102 @@ export class RallyEngine {
     return { ...this.car };
   }
 
+  public clearActiveInputs(): void {
+    this.clearInputs();
+  }
+
+  /**
+   * Real staged warm-up executed behind the cinematic LoadingScreen before
+   * entering a race, free roam, retry, or synchronized multiplayer session.
+   */
+  public async prepareSceneForLoad(params: {
+    eventId: EventId;
+    spawnX?: number;
+    spawnZ?: number;
+    isMultiplayer?: boolean;
+    onStage?: (stageId: LoadingStageId, fraction: number, customLabel?: string) => void;
+  }): Promise<void> {
+    const report = params.onStage ?? (() => {});
+    report('initializing', 0.6);
+    await yieldToNextPaint();
+
+    // Assets & textures check
+    report('assets', 0.5);
+    if (!this.world) {
+      throw new Error('World renderer is not ready yet.');
+    }
+    report('assets', 1);
+    await yieldToNextPaint();
+
+    // Vehicle check (give selected GLB a short window if still streaming)
+    const selectedId = this.career.selectedGlbCar;
+    report('vehicle', 0.4, `Loading vehicle (${GLB_CAR_SPEC_BY_ID[selectedId]?.label ?? 'Rally Car'})...`);
+    const maxVehicleWaitMs = 1800;
+    const waitStart = performance.now();
+    while (performance.now() - waitStart < maxVehicleWaitMs) {
+      const st = this.glbLibrary.getStatusList().find((s) => s.id === selectedId);
+      if (!st || st.status !== 'loading') break;
+      await new Promise((r) => window.setTimeout(r, 60));
+    }
+    this.previewGlbCarId = null;
+    if (this.previewCustomCarTemplate) {
+      if (this.previewCustomCarTemplate !== this.activeCustomCarTemplate) {
+        disposeObject3DResources(this.previewCustomCarTemplate);
+      }
+      this.previewCustomCarTemplate = null;
+    }
+    report('vehicle', 1);
+    await yieldToNextPaint();
+
+    // Map & terrain chunk warm-up around real start/spawn coordinate
+    report('map_terrain', 0.35);
+    const seg = getSegmentData(params.eventId);
+    const startPt = seg.samples[0];
+    const warmX = Number.isFinite(params.spawnX) ? (params.spawnX as number) : startPt.point.x;
+    const warmZ = Number.isFinite(params.spawnZ) ? (params.spawnZ as number) : startPt.point.z;
+    this.world.chunkManager.warmUp(warmX, warmZ);
+    report('map_terrain', 1);
+    await yieldToNextPaint();
+
+    // Mountains, environment & weather sync
+    report('environment', 0.45);
+    this.syncWeatherVisuals(this.getEffectiveWeather());
+    const lighting = this.getLighting();
+    this.updateRegionalAtmosphere(lighting);
+    this.updateSunFollow(lighting);
+    report('environment', 1);
+    await yieldToNextPaint();
+
+    // Pre-compile scene shaders to prevent first-frame stalls
+    report('materials_shaders', 0.5);
+    if (!this.isSoftwareGl) {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Non-fatal on drivers that disallow eager compile
+      }
+    }
+    report('materials_shaders', 1);
+    await yieldToNextPaint();
+
+    // Clear stale inputs and reset fixed-step accumulator
+    report('physics', 0.7);
+    this.clearInputs();
+    this.accumulator = 0;
+    report('physics', 1);
+    await yieldToNextPaint();
+
+    if (!params.isMultiplayer) {
+      report('multiplayer_sync', 1, 'Solo session ready...');
+      await yieldToNextPaint();
+    }
+
+    report('preparing_scene', 0.8);
+    this.renderSceneFrame(lighting);
+    report('preparing_scene', 1);
+    await yieldToNextPaint();
+  }
+
   private clearInputs(): void {
     this.input.throttle = false;
     this.input.brake = false;
@@ -2879,6 +3191,12 @@ export class RallyEngine {
     const rawDt = rawMs / 1000;
     this.lastTimestamp = now;
     const dt = Math.min(rawDt, RALLY_TUNING.maxFrameDt);
+    if (this.timeTransitionFrom && this.timeTransitionElapsedSec < MANUAL_TIME_TRANSITION_SEC) {
+      this.timeTransitionElapsedSec = Math.min(
+        MANUAL_TIME_TRANSITION_SEC,
+        this.timeTransitionElapsedSec + dt
+      );
+    }
 
     const padSnap = this.pollGamepad();
 
@@ -3798,10 +4116,45 @@ export class RallyEngine {
     }
   }
 
+  private sampleSurfaceYForRainRipple(wx: number, wz: number): number {
+    const nearby = getNearbyRoadSamples(wx, wz, 16);
+    let bestDistSq = Infinity;
+    let bestY: number | null = null;
+    for (let i = 0; i < nearby.length; i++) {
+      const samp = nearby[i].sample;
+      const dx = wx - samp.point.x;
+      const dz = wz - samp.point.z;
+      const dSq = dx * dx + dz * dz;
+      const halfW = samp.width * 0.5 + 1.0;
+      if (dSq < bestDistSq) {
+        const lat = dx * samp.right.x + dz * samp.right.z;
+        const along = dx * samp.tangent.x + dz * samp.tangent.z;
+        if (Math.abs(lat) <= halfW && Math.abs(along) <= 12) {
+          bestDistSq = dSq;
+          bestY = getRoadSurfaceY(samp, lat) + 0.045;
+        }
+      }
+    }
+    if (bestY !== null) return bestY;
+    const terrainY = this.world ? this.world.terrainColliderHeightAt(wx, wz) : this.car.y;
+    return terrainY + 0.045;
+  }
+
   private updateWeatherParticles(dt: number): void {
+    // Rotate random weather smoothly every RANDOM_WEATHER_ROTATE_INTERVAL_SEC in solo / free roam
+    if (!this.multiplayerActive && this.screen === 'playing' && this.weatherOverride === 'random') {
+      this.randomWeatherTimerSec += dt;
+      if (this.randomWeatherTimerSec >= RANDOM_WEATHER_ROTATE_INTERVAL_SEC) {
+        this.randomWeatherTimerSec = 0;
+        this.resolvedRandomWeather = pickRandomWeather(this.resolvedRandomWeather);
+        this.syncWeatherVisuals(this.getEffectiveWeather());
+      }
+    }
+
     const weather = this.getEffectiveWeather();
     if (this.screen === 'title' || (weather !== 'rain' && weather !== 'snow')) {
       this.rainLines.visible = false;
+      this.rainRipples.visible = false;
       this.snowPoints.visible = false;
       return;
     }
@@ -3813,16 +4166,17 @@ export class RallyEngine {
     if (weather === 'rain') {
       this.snowPoints.visible = false;
       this.rainLines.visible = true;
+      this.rainRipples.visible = true;
       const activeCount = Math.min(
         this.weatherMaxRain,
         getWeatherParticleLimit(this.graphicsSettings.weatherQuality, true)
       );
       this.rainLines.geometry.setDrawRange(0, activeCount * 2);
       const pos = this.rainPosAttr.array as Float32Array;
-      const fallSpeed = 30;
-      const slantX = -0.32;
+      const fallSpeed = 32;
+      const slantX = -0.34;
       const slantZ = 0.22;
-      const streakLen = 1.15;
+      const streakLen = 1.25;
       for (let i = 0; i < activeCount; i++) {
         const oi = i * 3;
         let oy = this.rainOffsets[oi + 1] - fallSpeed * dt;
@@ -3840,8 +4194,56 @@ export class RallyEngine {
         pos[pi + 5] = z + slantZ;
       }
       this.rainPosAttr.needsUpdate = true;
+
+      // Update animated raindrop splash ripples touching road, bridge & ground surfaces
+      const activeRipples = Math.min(
+        this.rainRippleMax,
+        getRainRippleLimit(this.graphicsSettings.weatherQuality)
+      );
+      this.rainRipples.count = activeRipples;
+      const fwdX = -Math.sin(this.car.yaw);
+      const fwdZ = -Math.cos(this.car.yaw);
+      const rightX = Math.cos(this.car.yaw);
+      const rightZ = -Math.sin(this.car.yaw);
+      const progArr = this.rainRippleProgressAttr.array as Float32Array;
+      const opArr = this.rainRippleOpacityAttr.array as Float32Array;
+      for (let i = 0; i < activeRipples; i++) {
+        const r = this.rainRippleData[i];
+        r.age += dt;
+        const dxCam = r.x - cx;
+        const dzCam = r.z - cz;
+        if (r.age >= r.life || dxCam * dxCam + dzCam * dzCam > 34 * 34) {
+          r.age = r.age >= r.life ? r.age % r.life : Math.random() * 0.2;
+          r.life = 0.42 + Math.random() * 0.36;
+          r.baseScale = 0.46 + Math.random() * 0.46;
+          // Bias 74% of ripples onto the visible road ahead/beside the car
+          if (Math.random() < 0.74) {
+            const ahead = -2.0 + Math.random() * 24.0;
+            const side = (Math.random() - 0.5) * 9.5;
+            r.x = this.car.x + fwdX * ahead + rightX * side;
+            r.z = this.car.z + fwdZ * ahead + rightZ * side;
+          } else {
+            r.x = cx + (Math.random() - 0.5) * 32;
+            r.z = cz + (Math.random() - 0.5) * 32;
+          }
+          r.y = this.sampleSurfaceYForRainRipple(r.x, r.z);
+        }
+        const progress = Math.min(1, r.age / r.life);
+        const env = evaluateRainRippleEnvelope(progress);
+        progArr[i] = progress;
+        opArr[i] = env.opacity;
+        this.rainRippleDummy.position.set(r.x, r.y, r.z);
+        this.rainRippleDummy.rotation.set(0, 0, 0);
+        this.rainRippleDummy.scale.setScalar(r.baseScale * env.scale);
+        this.rainRippleDummy.updateMatrix();
+        this.rainRipples.setMatrixAt(i, this.rainRippleDummy.matrix);
+      }
+      this.rainRipples.instanceMatrix.needsUpdate = true;
+      this.rainRippleProgressAttr.needsUpdate = true;
+      this.rainRippleOpacityAttr.needsUpdate = true;
     } else {
       this.rainLines.visible = false;
+      this.rainRipples.visible = false;
       this.snowPoints.visible = true;
       const activeCount = Math.min(
         this.weatherMaxSnow,
@@ -3849,17 +4251,21 @@ export class RallyEngine {
       );
       this.snowPoints.geometry.setDrawRange(0, activeCount);
       const pos = this.snowPosAttr.array as Float32Array;
-      const fallSpeed = 3.2;
       const t = performance.now() * 0.001;
       for (let i = 0; i < activeCount; i++) {
         const oi = i * 3;
-        let oy = this.snowOffsets[oi + 1] - fallSpeed * dt;
-        if (oy < -4) oy += 22;
+        const speed = this.snowSpeeds[i];
+        const freq = this.snowSwayFreqs[i];
+        let oy = this.snowOffsets[oi + 1] - speed * dt;
+        if (oy < -5) oy += 24;
         this.snowOffsets[oi + 1] = oy;
-        const sway = Math.sin(t * 1.4 + i * 0.7) * 0.9;
-        pos[oi] = cx + this.snowOffsets[oi] + sway;
+        const swayX =
+          Math.sin(t * freq + i * 0.73) * 1.15 + Math.sin(t * 0.35 + i * 0.19) * 0.65;
+        const swayZ =
+          Math.cos(t * (freq * 0.85) + i * 0.51) * 0.85 + Math.cos(t * 0.28 + i * 0.27) * 0.45;
+        pos[oi] = cx + this.snowOffsets[oi] + swayX;
         pos[oi + 1] = cy + oy - 5;
-        pos[oi + 2] = cz + this.snowOffsets[oi + 2] + Math.cos(t * 1.1 + i * 0.5) * 0.6;
+        pos[oi + 2] = cz + this.snowOffsets[oi + 2] + swayZ;
       }
       this.snowPosAttr.needsUpdate = true;
     }
@@ -4248,6 +4654,8 @@ export class RallyEngine {
     this.headlightConeMat.dispose();
     this.rainLines.geometry.dispose();
     (this.rainLines.material as THREE.Material).dispose();
+    this.rainRipples.geometry.dispose();
+    (this.rainRipples.material as THREE.Material).dispose();
     this.snowPoints.geometry.dispose();
     (this.snowPoints.material as THREE.Material).dispose();
     this.hdriEnv?.dispose();
