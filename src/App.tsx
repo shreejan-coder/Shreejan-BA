@@ -90,6 +90,10 @@ import {
   type LoadingStageId,
 } from './game/loadingProgress';
 import {
+  resolveActiveInGameModal,
+  resolveBackAction,
+} from './game/menuState';
+import {
   RallyEngine,
   type GamepadMenuAction,
   type StageFinishPayload,
@@ -650,7 +654,7 @@ export default function App() {
             ? createIdleLoadingState()
             : prev
         );
-      }, 160);
+      }, 260);
     },
     []
   );
@@ -711,6 +715,8 @@ export default function App() {
       setScreen(nextScreen);
       if (nextScreen !== 'paused') {
         setPausedByOrientation(false);
+        setSettingsOpen(false);
+        setEditingTouchLayout(false);
       }
     },
     onCameraModeChange: (mode: CameraViewId) => {
@@ -1436,6 +1442,7 @@ export default function App() {
       onGamepadMenuAction: (act) => callbacksRef.current.onGamepadMenuAction(act),
       onCarModelsStatusChange: (statuses) =>
         callbacksRef.current.onCarModelsStatusChange(statuses),
+      canEscapeResume: () => !settingsOpenRef.current && !loadingInFlightRef.current,
     });
     engineRef.current = engine;
     engine.setTouchSteeringSensitivity(mobileControlsConfig.steeringSensitivity);
@@ -1905,7 +1912,7 @@ export default function App() {
           setLoadingState((prev) =>
             prev.sessionId === sessionId ? createIdleLoadingState() : prev
           );
-        }, 160);
+        }, 260);
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Unable to load the race scene.';
@@ -2236,10 +2243,20 @@ export default function App() {
           } else if (settingsOpenRef.current) {
             setSettingsOpen(false);
           }
-        } else if (screenRef.current === 'paused') {
+          return;
+        }
+        const backAction = resolveBackAction({
+          screen: screenRef.current,
+          settingsOpen: settingsOpenRef.current,
+          editingTouchLayout: false,
+          loadingActive: loadingInFlightRef.current,
+        });
+        if (backAction === 'close_settings') {
+          setSettingsOpen(false);
+        } else if (backAction === 'resume') {
           setPausedByOrientation(false);
           engineRef.current?.resume();
-        } else if (screenRef.current === 'gameover') {
+        } else if (backAction === 'return_to_menu') {
           handleReturnToWorkshop();
         }
         return;
@@ -2496,6 +2513,13 @@ export default function App() {
         : autoTouchActive);
   const touchControlsVisible =
     screen === 'playing' && touchHudActive && !editingTouchLayout && !settingsOpen;
+  const activeInGameModal = resolveActiveInGameModal({
+    loadingActive: loadingState.active,
+    screen,
+    settingsOpen,
+    editingTouchLayout,
+    hasFinishSummary: Boolean(finishSummary),
+  });
 
   return (
     <main
@@ -2591,7 +2615,8 @@ export default function App() {
         />
       )}
 
-      {(screen === 'title' || screen === 'paused') && settingsOpen && (
+      {((screen === 'title' && settingsOpen && !loadingState.active) ||
+        activeInGameModal === 'SETTINGS') && (
         <SettingsModal
           career={career}
           graphicsSettings={graphicsSettings}
@@ -2612,7 +2637,10 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onChangeVolume={handleChangeVolume}
           onResetCareer={handleResetCareer}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            touchGuardRef.current?.clearAll();
+            setSettingsOpen(false);
+          }}
         />
       )}
 
@@ -2788,7 +2816,7 @@ export default function App() {
         </div>
       )}
 
-      {screen === 'paused' && !editingTouchLayout && (
+      {activeInGameModal === 'PAUSE' && (
         <PauseModal
           eventName={
             multiplayerActive && mpRoom
@@ -2804,7 +2832,9 @@ export default function App() {
           onToggleFullscreen={() => void handleToggleFullscreen(true)}
           career={career}
           onResume={() => {
+            touchGuardRef.current?.clearAll();
             setPausedByOrientation(false);
+            setSettingsOpen(false);
             engineRef.current?.resume();
           }}
           onRetry={handleRetry}
@@ -2814,13 +2844,15 @@ export default function App() {
           onSelectTimeOfDay={handleSelectTimeOfDay}
           onSelectCameraMode={handleSelectCameraMode}
           onOpenSettings={() => {
+            touchGuardRef.current?.clearAll();
+            engineRef.current?.clearActiveInputs();
             setSettingsInitialTab('graphics');
             setSettingsOpen(true);
           }}
         />
       )}
 
-      {screen === 'gameover' && finishSummary && (
+      {activeInGameModal === 'RESULTS' && finishSummary && (
         <FinishModal
           summary={finishSummary}
           onRetry={handleRetry}

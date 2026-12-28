@@ -6,7 +6,7 @@ import {
   type LoadingScreenState,
 } from '../game/loadingProgress';
 
-export const LOADING_SCREEN_IMAGE_URL = '/images/loading-screen.webp';
+export const LOADING_SCREEN_IMAGE_URL = `${import.meta.env.BASE_URL}images/cars/loading-screen.webp.png`;
 export const MP_LOADING_KICK_TIMEOUT_MS = 90_000;
 
 interface LoadingScreenProps {
@@ -22,11 +22,50 @@ export function LoadingScreen({
   onReturnToMenu,
   onKickSlowPlayer,
 }: LoadingScreenProps) {
-  const [imageMissing, setImageMissing] = useState(false);
+  const [imageError, setImageError] = useState(false);
+  const [imageReady, setImageReady] = useState(false);
   const [tipIndex, setTipIndex] = useState(() =>
     Math.floor(Math.random() * LOADING_GAMEPLAY_TIPS.length)
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Preload and decode the exact uploaded loading artwork so it renders crisply without flicker
+  useEffect(() => {
+    let cancelled = false;
+    const img = new Image();
+    img.src = LOADING_SCREEN_IMAGE_URL;
+    const finishLoad = () => {
+      if (!cancelled) {
+        setImageError(false);
+        setImageReady(true);
+      }
+    };
+    const handleErr = (err?: unknown) => {
+      if (!cancelled) {
+        console.error(
+          `[LoadingScreen] Failed to load background image: ${LOADING_SCREEN_IMAGE_URL}`,
+          err ?? ''
+        );
+        setImageError(true);
+      }
+    };
+    if (typeof img.decode === 'function') {
+      img.decode().then(finishLoad).catch(() => {
+        if (img.complete && img.naturalWidth > 0) {
+          finishLoad();
+        } else {
+          img.onload = finishLoad;
+          img.onerror = handleErr;
+        }
+      });
+    } else {
+      img.onload = finishLoad;
+      img.onerror = handleErr;
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!state.active) return;
@@ -61,16 +100,25 @@ export function LoadingScreen({
       aria-label={`${actionLabel} ${pct}%`}
       className="fixed inset-0 z-[70] flex flex-col justify-between overflow-hidden bg-stone-950 text-zinc-100 select-none"
     >
-      {/* Background: exact uploaded image, zero blur / zero heavy full-screen tint */}
-      {!imageMissing ? (
+      {/* Background: exact uploaded artwork, full-bleed responsive crop with original anime colors */}
+      {!imageError ? (
         <img
           src={LOADING_SCREEN_IMAGE_URL}
           alt="Drift Race Nepal loading artwork"
-          onError={() => setImageMissing(true)}
+          onLoad={() => setImageReady(true)}
+          onError={() => {
+            console.error(
+              `[LoadingScreen] Failed to display background image: ${LOADING_SCREEN_IMAGE_URL}`
+            );
+            setImageError(true);
+          }}
           draggable={false}
-          className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+          className={`absolute inset-0 w-full h-full object-cover object-center pointer-events-none transition-opacity duration-300 ${
+            imageReady ? 'opacity-100' : 'opacity-0'
+          }`}
         />
-      ) : (
+      ) : null}
+      {(!imageReady || imageError) && (
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
@@ -130,17 +178,7 @@ export function LoadingScreen({
         </div>
       </header>
 
-      {/* Optional missing-artwork notice (never substitutes a generated image) */}
-      {imageMissing && (
-        <div
-          data-testid="loading-missing-image-notice"
-          className="relative z-10 mx-auto max-w-md rounded-lg border border-amber-400/40 px-3.5 py-2 text-center text-[11px] text-amber-100/90"
-          style={{ backgroundColor: 'rgba(14, 16, 22, 0.72)' }}
-        >
-          Add <code className="font-mono text-amber-300">public/images/loading-screen.webp</code>{' '}
-          (<em>Drifting AE86 Beneath Cherry Blossoms.webp</em>) to display the custom loading artwork.
-        </div>
-      )}
+      {/* Subtle scrim framing only at top/bottom — center car & mountain road stay completely clear */}
 
       {/* Optional Multiplayer Loading Readiness Panel (top-right corner so center stays clear) */}
       {state.multiplayerPlayers.length > 0 && (
@@ -276,12 +314,21 @@ export function LoadingScreen({
               </div>
             </div>
 
-            {/* Smooth Animated Progress Track */}
-            <div className="w-full h-2.5 sm:h-3 rounded-full overflow-hidden bg-white/15 border border-white/20 backdrop-blur-sm shadow-inner">
+            {/* Synchronized Progress Track: uses exact shared pct and snaps flush at 100% */}
+            <div
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={pct}
+              className="w-full h-2.5 sm:h-3 rounded-full overflow-hidden bg-white/15 border border-white/20 backdrop-blur-sm shadow-inner"
+            >
               <div
-                className="h-full rounded-full transition-[width] duration-250 ease-out"
+                data-testid="loading-progress-fill"
+                className="h-full rounded-full"
                 style={{
                   width: `${pct}%`,
+                  transitionProperty: 'none',
+                  transitionDuration: '0ms',
                   background:
                     'linear-gradient(90deg, #f59e0b 0%, #fbbf24 55%, #fef08a 100%)',
                   boxShadow: '0 0 14px rgba(251, 191, 36, 0.55)',

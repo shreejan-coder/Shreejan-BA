@@ -137,6 +137,7 @@ export function SettingsModal({
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         if (confirmReset) {
           setConfirmReset(false);
         } else {
@@ -144,8 +145,8 @@ export function SettingsModal({
         }
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [confirmReset, onClose]);
 
   const handleConfirmReset = () => {
@@ -194,74 +195,75 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-2 sm:p-4 safe-pt safe-pb safe-px"
-      style={{ backgroundColor: 'rgba(10, 12, 16, 0.8)' }}
+      className="fixed inset-0 z-50 pointer-events-auto flex items-center justify-center p-2 sm:p-4 safe-pt safe-pb safe-px"
+      style={{ backgroundColor: 'rgba(10, 12, 16, 0.82)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
       data-testid="settings-modal"
+      data-modal="settings"
     >
       <div
         className="w-full max-w-md sm:max-w-3xl rounded-lg border border-zinc-700 p-3 sm:p-4 text-zinc-100 max-h-[94dvh] flex flex-col"
         style={{ backgroundColor: 'rgba(16, 18, 24, 0.97)' }}
       >
         {/* Header + Tabs */}
-        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-stone-800 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <h2 className="font-display text-lg sm:text-2xl font-extrabold italic tracking-wide text-amber-400 shrink-0">
-              SETTINGS
-            </h2>
-            <div
-              className="flex items-center gap-1 rounded-md border border-stone-800 bg-stone-950/70 p-0.5"
-              role="tablist"
-              aria-label="Settings Sections"
-            >
-              {(
-                [
-                  { id: 'general', label: 'General', Icon: SlidersHorizontal },
-                  { id: 'graphics', label: 'Graphics', Icon: Sparkles },
-                  { id: 'mobile', label: 'Mobile', Icon: Smartphone },
-                ] as const
-              ).map(({ id, label, Icon }) => {
-                const selected = activeTab === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    data-testid={`settings-tab-${id}`}
-                    onClick={() => {
-                      setActiveTab(id);
-                      setStatusNote(null);
-                    }}
-                    className={`min-h-[30px] inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] sm:text-xs font-semibold cursor-pointer transition-colors ${
-                      selected
-                        ? 'bg-amber-400 text-stone-950 font-bold'
-                        : 'text-stone-300 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 pb-2.5 border-b border-stone-800 shrink-0">
+          <h2 className="order-1 font-display text-lg sm:text-2xl font-extrabold italic tracking-wide text-amber-400 shrink-0">
+            SETTINGS
+          </h2>
+
+          <div
+            className="order-3 sm:order-2 w-full sm:w-auto sm:mr-auto sm:ml-1 grid grid-cols-3 sm:flex items-center gap-1 rounded-md border border-stone-800 bg-stone-950/70 p-0.5"
+            role="tablist"
+            aria-label="Settings Sections"
+          >
+            {(
+              [
+                { id: 'general', label: 'General', Icon: SlidersHorizontal },
+                { id: 'graphics', label: 'Graphics', Icon: Sparkles },
+                { id: 'mobile', label: 'Mobile', Icon: Smartphone },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const selected = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-testid={`settings-tab-${id}`}
+                  onClick={() => {
+                    setActiveTab(id);
+                    setStatusNote(null);
+                  }}
+                  className={`min-h-[32px] sm:min-h-[30px] inline-flex items-center justify-center gap-1.5 rounded px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-semibold cursor-pointer transition-colors ${
+                    selected
+                      ? 'bg-amber-400 text-stone-950 font-bold'
+                      : 'text-stone-300 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <button
             type="button"
+            data-allow-longpress="true"
             data-testid="settings-btn-close"
             onClick={onClose}
             aria-label="Close settings"
-            className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] inline-flex items-center justify-center rounded border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-200 cursor-pointer shrink-0"
+            className="order-2 sm:order-3 min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] inline-flex items-center justify-center rounded border border-stone-700 bg-stone-900 hover:bg-stone-800 text-stone-200 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable Body */}
-        <div className="mt-3 overflow-y-auto pr-1 flex-1 min-h-0">
+        <div className="mt-3 overflow-y-auto pr-1 flex-1 min-h-0 touch-pan-y">
           {activeTab === 'general' && (
             <div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 items-start">

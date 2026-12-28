@@ -222,6 +222,7 @@ export interface RallyEngineCallbacks {
   onTogglePerf?: () => void;
   onCarModelsStatusChange?: (statuses: GlbCarLoadInfo[]) => void;
   onGamepadMenuAction?: (action: GamepadMenuAction) => void;
+  canEscapeResume?: () => boolean;
 }
 
 interface RemoteVisualRacer {
@@ -3015,7 +3016,12 @@ export class RallyEngine {
       if (this.screen === 'playing') {
         this.pause();
       } else if (this.screen === 'paused') {
-        this.resume();
+        const allowResume = this.callbacks.canEscapeResume
+          ? this.callbacks.canEscapeResume()
+          : true;
+        if (allowResume) {
+          this.resume();
+        }
       }
       return;
     }
