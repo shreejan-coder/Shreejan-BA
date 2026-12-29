@@ -48,7 +48,7 @@ const VALID_TIMES = new Set<TimeOfDayId>([
   'golden_hour',
   'night',
 ]);
-const VALID_WEATHERS = new Set<WeatherModeId>(['clear', 'mist', 'rain']);
+const VALID_WEATHERS = new Set<WeatherModeId>(['clear', 'mist', 'rain', 'snow', 'random']);
 const VALID_MODES = new Set<GameModeId>(['free_roam', 'stage_race']);
 const VALID_RACE_STATUS = new Set<PlayerRaceStatus>([
   'grid',
@@ -165,7 +165,7 @@ export function sanitizeRoomSettings(
     gameMode: 'free_roam',
     mapId: 'ridge_road',
     timeOfDay: 'auto',
-    weather: 'clear',
+    weather: 'random',
     collisionsEnabled: false,
     trafficEnabled: false,
   };

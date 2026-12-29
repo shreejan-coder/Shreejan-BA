@@ -18,7 +18,7 @@ export const MP_RECONNECT_GRACE_MS = 30_000;
 export const MP_SPAWN_PROTECTION_MS = 4_000;
 
 export type GameModeId = 'free_roam' | 'stage_race';
-export type WeatherModeId = 'clear' | 'mist' | 'rain';
+export type WeatherModeId = 'clear' | 'mist' | 'rain' | 'snow' | 'random';
 export type RoomPhase = 'lobby' | 'loading' | 'countdown' | 'active' | 'results' | 'closed';
 export type PlayerLoadState = 'idle' | 'loading' | 'ready' | 'error';
 export type MultiplayerTransportMode = 'rtdb';

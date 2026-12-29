@@ -141,13 +141,42 @@ export function sampleHdriRadiance(
   return [r, g, b];
 }
 
+function lerp3(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number
+): [number, number, number] {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+}
+
+function lerpHdriPalette(a: HdriSkyPalette, b: HdriSkyPalette, t: number): HdriSkyPalette {
+  return {
+    zenith: lerp3(a.zenith, b.zenith, t),
+    midSky: lerp3(a.midSky, b.midSky, t),
+    horizon: lerp3(a.horizon, b.horizon, t),
+    ground: lerp3(a.ground, b.ground, t),
+    sunDir: normalize3(lerp3(a.sunDir, b.sunDir, t)),
+    sunColor: lerp3(a.sunColor, b.sunColor, t),
+    sunPower: a.sunPower + (b.sunPower - a.sunPower) * t,
+    sunIntensity: a.sunIntensity + (b.sunIntensity - a.sunIntensity) * t,
+    baseEnvIntensity: a.baseEnvIntensity + (b.baseEnvIntensity - a.baseEnvIntensity) * t,
+  };
+}
+
+const _PHASE_CYCLE: FixedTimeOfDayId[] = ['morning', 'afternoon', 'golden_hour', 'night'];
+const _HDRI_BINS = 12; // 3 smooth steps per phase (12 total) eliminates abrupt reflection snaps
+
 /**
  * Generates and caches PMREM environment textures matching each time-of-day phase.
- * Swaps `scene.environment` only when the active phase changes (zero per-frame baking).
+ * Supports 12 quantized cycle bins so reflections glide smoothly across dawn/dusk/night.
  */
 export class HdriEnvironmentCache {
-  private cache = new Map<FixedTimeOfDayId, THREE.Texture>();
-  private activePhase: FixedTimeOfDayId | null = null;
+  private cache = new Map<string, THREE.Texture>();
+  private activeKey: string | null = null;
   private width: number;
   private height: number;
   private pmrem: THREE.PMREMGenerator | null = null;
@@ -169,13 +198,12 @@ export class HdriEnvironmentCache {
     return !this.failed && this.pmrem !== null;
   }
 
-  public getEnvironment(phase: FixedTimeOfDayId): THREE.Texture | null {
+  private bakePalette(key: string, palette: HdriSkyPalette): THREE.Texture | null {
     if (this.failed || !this.pmrem) return null;
-    const cached = this.cache.get(phase);
+    const cached = this.cache.get(key);
     if (cached) return cached;
 
     try {
-      const palette = getHdriPaletteForPhase(phase);
       const w = this.width;
       const h = this.height;
       const data = new Float32Array(w * h * 4);
@@ -204,12 +232,11 @@ export class HdriEnvironmentCache {
       eqTex.dispose();
 
       const envTex = envRt.texture;
-      this.cache.set(phase, envTex);
+      this.cache.set(key, envTex);
       return envTex;
     } catch {
       // Fall back to unsigned-byte SDR equirectangular map if FloatType isn't supported
       try {
-        const palette = getHdriPaletteForPhase(phase);
         const w = this.width;
         const h = this.height;
         const data = new Uint8Array(w * h * 4);
@@ -238,7 +265,7 @@ export class HdriEnvironmentCache {
         eqTex.dispose();
 
         const envTex = envRt.texture;
-        this.cache.set(phase, envTex);
+        this.cache.set(key, envTex);
         return envTex;
       } catch {
         this.failed = true;
@@ -247,16 +274,44 @@ export class HdriEnvironmentCache {
     }
   }
 
+  public getEnvironment(phase: FixedTimeOfDayId): THREE.Texture | null {
+    return this.bakePalette(phase, getHdriPaletteForPhase(phase));
+  }
+
   /**
    * Swaps `scene.environment` only when `phase` changes.
    */
   public applyToScene(scene: THREE.Scene, phase: FixedTimeOfDayId): void {
     if (this.failed) return;
-    if (this.activePhase === phase && scene.environment !== null) return;
+    if (this.activeKey === phase && scene.environment !== null) return;
     const tex = this.getEnvironment(phase);
     if (tex) {
       scene.environment = tex;
-      this.activePhase = phase;
+      this.activeKey = phase;
+    }
+  }
+
+  /**
+   * Smoothly steps `scene.environment` through 12 cached intermediate cycle reflections
+   * so vehicle paint & wet road reflections never snap from sunset straight to night.
+   */
+  public applyCycleProgressToScene(scene: THREE.Scene, cycleProgress: number): void {
+    if (this.failed) return;
+    const wrapped = ((cycleProgress % 1) + 1) % 1;
+    const bin = Math.round(wrapped * _HDRI_BINS) % _HDRI_BINS;
+    const key = `bin_${bin}`;
+    if (this.activeKey === key && scene.environment !== null) return;
+
+    const scaled = (bin / _HDRI_BINS) * _PHASE_CYCLE.length;
+    const idxA = Math.floor(scaled) % _PHASE_CYCLE.length;
+    const idxB = (idxA + 1) % _PHASE_CYCLE.length;
+    const frac = scaled - Math.floor(scaled);
+    const palA = getHdriPaletteForPhase(_PHASE_CYCLE[idxA]);
+    const palB = getHdriPaletteForPhase(_PHASE_CYCLE[idxB]);
+    const tex = this.bakePalette(key, frac < 0.01 ? palA : lerpHdriPalette(palA, palB, frac));
+    if (tex) {
+      scene.environment = tex;
+      this.activeKey = key;
     }
   }
 
@@ -267,6 +322,6 @@ export class HdriEnvironmentCache {
     this.cache.clear();
     this.pmrem?.dispose();
     this.pmrem = null;
-    this.activePhase = null;
+    this.activeKey = null;
   }
 }

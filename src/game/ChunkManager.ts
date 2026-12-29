@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { attachSnowDustingShader } from './weatherShaders';
 import {
   ensureBuildingLayout,
   isNearBuildingExclusion,
@@ -318,13 +319,17 @@ export class ChunkManager {
         flatShading: true,
       }),
       scrubGeo: new THREE.DodecahedronGeometry(0.95, 1),
-      scrubMat: new THREE.MeshStandardMaterial({
-        color: 0x8c8256,
-        roughness: 0.95,
-        metalness: 0.0,
-        envMapIntensity: 0.12,
-        flatShading: false,
-      }),
+      scrubMat: (() => {
+        const m = new THREE.MeshStandardMaterial({
+          color: 0x8c8256,
+          roughness: 0.95,
+          metalness: 0.0,
+          envMapIntensity: 0.12,
+          flatShading: false,
+        });
+        attachSnowDustingShader(m, { kind: 'foliage', cacheKey: 'chunk_scrub' });
+        return m;
+      })(),
       grassGeo: createCrossedBotanicalCardGeometry(1.22, 0.42),
       grassMat: (() => {
         const m = new THREE.MeshStandardMaterial({
@@ -444,10 +449,14 @@ export class ChunkManager {
         c2.dispose();
         return merged ?? new THREE.ConeGeometry(2.0, 5.5, 5);
       })(),
-      farTreeCanopyMat: new THREE.MeshLambertMaterial({
-        color: 0xffffff,
-        flatShading: true,
-      }),
+      farTreeCanopyMat: (() => {
+        const m = new THREE.MeshLambertMaterial({
+          color: 0xffffff,
+          flatShading: true,
+        });
+        attachSnowDustingShader(m, { kind: 'foliage', cacheKey: 'chunk_far_tree' });
+        return m;
+      })(),
     };
 
     this.indexRoadSlicesByChunk();

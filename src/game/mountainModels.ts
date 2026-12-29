@@ -53,6 +53,7 @@ export interface LoadedMountainAsset {
   uniforms: {
     uHazeColor: { value: THREE.Color };
     uHazeStrength: { value: number };
+    uFogCover: { value: number };
     uSunDir: { value: THREE.Vector3 };
     uAmbientTint: { value: THREE.Color };
   };
@@ -312,6 +313,7 @@ export class MountainLibrary {
             const uniforms: LoadedMountainAsset['uniforms'] = {
               uHazeColor: { value: new THREE.Color(0xc2d7e2) },
               uHazeStrength: { value: 0.34 },
+              uFogCover: { value: 0.0 },
               uSunDir: { value: new THREE.Vector3(0.55, 0.72, 0.41).normalize() },
               uAmbientTint: { value: new THREE.Color(0xffffff) },
             };
@@ -328,6 +330,7 @@ export class MountainLibrary {
               stdMat.onBeforeCompile = (shader) => {
                 shader.uniforms.uHazeColor = uniforms.uHazeColor;
                 shader.uniforms.uHazeStrength = uniforms.uHazeStrength;
+                shader.uniforms.uFogCover = uniforms.uFogCover;
                 shader.uniforms.uSunDir = uniforms.uSunDir;
                 shader.uniforms.uAmbientTint = uniforms.uAmbientTint;
 
@@ -360,6 +363,7 @@ export class MountainLibrary {
                     `#include <common>
                     uniform vec3 uHazeColor;
                     uniform float uHazeStrength;
+                    uniform float uFogCover;
                     uniform vec3 uSunDir;
                     uniform vec3 uAmbientTint;
                     varying vec3 vMtnWorldPos;
@@ -373,13 +377,15 @@ export class MountainLibrary {
                     float mtnDistFade = smoothstep( 2200.0, 6600.0, mtnDist );
                     float mtnBaseBlend = 1.0 - smoothstep( -45.0, 95.0, vMtnWorldPos.y );
                     float mtnHazeAmt = clamp( mtnDistFade * uHazeStrength + mtnBaseBlend * 0.28 * uHazeStrength, 0.0, 0.72 );
+                    float mtnFog = smoothstep( 0.04, 0.86, uFogCover );
+                    mtnHazeAmt = mix( mtnHazeAmt, 1.0, mtnFog );
                     float mtnRim = pow( clamp( dot( normalize( vMtnWorldNormal ), normalize( uSunDir ) ), 0.0, 1.0 ), 1.4 );
-                    vec3 mtnHazeTint = mix( uHazeColor, uAmbientTint * 0.92, mtnRim * 0.16 );
+                    vec3 mtnHazeTint = mix( uHazeColor, uAmbientTint * 0.92, mtnRim * 0.16 * (1.0 - mtnFog) );
                     gl_FragColor.rgb = mix( gl_FragColor.rgb, mtnHazeTint, mtnHazeAmt );
                     #include <dithering_fragment>`
                   );
               };
-              stdMat.customProgramCacheKey = () => 'himalayan_glb_atmosphere_v1';
+              stdMat.customProgramCacheKey = () => 'himalayan_glb_atmosphere_v2';
               stdMat.needsUpdate = true;
             }
 

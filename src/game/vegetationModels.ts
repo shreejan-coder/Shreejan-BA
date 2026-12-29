@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { worldSnowDustUniform } from './weatherShaders';
 
 export type VegetationAssetKey =
   | 'tree_v3'
@@ -99,13 +100,15 @@ function attachVegetationFoliageShader(
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniform;
     shader.uniforms.uSunDir = sunDirUniform;
+    shader.uniforms.uSnowDust = worldSnowDustUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform float uWindTime;
         varying float vCanopyMask;
-        varying vec3 vVegWorldPos;`
+        varying vec3 vVegWorldPos;
+        varying vec3 vVegWorldNormal;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -118,6 +121,11 @@ function attachVegetationFoliageShader(
         #endif
         transformed.x += sin(uWindTime * 1.55 + phase) * ${swayAmp.toFixed(3)} * swayMask;
         transformed.z += cos(uWindTime * 1.22 + phase * 1.1) * ${(swayAmp * 0.55).toFixed(3)} * swayMask;
+        vec3 vegNorm = objectNormal;
+        #ifdef USE_INSTANCING
+          vegNorm = mat3(instanceMatrix) * vegNorm;
+        #endif
+        vVegWorldNormal = normalize(mat3(modelMatrix) * vegNorm);
         vec4 vegWp = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           vegWp = instanceMatrix * vegWp;
@@ -130,8 +138,26 @@ function attachVegetationFoliageShader(
         '#include <common>',
         `#include <common>
         uniform vec3 uSunDir;
+        uniform float uSnowDust;
         varying float vCanopyMask;
-        varying vec3 vVegWorldPos;`
+        varying vec3 vVegWorldPos;
+        varying vec3 vVegWorldNormal;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if (uSnowDust > 0.005) {
+          float _vTop = smoothstep(0.28, 0.72, vVegWorldNormal.y) * smoothstep(0.10, 0.55, vCanopyMask);
+          if (_vTop > 0.005) {
+            float _vp1 = sin(vVegWorldPos.x * 0.85 + sin(vVegWorldPos.z * 0.65) * 1.5) * 0.5 + 0.5;
+            float _vp2 = sin(vVegWorldPos.z * 1.85 - vVegWorldPos.x * 1.32) * 0.5 + 0.5;
+            float _vpField = _vp1 * 0.58 + _vp2 * 0.42;
+            float _vPatch = smoothstep(0.55, 0.73, _vpField);
+            float _vRim = smoothstep(0.76, 0.98, vVegWorldNormal.y) * 0.06;
+            float _vMix = clamp((_vTop * 0.68 * _vPatch + _vRim) * uSnowDust, 0.0, 0.76);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.98, 1.0), _vMix);
+          }
+        }`
       )
       .replace(
         '#include <dithering_fragment>',
@@ -143,7 +169,7 @@ function attachVegetationFoliageShader(
         #include <dithering_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => cacheKey;
+  mat.customProgramCacheKey = () => `${cacheKey}_snow`;
 }
 
 /**

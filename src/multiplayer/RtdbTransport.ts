@@ -580,7 +580,7 @@ export class RtdbTransport {
         gameMode: m.gameMode === 'stage_race' ? 'stage_race' : 'free_roam',
         mapId: m.eventId,
         timeOfDay: m.timeOfDay ?? 'morning',
-        weather: m.weather ?? 'clear',
+        weather: m.weather ?? 'random',
         collisionsEnabled: Boolean(m.collisionsEnabled),
         trafficEnabled: false,
       },
@@ -1018,7 +1018,7 @@ export class RtdbTransport {
           ? payload.settings.mapId
           : 'ridge_road';
       const timeOfDay: TimeOfDayId = payload.settings?.timeOfDay ?? 'morning';
-      const weather: WeatherModeId = payload.settings?.weather ?? 'clear';
+      const weather: WeatherModeId = payload.settings?.weather ?? 'random';
       const isPublic = payload.settings?.isPublic !== false;
       const roomName = sanitizeRoomName(
         payload.settings?.roomName,

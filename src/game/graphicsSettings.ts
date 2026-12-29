@@ -329,12 +329,12 @@ export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): Hardw
   };
 }
 
-export const DESKTOP_DEFAULT_BRIGHTNESS = 1.0;
+export const DESKTOP_DEFAULT_BRIGHTNESS = 0.7;
 export const MOBILE_DEFAULT_BRIGHTNESS = 1.5;
 
 export function getPresetSettings(preset: Exclude<GraphicsPresetId, 'custom'>, report?: HardwareCapabilityReport): GraphicsSettings {
   const hw = report ?? (preset === 'auto' ? probeHardwareCapabilities() : undefined);
-  const mobileBrightness = hw?.isMobileViewport
+  const targetBrightness = hw?.isMobileViewport
     ? MOBILE_DEFAULT_BRIGHTNESS
     : DESKTOP_DEFAULT_BRIGHTNESS;
   if (preset === 'auto') {
@@ -342,13 +342,13 @@ export function getPresetSettings(preset: Exclude<GraphicsPresetId, 'custom'>, r
     return {
       ...GRAPHICS_PRESET_CONFIGS[resolvedHw.recommendedPreset],
       preset: 'auto',
-      brightness: mobileBrightness,
+      brightness: targetBrightness,
       autoOptimize: true,
     };
   }
   return {
     ...GRAPHICS_PRESET_CONFIGS[preset],
-    ...(report?.isMobileViewport ? { brightness: MOBILE_DEFAULT_BRIGHTNESS } : {}),
+    brightness: targetBrightness,
   };
 }
 
@@ -451,6 +451,7 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
 
 export const GRAPHICS_STORAGE_KEY = 'danda_rally_graphics_v1';
 export const MOBILE_BRIGHTNESS_MIGRATION_KEY = 'danda_rally_mobile_b150_v1';
+export const DESKTOP_BRIGHTNESS_MIGRATION_KEY = 'danda_rally_desktop_b070_v1';
 
 export function loadGraphicsSettings(report?: HardwareCapabilityReport): GraphicsSettings {
   const hw = report ?? probeHardwareCapabilities();
@@ -461,6 +462,8 @@ export function loadGraphicsSettings(report?: HardwareCapabilityReport): Graphic
     if (!raw) {
       if (hw.isMobileViewport) {
         window.localStorage.setItem(MOBILE_BRIGHTNESS_MIGRATION_KEY, '1');
+      } else {
+        window.localStorage.setItem(DESKTOP_BRIGHTNESS_MIGRATION_KEY, '1');
       }
       return defaultPreset;
     }
@@ -481,8 +484,19 @@ export function loadGraphicsSettings(report?: HardwareCapabilityReport): Graphic
       !window.localStorage.getItem(MOBILE_BRIGHTNESS_MIGRATION_KEY)
     ) {
       window.localStorage.setItem(MOBILE_BRIGHTNESS_MIGRATION_KEY, '1');
-      if (Math.abs(clamped.brightness - DESKTOP_DEFAULT_BRIGHTNESS) < 0.001) {
+      if (Math.abs(clamped.brightness - 1.0) < 0.001) {
         const updated = { ...clamped, brightness: MOBILE_DEFAULT_BRIGHTNESS };
+        saveGraphicsSettings(updated);
+        return updated;
+      }
+    }
+    if (
+      !hw.isMobileViewport &&
+      !window.localStorage.getItem(DESKTOP_BRIGHTNESS_MIGRATION_KEY)
+    ) {
+      window.localStorage.setItem(DESKTOP_BRIGHTNESS_MIGRATION_KEY, '1');
+      if (Math.abs(clamped.brightness - 1.0) < 0.001) {
+        const updated = { ...clamped, brightness: DESKTOP_DEFAULT_BRIGHTNESS };
         saveGraphicsSettings(updated);
         return updated;
       }
@@ -523,9 +537,9 @@ export function getEnvIntensityMultiplier(quality: ReflectionTier): number {
 
 export function getWeatherParticleLimit(quality: QualityTier, isRain: boolean): number {
   if (isRain) {
-    return quality === 'high' ? 900 : quality === 'medium' ? 480 : 180;
+    return quality === 'high' ? 2600 : quality === 'medium' ? 1300 : 500;
   }
-  return quality === 'high' ? 600 : quality === 'medium' ? 320 : 120;
+  return quality === 'high' ? 780 : quality === 'medium' ? 460 : 200;
 }
 
 export function getDustEmitScale(quality: QualityTier): number {

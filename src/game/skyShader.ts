@@ -243,17 +243,19 @@ export function createAtmosphericSkyMaterial(
           vec2 windDir = normalize(vec2(0.86, 0.51));
           vec2 crossDir = vec2(-windDir.y, windDir.x);
 
-          // Crisp natural white cloud shading with subtle cool/sky undersides for true 3D volume
-          float sunTint = clamp(0.05 + pow(sunDot, 6.0) * 0.20 * uSunGlow, 0.0, 0.25);
+          // Derive mid & shadow tones from uCloudColor so sunny clouds stay crisp white while rain clouds turn light-black/charcoal
+          float cloudLuma = dot(uCloudColor, vec3(0.333));
+          float brightMask = clamp(cloudLuma * 1.45, 0.0, 1.0);
+          float sunTint = clamp(0.05 + pow(sunDot, 6.0) * 0.20 * uSunGlow, 0.0, 0.25) * brightMask;
           vec3 cloudLit = mix(uCloudColor, uSunColor, sunTint);
-          vec3 cloudMid = mix(uMidColor * 0.22 + vec3(0.74, 0.77, 0.82), uCloudColor, 0.72);
-          vec3 cloudShade = mix(uMidColor * 0.28 + vec3(0.56, 0.61, 0.69), uCloudColor, 0.42);
+          vec3 cloudMid = mix(uMidColor * 0.22 + uCloudColor * 0.78, uCloudColor * 0.84, 0.55);
+          vec3 cloudShade = mix(uCloudColor * 0.52, uMidColor * 0.26, 0.22 * brightMask);
 
           // Soft atmospheric fade toward distant horizon so clouds slip naturally behind Himalayan peaks
           float distFade = smoothstep(0.02, 0.085, h);
           float globalAlpha = clamp(uCloudOpacity, 0.0, 1.0) * distFade;
           vec2 sunStep2D = normalize(sunDir.xz + vec2(1e-4));
-          float silverMask = pow(sunDot, 8.0) * uSunGlow;
+          float silverMask = pow(sunDot, 8.0) * uSunGlow * brightMask;
 
           // --- Layer 3 (Highest): Delicate wispy cirrus streaks (Medium+) ---
           if (q >= 0.9 && h > 0.12) {

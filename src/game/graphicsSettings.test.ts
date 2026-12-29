@@ -111,7 +111,7 @@ test('helper multipliers handle edge cases cleanly', () => {
   assert.ok(getTargetFrameIntervalMs('unlimited', true) >= 33);
 });
 
-test('default brightness is 150% on mobile only and stays 100% on desktop', () => {
+test('default brightness is 150% on mobile and 70% on desktop with one-time migrations', () => {
   const mobileHw: HardwareCapabilityReport = {
     isWebGL2: true,
     isSoftwareGl: false,
@@ -130,9 +130,10 @@ test('default brightness is 150% on mobile only and stays 100% on desktop', () =
   };
 
   assert.equal(MOBILE_DEFAULT_BRIGHTNESS, 1.5);
-  assert.equal(DESKTOP_DEFAULT_BRIGHTNESS, 1.0);
+  assert.equal(DESKTOP_DEFAULT_BRIGHTNESS, 0.7);
   assert.equal(getPresetSettings('auto', mobileHw).brightness, 1.5);
-  assert.equal(getPresetSettings('auto', desktopHw).brightness, 1.0);
+  assert.equal(getPresetSettings('auto', desktopHw).brightness, 0.7);
+  assert.equal(getPresetSettings('high', desktopHw).brightness, 0.7);
 
   const prevWindow = (globalThis as { window?: unknown }).window;
   const store = new Map<string, string>();
@@ -154,8 +155,17 @@ test('default brightness is 150% on mobile only and stays 100% on desktop', () =
     store.set(GRAPHICS_STORAGE_KEY, JSON.stringify({ preset: 'medium', brightness: 1.0 }));
     assert.equal(loadGraphicsSettings(mobileHw).brightness, 1.0);
 
-    // Desktop remains 1.0
+    // Fresh desktop defaults to 0.7 (70%)
     store.clear();
+    assert.equal(loadGraphicsSettings(desktopHw).brightness, 0.7);
+
+    // Existing desktop save at old 1.0 default migrates once to 0.7
+    store.clear();
+    store.set(GRAPHICS_STORAGE_KEY, JSON.stringify({ preset: 'high', brightness: 1.0 }));
+    assert.equal(loadGraphicsSettings(desktopHw).brightness, 0.7);
+
+    // Subsequent manual adjustment on desktop is preserved
+    store.set(GRAPHICS_STORAGE_KEY, JSON.stringify({ preset: 'high', brightness: 1.0 }));
     assert.equal(loadGraphicsSettings(desktopHw).brightness, 1.0);
   } finally {
     (globalThis as { window?: unknown }).window = prevWindow;

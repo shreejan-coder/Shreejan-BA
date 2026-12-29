@@ -253,15 +253,36 @@ function lerpHexColor(hexA: number, hexB: number, t: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
-function lerpVec3Tuple(
+function slerpDirTuple(
   a: [number, number, number],
   b: [number, number, number],
   t: number
 ): [number, number, number] {
+  const lenA = Math.hypot(a[0], a[1], a[2]) || 1;
+  const lenB = Math.hypot(b[0], b[1], b[2]) || 1;
+  const ax = a[0] / lenA;
+  const ay = a[1] / lenA;
+  const az = a[2] / lenA;
+  const bx = b[0] / lenB;
+  const by = b[1] / lenB;
+  const bz = b[2] / lenB;
+  const dot = Math.max(-1, Math.min(1, ax * bx + ay * by + az * bz));
+  const outLen = lerpNumber(lenA, lenB, t);
+  if (dot > 0.9995) {
+    return [
+      lerpNumber(a[0], b[0], t),
+      lerpNumber(a[1], b[1], t),
+      lerpNumber(a[2], b[2], t),
+    ];
+  }
+  const theta = Math.acos(dot);
+  const sinTheta = Math.sin(theta) || 1;
+  const wa = Math.sin((1 - t) * theta) / sinTheta;
+  const wb = Math.sin(t * theta) / sinTheta;
   return [
-    lerpNumber(a[0], b[0], t),
-    lerpNumber(a[1], b[1], t),
-    lerpNumber(a[2], b[2], t),
+    (ax * wa + bx * wb) * outLen,
+    (ay * wa + by * wb) * outLen,
+    (az * wa + bz * wb) * outLen,
   ];
 }
 
@@ -292,8 +313,8 @@ export function evaluateTimeLighting(
   const idxA = Math.floor(scaled) % PHASE_ORDER.length;
   const idxB = (idxA + 1) % PHASE_ORDER.length;
   const rawFrac = scaled - Math.floor(scaled);
-  // C2-continuous smootherstep S-curve so every phase flows imperceptibly into the next with zero sudden shifts
-  const smoothFrac = rawFrac * rawFrac * rawFrac * (rawFrac * (rawFrac * 6 - 15) + 10);
+  // Calm, nearly-uniform easing avoids the steep 1.875x midpoint speed spike of smootherstep
+  const smoothFrac = rawFrac * 0.78 + smoothstep01(rawFrac) * 0.22;
 
   const idA = PHASE_ORDER[idxA];
   const idB = PHASE_ORDER[idxB];
@@ -310,8 +331,8 @@ export function evaluateTimeLighting(
   }
 
   return {
-    sunDir: lerpVec3Tuple(a.sunDir, b.sunDir, smoothFrac),
-    moonDir: lerpVec3Tuple(a.moonDir, b.moonDir, smoothFrac),
+    sunDir: slerpDirTuple(a.sunDir, b.sunDir, smoothFrac),
+    moonDir: slerpDirTuple(a.moonDir, b.moonDir, smoothFrac),
     sunColor: lerpHexColor(a.sunColor, b.sunColor, smoothFrac),
     sunIntensity: lerpNumber(a.sunIntensity, b.sunIntensity, smoothFrac),
     hemiSky: lerpHexColor(a.hemiSky, b.hemiSky, smoothFrac),
@@ -347,8 +368,16 @@ export function evaluateTimeLighting(
     gradeWarmth: lerpNumber(a.gradeWarmth, b.gradeWarmth, smoothFrac),
     gradeSaturation: lerpNumber(a.gradeSaturation, b.gradeSaturation, smoothFrac),
     gradeContrast: lerpNumber(a.gradeContrast, b.gradeContrast, smoothFrac),
-    gradeShadowTint: lerpVec3Tuple(a.gradeShadowTint, b.gradeShadowTint, smoothFrac),
-    gradeHighlightTint: lerpVec3Tuple(a.gradeHighlightTint, b.gradeHighlightTint, smoothFrac),
+    gradeShadowTint: [
+      lerpNumber(a.gradeShadowTint[0], b.gradeShadowTint[0], smoothFrac),
+      lerpNumber(a.gradeShadowTint[1], b.gradeShadowTint[1], smoothFrac),
+      lerpNumber(a.gradeShadowTint[2], b.gradeShadowTint[2], smoothFrac),
+    ],
+    gradeHighlightTint: [
+      lerpNumber(a.gradeHighlightTint[0], b.gradeHighlightTint[0], smoothFrac),
+      lerpNumber(a.gradeHighlightTint[1], b.gradeHighlightTint[1], smoothFrac),
+      lerpNumber(a.gradeHighlightTint[2], b.gradeHighlightTint[2], smoothFrac),
+    ],
     vignetteIntensity: lerpNumber(a.vignetteIntensity, b.vignetteIntensity, smoothFrac),
     cloudOpacity: lerpNumber(a.cloudOpacity, b.cloudOpacity, smoothFrac),
     nightWeight: lerpNumber(a.nightWeight, b.nightWeight, smoothFrac),
@@ -360,7 +389,7 @@ export function evaluateTimeLighting(
   };
 }
 
-export const MANUAL_TIME_TRANSITION_SEC = 6.0;
+export const MANUAL_TIME_TRANSITION_SEC = 8.0;
 
 export function smoothstep01(t: number): number {
   const c = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 1));
@@ -379,10 +408,11 @@ export function interpolateTimeLighting(
 ): EvaluatedTimeLighting {
   if (rawT <= 0) return from;
   if (rawT >= 1) return to;
-  const t = smoothstep01(rawT);
+  // Gentle blended curve prevents fast acceleration through midday/dusk
+  const t = rawT * 0.35 + smoothstep01(rawT) * 0.65;
   return {
-    sunDir: lerpVec3Tuple(from.sunDir, to.sunDir, t),
-    moonDir: lerpVec3Tuple(from.moonDir, to.moonDir, t),
+    sunDir: slerpDirTuple(from.sunDir, to.sunDir, t),
+    moonDir: slerpDirTuple(from.moonDir, to.moonDir, t),
     sunColor: lerpHexColor(from.sunColor, to.sunColor, t),
     sunIntensity: lerpNumber(from.sunIntensity, to.sunIntensity, t),
     hemiSky: lerpHexColor(from.hemiSky, to.hemiSky, t),
@@ -418,8 +448,16 @@ export function interpolateTimeLighting(
     gradeWarmth: lerpNumber(from.gradeWarmth, to.gradeWarmth, t),
     gradeSaturation: lerpNumber(from.gradeSaturation, to.gradeSaturation, t),
     gradeContrast: lerpNumber(from.gradeContrast, to.gradeContrast, t),
-    gradeShadowTint: lerpVec3Tuple(from.gradeShadowTint, to.gradeShadowTint, t),
-    gradeHighlightTint: lerpVec3Tuple(from.gradeHighlightTint, to.gradeHighlightTint, t),
+    gradeShadowTint: [
+      lerpNumber(from.gradeShadowTint[0], to.gradeShadowTint[0], t),
+      lerpNumber(from.gradeShadowTint[1], to.gradeShadowTint[1], t),
+      lerpNumber(from.gradeShadowTint[2], to.gradeShadowTint[2], t),
+    ],
+    gradeHighlightTint: [
+      lerpNumber(from.gradeHighlightTint[0], to.gradeHighlightTint[0], t),
+      lerpNumber(from.gradeHighlightTint[1], to.gradeHighlightTint[1], t),
+      lerpNumber(from.gradeHighlightTint[2], to.gradeHighlightTint[2], t),
+    ],
     vignetteIntensity: lerpNumber(from.vignetteIntensity, to.vignetteIntensity, t),
     cloudOpacity: lerpNumber(from.cloudOpacity, to.cloudOpacity, t),
     nightWeight: lerpNumber(from.nightWeight, to.nightWeight, t),

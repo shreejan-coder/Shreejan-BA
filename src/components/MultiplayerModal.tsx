@@ -83,9 +83,11 @@ export interface MultiplayerModalProps {
 type HubTab = 'browse' | 'create' | 'code';
 
 const WEATHER_OPTIONS: { id: WeatherModeId; label: string }[] = [
+  { id: 'random', label: 'Random' },
   { id: 'clear', label: 'Clear' },
-  { id: 'mist', label: 'Mountain Mist' },
+  { id: 'mist', label: 'Mountain Fog' },
   { id: 'rain', label: 'Monsoon Rain' },
+  { id: 'snow', label: 'Snowfall' },
 ];
 
 export function MultiplayerModal({
@@ -135,7 +137,7 @@ export function MultiplayerModal({
   const [gameMode, setGameMode] = useState<GameModeId>('free_roam');
   const [mapId, setMapId] = useState<EventId>(career.selectedEvent);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDayId>(career.timeOfDay);
-  const [weather, setWeather] = useState<WeatherModeId>('clear');
+  const [weather, setWeather] = useState<WeatherModeId>('random');
   const [collisionsEnabled, setCollisionsEnabled] = useState(false);
 
   // Join by Code Form State

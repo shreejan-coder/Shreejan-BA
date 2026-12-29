@@ -6,6 +6,7 @@ import {
   getSnowRoadBankFactor,
   isLocalWeatherPreview,
   isResolvedWeatherMode,
+  pickDeterministicWeather,
   pickRandomWeather,
   RESOLVED_WEATHER_MODES,
   resolveWeatherMode,
@@ -55,4 +56,16 @@ test('evaluateRainRippleEnvelope expands outward and fades cleanly to zero', () 
   assert.equal(end.opacity, 0);
   assert.ok(start.scale < mid.scale);
   assert.ok(mid.scale < end.scale);
+});
+
+test('pickDeterministicWeather is consistent across peers and avoids consecutive repeats', () => {
+  for (let step = 0; step < 6; step++) {
+    const a = pickDeterministicWeather('ROOM42', step);
+    const b = pickDeterministicWeather('ROOM42', step);
+    assert.equal(a, b);
+    assert.equal(isResolvedWeatherMode(a), true);
+    if (step > 0) {
+      assert.notEqual(a, pickDeterministicWeather('ROOM42', step - 1));
+    }
+  }
 });

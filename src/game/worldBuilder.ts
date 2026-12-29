@@ -67,6 +67,7 @@ export interface SkyAnimationOptions {
   sunRays?: number;
   cloudOpacity?: number;
   cloudQuality?: number;
+  fogCover?: number;
 }
 
 export interface BuiltWorld {
@@ -1625,6 +1626,7 @@ export function buildHighlandsWorld(
       }
       const nightBlend = Math.max(0, Math.min(1, options?.starOpacity ?? 0));
       mU.uHazeStrength.value = 0.36 + nightBlend * 0.12;
+      mU.uFogCover.value = Math.max(0, Math.min(1, options?.fogCover ?? 0));
     }
     chunkManager.setWindTime(elapsedSec);
 

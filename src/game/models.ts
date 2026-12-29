@@ -9,6 +9,7 @@ import {
 } from './licensePlate';
 import type { ProceduralTextureSet } from './textures';
 import type { CarColorId, CareerState, CarModelId, UpgradeId } from './types';
+import { attachSnowDustingShader, shouldDustLandmarkMaterial } from './weatherShaders';
 
 const _landmarkMatCache = new Map<string, THREE.MeshStandardMaterial>();
 const _texLandmarkMatCache = new WeakMap<
@@ -23,6 +24,9 @@ export function getLandmarkMat(
   let mat = _landmarkMatCache.get(key);
   if (!mat) {
     mat = new THREE.MeshStandardMaterial(params);
+    if (shouldDustLandmarkMaterial(key, params)) {
+      attachSnowDustingShader(mat, { kind: 'roof', cacheKey: `lm_${key}` });
+    }
     _landmarkMatCache.set(key, mat);
   }
   return mat;
@@ -41,6 +45,9 @@ export function getTexLandmarkMat(
   let mat = map.get(key);
   if (!mat) {
     mat = new THREE.MeshStandardMaterial(params);
+    if (shouldDustLandmarkMaterial(key, params)) {
+      attachSnowDustingShader(mat, { kind: 'roof', cacheKey: `tlm_${key}` });
+    }
     map.set(key, mat);
   }
   return mat;

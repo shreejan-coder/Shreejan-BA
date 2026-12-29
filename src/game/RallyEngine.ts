@@ -97,11 +97,19 @@ import {
 import {
   evaluateRainRippleEnvelope,
   getRainRippleLimit,
+  pickDeterministicWeather,
   pickRandomWeather,
   RANDOM_WEATHER_ROTATE_INTERVAL_SEC,
   resolveWeatherMode,
   type ResolvedWeatherMode,
 } from './weatherSystem';
+import {
+  createMotionBlurSnowRig,
+  createVolumetricRoadFogRig,
+  setWorldSnowDust,
+  type MotionBlurSnowRig,
+  type VolumetricRoadFogRig,
+} from './weatherShaders';
 import {
   createNepalPlateTextures,
   createProceduralTextures,
@@ -315,6 +323,7 @@ const _cA = new THREE.Color();
 const _cB = new THREE.Color();
 const _cC = new THREE.Color();
 const _skyTint = new THREE.Color();
+const _cRainStreakTint = new THREE.Color(0xdbeeff);
 const _cloudDiff = new THREE.Color();
 const _cloudEmiss = new THREE.Color();
 const _sunCore = new THREE.Color();
@@ -371,7 +380,9 @@ export class RallyEngine {
   private headlightConeMat: THREE.MeshBasicMaterial;
   private rainLines: THREE.LineSegments;
   private rainPosAttr: THREE.BufferAttribute;
+  private rainMat: THREE.ShaderMaterial;
   private rainOffsets: Float32Array;
+  private rainLayerDepths: Float32Array;
   private rainRipples: THREE.InstancedMesh;
   private rainRippleProgressAttr: THREE.InstancedBufferAttribute;
   private rainRippleOpacityAttr: THREE.InstancedBufferAttribute;
@@ -386,17 +397,20 @@ export class RallyEngine {
     seed: number;
   }[] = [];
   private rainRippleDummy = new THREE.Object3D();
-  private snowPoints: THREE.Points;
-  private snowPosAttr: THREE.BufferAttribute;
-  private snowOffsets: Float32Array;
-  private snowSpeeds: Float32Array;
-  private snowSwayFreqs: Float32Array;
-  private weatherMaxRain = 900;
-  private weatherMaxSnow = 600;
+  private snowStreakRig: MotionBlurSnowRig;
+  private volumetricFogRig: VolumetricRoadFogRig;
+  private weatherMaxRain = 2600;
+  private weatherMaxSnow = 780;
   private weatherOverride: LocalWeatherPreview | null = null;
   private resolvedRandomWeather: ResolvedWeatherMode = 'snow';
   private randomWeatherTimerSec = 0;
   private activeWeatherApplied: ResolvedWeatherMode = 'clear';
+  private weatherBlendRain = 0;
+  private weatherBlendMist = 0;
+  private weatherBlendSnow = 0;
+  private _camRightV3 = new THREE.Vector3();
+  private _camUpV3 = new THREE.Vector3();
+  private _fogColorTmp = new THREE.Color();
   private autoCycleElapsedSec = 0;
   private lastFixedTimePhase: FixedTimeOfDayId = 'morning';
   private timeTransitionFrom: EvaluatedTimeLighting | null = null;
@@ -425,7 +439,9 @@ export class RallyEngine {
   private remoteController!: RemoteVehicleController;
   private mpRoomPlayers: RoomPlayerSnapshot[] = [];
   private mpOverrideTimeOfDay: CareerState['timeOfDay'] | null = null;
-  private mpWeather: WeatherModeId = 'clear';
+  private mpWeather: WeatherModeId = 'random';
+  private mpWeatherSeed = '';
+  private mpWeatherTimerSec = 0;
   private mpCollisionsEnabled = false;
   private mpSpawnProtectionUntilMs = 0;
   private mpSessionIdActive = false;
@@ -698,25 +714,65 @@ export class RallyEngine {
     this.headlightConeMesh.frustumCulled = false;
     this.scene.add(this.headlightConeMesh);
 
-    // Camera-anchored Rain streak LineSegments
+    // Multi-layer near + mid + far-field Rain streaks with velocity motion blur & tapered tail fade
     const rainVerts = new Float32Array(this.weatherMaxRain * 6);
+    const rainHeadFlags = new Float32Array(this.weatherMaxRain * 2);
     this.rainOffsets = new Float32Array(this.weatherMaxRain * 3);
+    this.rainLayerDepths = new Float32Array(this.weatherMaxRain);
     for (let i = 0; i < this.weatherMaxRain; i++) {
-      this.rainOffsets[i * 3] = (Math.random() - 0.5) * 44;
-      this.rainOffsets[i * 3 + 1] = Math.random() * 24;
-      this.rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * 44;
+      const frac = i / this.weatherMaxRain;
+      // Wide 3-layer coverage so real rain visibly fills the whole road, hillsides & far valley
+      const isFar = frac >= 0.70;
+      const isMid = frac >= 0.30 && frac < 0.70;
+      const spanXZ = isFar ? 320 : isMid ? 176 : 68;
+      const spanY = isFar ? 64 : isMid ? 46 : 30;
+      this.rainOffsets[i * 3] = (Math.random() - 0.5) * spanXZ;
+      this.rainOffsets[i * 3 + 1] = Math.random() * spanY;
+      this.rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * spanXZ;
+      this.rainLayerDepths[i] = isFar ? 2 : isMid ? 1 : 0;
+      rainHeadFlags[i * 2] = 0.0; // tail (soft fade)
+      rainHeadFlags[i * 2 + 1] = 1.0; // head (bright)
     }
     const rainGeo = new THREE.BufferGeometry();
     this.rainPosAttr = new THREE.BufferAttribute(rainVerts, 3);
     this.rainPosAttr.setUsage(THREE.DynamicDrawUsage);
     rainGeo.setAttribute('position', this.rainPosAttr);
-    const rainMat = new THREE.LineBasicMaterial({
-      color: 0xdbeeff,
+    rainGeo.setAttribute('aHead', new THREE.BufferAttribute(rainHeadFlags, 1));
+    this.rainMat = new THREE.ShaderMaterial({
       transparent: true,
-      opacity: 0.42,
       depthWrite: false,
+      uniforms: {
+        uColor: { value: new THREE.Color(0xd6e8ff) },
+        uOpacity: { value: 0.54 },
+      },
+      vertexShader: /* glsl */ `
+        attribute float aHead;
+        varying float vHead;
+        varying float vDist;
+        void main() {
+          vHead = aHead;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vDist = -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying float vHead;
+        varying float vDist;
+        void main() {
+          // Soft optical motion-blur taper along each streak + gentle distance attenuation
+          float taper = smoothstep(0.0, 0.85, vHead);
+          float nearFade = smoothstep(1.4, 4.0, vDist);
+          float farFade = 1.0 - smoothstep(155.0, 305.0, vDist);
+          float alpha = taper * nearFade * farFade * uOpacity;
+          if (alpha <= 0.01) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
     });
-    this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
     this.rainLines.visible = false;
     this.rainLines.frustumCulled = false;
     this.rainLines.renderOrder = 6;
@@ -795,79 +851,13 @@ export class RallyEngine {
     this.rainRipples.instanceMatrix.needsUpdate = true;
     this.scene.add(this.rainRipples);
 
-    // Camera-anchored crystalline Snow flake Points (varied sizes, gentle swirling speeds)
-    const snowVerts = new Float32Array(this.weatherMaxSnow * 3);
-    const snowSizes = new Float32Array(this.weatherMaxSnow);
-    const snowAlphas = new Float32Array(this.weatherMaxSnow);
-    const snowPhases = new Float32Array(this.weatherMaxSnow);
-    this.snowOffsets = new Float32Array(this.weatherMaxSnow * 3);
-    this.snowSpeeds = new Float32Array(this.weatherMaxSnow);
-    this.snowSwayFreqs = new Float32Array(this.weatherMaxSnow);
-    for (let i = 0; i < this.weatherMaxSnow; i++) {
-      this.snowOffsets[i * 3] = (Math.random() - 0.5) * 48;
-      this.snowOffsets[i * 3 + 1] = Math.random() * 24;
-      this.snowOffsets[i * 3 + 2] = (Math.random() - 0.5) * 48;
-      // Realistic flake size distribution: mostly fine flakes, occasional larger foreground crystals
-      const tier = Math.random();
-      snowSizes[i] = tier > 0.88 ? 16.0 + Math.random() * 7.0 : tier > 0.42 ? 8.5 + Math.random() * 5.5 : 4.5 + Math.random() * 3.5;
-      snowAlphas[i] = tier > 0.88 ? 0.90 : tier > 0.42 ? 0.78 : 0.56;
-      snowPhases[i] = Math.random() * Math.PI * 2;
-      this.snowSpeeds[i] = 1.6 + Math.random() * 2.2;
-      this.snowSwayFreqs[i] = 0.65 + Math.random() * 0.95;
-    }
-    const snowGeo = new THREE.BufferGeometry();
-    this.snowPosAttr = new THREE.BufferAttribute(snowVerts, 3);
-    this.snowPosAttr.setUsage(THREE.DynamicDrawUsage);
-    snowGeo.setAttribute('position', this.snowPosAttr);
-    snowGeo.setAttribute('aSize', new THREE.BufferAttribute(snowSizes, 1));
-    snowGeo.setAttribute('aAlpha', new THREE.BufferAttribute(snowAlphas, 1));
-    snowGeo.setAttribute('aPhase', new THREE.BufferAttribute(snowPhases, 1));
-    const snowMat = new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      uniforms: {
-        uPixelRatio: { value: Math.min(2, window.devicePixelRatio || 1) },
-      },
-      vertexShader: /* glsl */ `
-        attribute float aSize;
-        attribute float aAlpha;
-        attribute float aPhase;
-        uniform float uPixelRatio;
-        varying float vAlpha;
-        varying float vPhase;
-        void main() {
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          float dist = max(1.8, -mv.z);
-          float nearFade = smoothstep(1.6, 4.2, dist);
-          float farFade = 1.0 - smoothstep(18.0, 32.0, dist);
-          vAlpha = aAlpha * nearFade * farFade;
-          vPhase = aPhase;
-          gl_PointSize = clamp(aSize * uPixelRatio * (11.5 / dist), 1.4, 14.0);
-          gl_Position = projectionMatrix * mv;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        varying float vAlpha;
-        varying float vPhase;
-        void main() {
-          vec2 p = gl_PointCoord - 0.5;
-          float d = length(p);
-          if (d > 0.5 || vAlpha <= 0.01) discard;
-          float angle = atan(p.y, p.x) + vPhase;
-          float crystal = 0.88 + 0.12 * cos(angle * 6.0);
-          float soft = smoothstep(0.5, 0.06, d / crystal);
-          float core = smoothstep(0.20, 0.0, d) * 0.45;
-          float a = clamp((soft * 0.82 + core) * vAlpha, 0.0, 0.95);
-          if (a <= 0.01) discard;
-          gl_FragColor = vec4(0.95, 0.98, 1.0, a);
-        }
-      `,
-    });
-    this.snowPoints = new THREE.Points(snowGeo, snowMat);
-    this.snowPoints.visible = false;
-    this.snowPoints.frustumCulled = false;
-    this.snowPoints.renderOrder = 6;
-    this.scene.add(this.snowPoints);
+    // Velocity-stretched motion-blur Snow streak quad rig (soft flakes at rest -> streaking blur at speed)
+    this.snowStreakRig = createMotionBlurSnowRig(this.weatherMaxSnow);
+    this.scene.add(this.snowStreakRig.mesh);
+
+    // Layered volumetric road & valley fog banks for Fog weather mode
+    this.volumetricFogRig = createVolumetricRoadFogRig(this.isMobilePerf ? 20 : 30);
+    this.scene.add(this.volumetricFogRig.group);
 
     // Enhanced GPU-instanced particle system (FBM drift smoke, gravel pebbles, HDR nitro sparks, river mist)
     this.enhancedParticles = new EnhancedParticleSystem(
@@ -1596,9 +1586,22 @@ export class RallyEngine {
 
   public getEffectiveWeather(): ResolvedWeatherMode {
     if (this.multiplayerActive) {
+      if (this.mpWeather === 'random') {
+        const step = Math.floor(
+          this.mpWeatherTimerSec / RANDOM_WEATHER_ROTATE_INTERVAL_SEC
+        );
+        return pickDeterministicWeather(this.mpWeatherSeed || 'mp_default', step);
+      }
       return this.mpWeather;
     }
     return resolveWeatherMode(this.weatherOverride, this.resolvedRandomWeather);
+  }
+
+  private snapWeatherBlends(weather: ResolvedWeatherMode): void {
+    this.weatherBlendRain = weather === 'rain' ? 1 : 0;
+    this.weatherBlendMist = weather === 'mist' ? 1 : 0;
+    this.weatherBlendSnow = weather === 'snow' ? 1 : 0;
+    setWorldSnowDust(this.weatherBlendSnow);
   }
 
   public setWeatherOverride(weather: LocalWeatherPreview | null): void {
@@ -1608,6 +1611,7 @@ export class RallyEngine {
       this.randomWeatherTimerSec = 0;
     }
     const effective = this.getEffectiveWeather();
+    this.snapWeatherBlends(effective);
     this.syncWeatherVisuals(effective);
     const lighting = this.getLighting();
     this.updateRegionalAtmosphere(lighting);
@@ -1619,9 +1623,11 @@ export class RallyEngine {
     if (this.activeWeatherApplied === weather) return;
     this.activeWeatherApplied = weather;
     this.world?.setRoadWeatherVisuals(weather);
-    this.rainLines.visible = this.screen !== 'title' && weather === 'rain';
-    this.rainRipples.visible = this.screen !== 'title' && weather === 'rain';
-    this.snowPoints.visible = this.screen !== 'title' && weather === 'snow';
+    const isTitle = this.screen === 'title';
+    this.rainLines.visible = !isTitle && weather === 'rain';
+    this.rainRipples.visible = !isTitle && weather === 'rain';
+    this.snowStreakRig.mesh.visible = !isTitle && weather === 'snow';
+    this.volumetricFogRig.group.visible = !isTitle && weather === 'mist';
   }
 
   private getActiveTimeKey(): CareerState['timeOfDay'] {
@@ -1660,32 +1666,35 @@ export class RallyEngine {
 
   private getLighting(): EvaluatedTimeLighting {
     const base = this.getBaseLighting();
-    const weather = this.getEffectiveWeather();
-    if (weather === 'mist') {
-      return {
-        ...base,
-        fogDensityScale: base.fogDensityScale * (this.graphicsSettings.fogQuality === 'high' ? 1.55 : 1.35),
-      };
+    const wRain = this.weatherBlendRain;
+    const wMist = this.weatherBlendMist;
+    const wSnow = this.weatherBlendSnow;
+    if (wRain < 0.002 && wMist < 0.002 && wSnow < 0.002) {
+      return base;
     }
-    if (weather === 'rain') {
-      return {
-        ...base,
-        fogDensityScale: base.fogDensityScale * 1.42,
-        sunIntensity: base.sunIntensity * 0.62,
-        exposure: base.exposure * 0.94,
-        gradeWarmth: base.gradeWarmth - 0.1,
-      };
-    }
-    if (weather === 'snow') {
-      return {
-        ...base,
-        fogDensityScale: base.fogDensityScale * 1.5,
-        hemiSky: 0xcfe2f5,
-        sunIntensity: base.sunIntensity * 0.72,
-        gradeWarmth: base.gradeWarmth - 0.14,
-      };
-    }
-    return base;
+    const sunScale =
+      1.0 * (1 - wRain * 0.38 - wMist * 0.34 - wSnow * 0.24);
+    const expScale = 1.0 - wRain * 0.06 - wMist * 0.03;
+    const warmthShift = -0.10 * wRain - 0.05 * wMist - 0.14 * wSnow;
+    const fogScale =
+      1.0 +
+      wRain * 1.15 +
+      wSnow * 0.7 +
+      wMist * (this.graphicsSettings.fogQuality === 'high' ? 4.2 : 3.4);
+    const hemiSky =
+      wSnow > 0.01
+        ? _cA.setHex(base.hemiSky).lerp(_cB.setHex(0xcfe2f5), wSnow).getHex()
+        : wMist > 0.01
+          ? _cA.setHex(base.hemiSky).lerp(_cB.setHex(0xd2dbe4), wMist * 0.55).getHex()
+          : base.hemiSky;
+    return {
+      ...base,
+      fogDensityScale: base.fogDensityScale * fogScale,
+      hemiSky,
+      sunIntensity: base.sunIntensity * Math.max(0.45, sunScale),
+      exposure: base.exposure * expScale,
+      gradeWarmth: base.gradeWarmth + warmthShift,
+    };
   }
 
   private renderSceneFrame(lighting?: EvaluatedTimeLighting): void {
@@ -1789,7 +1798,28 @@ export class RallyEngine {
         _cA.b * wr + _cB.b * wn + _cC.b * wm
       );
       const baseDensity = 0.0003 * wr + 0.00062 * wn + 0.00033 * wm;
-      this.scene.fog.density = baseDensity * preset.fogDensityScale;
+      let targetDensity = baseDensity * preset.fogDensityScale;
+      // Rain brings visible atmospheric storm haze across distant hills
+      if (this.weatherBlendRain > 0.005) {
+        const rainTarget = 0.0021 * (0.7 + 0.3 * preset.nightWeight + 0.45 * (1 - preset.nightWeight));
+        targetDensity = Math.max(targetDensity, targetDensity + (rainTarget - targetDensity) * this.weatherBlendRain);
+        this.scene.fog.color.lerp(_skyTint.setHex(preset.nightWeight > 0.5 ? 0x1e2c42 : 0x9aaab9), this.weatherBlendRain * 0.55);
+      }
+      // Actual dense Himalayan mountain fog in Fog weather mode (clean white day mist)
+      if (this.weatherBlendMist > 0.005) {
+        const mistDensity = this.graphicsSettings.fogQuality === 'high' ? 0.0155 : 0.0125;
+        targetDensity = targetDensity + (mistDensity - targetDensity) * this.weatherBlendMist;
+        const mistColorHex = preset.nightWeight > 0.5 ? 0x1c283d : 0xf4f7fa;
+        this.scene.fog.color.lerp(_skyTint.setHex(mistColorHex), this.weatherBlendMist * 0.94);
+      }
+      // Match snow horizon haze toward crisp white overcast sky
+      if (this.weatherBlendSnow > 0.005) {
+        const snowDensity = Math.max(targetDensity, 0.0024);
+        targetDensity = targetDensity + (snowDensity - targetDensity) * this.weatherBlendSnow;
+        const snowColorHex = preset.nightWeight > 0.5 ? 0x18253b : 0xf2f6fa;
+        this.scene.fog.color.lerp(_skyTint.setHex(snowColorHex), this.weatherBlendSnow * 0.72);
+      }
+      this.scene.fog.density = targetDensity;
     }
 
     this.sunLight.color.setHex(preset.sunColor);
@@ -1807,7 +1837,12 @@ export class RallyEngine {
       preset.exposure,
       this.graphicsSettings.brightness
     );
-    this.hdriEnv.applyToScene(this.scene, preset.activePhaseId);
+    // Smooth 12-bin HDRI reflection cycle in Auto mode eliminates abrupt reflection jumps
+    if (this.getActiveTimeKey() === 'auto') {
+      this.hdriEnv.applyCycleProgressToScene(this.scene, preset.cycleProgress);
+    } else {
+      this.hdriEnv.applyToScene(this.scene, preset.activePhaseId);
+    }
     this.scene.environmentIntensity =
       preset.envIntensity * getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
     this.showroom?.updateAtmosphere(preset);
@@ -1871,7 +1906,8 @@ export class RallyEngine {
     const weather = this.getEffectiveWeather();
     this.rainLines.visible = !isTitle && weather === 'rain';
     this.rainRipples.visible = !isTitle && weather === 'rain';
-    this.snowPoints.visible = !isTitle && weather === 'snow';
+    this.snowStreakRig.mesh.visible = !isTitle && weather === 'snow';
+    this.volumetricFogRig.group.visible = !isTitle && weather === 'mist';
     this.headlightConeMesh.visible = !isTitle && this.headlightConeMat.opacity > 0.01;
     for (let i = 0; i < this.nitroPickupMeshes.length; i++) {
       const p = this.nitroPickups[i];
@@ -1905,52 +1941,63 @@ export class RallyEngine {
     _skyTopC.setHex(preset.skyTopColor);
     _skyMidC.setHex(preset.skyMidColor);
     _skyHorizonC.setHex(preset.skyHorizonColor);
-    const weather = this.getEffectiveWeather();
-    if (weather === 'rain' || weather === 'mist') {
-      _skyTopC.lerp(_cA.setHex(0x4b5c6e), weather === 'rain' ? 0.58 : 0.42);
-      _skyMidC.lerp(_cA.setHex(0x7c8fa3), weather === 'rain' ? 0.6 : 0.46);
-      _skyHorizonC.lerp(_cA.setHex(0x9fb0c2), weather === 'rain' ? 0.62 : 0.5);
-    } else if (weather === 'snow') {
-      _skyTopC.lerp(_cA.setHex(0x889cb3), 0.45);
-      _skyMidC.lerp(_cA.setHex(0xbccadb), 0.5);
-      _skyHorizonC.lerp(_cA.setHex(0xdce6f2), 0.55);
+    if (this.weatherBlendRain > 0.005) {
+      // Stormy slate-gray sky with unmistakable light-black / dark-charcoal rain clouds
+      _skyTopC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x0f1522 : 0x5c6876), 0.78 * this.weatherBlendRain);
+      _skyMidC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x182131 : 0x73808f), 0.78 * this.weatherBlendRain);
+      _skyHorizonC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x202b3d : 0x8b96a3), 0.80 * this.weatherBlendRain);
+      _cloudDiff.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x141820 : 0x2b3038), 0.94 * this.weatherBlendRain);
+      _cloudEmiss.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x0e1218 : 0x1e222a), 0.92 * this.weatherBlendRain);
+    }
+    if (this.weatherBlendMist > 0.005) {
+      // Clean white foggy sky (stays dark moody blue at night)
+      const mTop = preset.nightWeight > 0.5 ? 0x162133 : 0xf0f4f8;
+      const mMid = preset.nightWeight > 0.5 ? 0x1c283d : 0xf4f7fa;
+      const mHor = preset.nightWeight > 0.5 ? 0x1c283d : 0xf6f8fb;
+      _skyTopC.lerp(_cA.setHex(mTop), 0.95 * this.weatherBlendMist);
+      _skyMidC.lerp(_cA.setHex(mMid), 0.97 * this.weatherBlendMist);
+      _skyHorizonC.lerp(_cA.setHex(mHor), 0.98 * this.weatherBlendMist);
+      _cloudDiff.lerp(_cA.setHex(mHor), 0.94 * this.weatherBlendMist);
+    }
+    if (this.weatherBlendSnow > 0.005) {
+      // Clean bright white snowy overcast sky (stays cool dark blue at night)
+      const sTop = preset.nightWeight > 0.5 ? 0x162238 : 0xedf2f7;
+      const sMid = preset.nightWeight > 0.5 ? 0x1e2b42 : 0xf4f7fb;
+      const sHor = preset.nightWeight > 0.5 ? 0x25344d : 0xf8fafd;
+      _skyTopC.lerp(_cA.setHex(sTop), 0.92 * this.weatherBlendSnow);
+      _skyMidC.lerp(_cA.setHex(sMid), 0.95 * this.weatherBlendSnow);
+      _skyHorizonC.lerp(_cA.setHex(sHor), 0.96 * this.weatherBlendSnow);
+      _cloudDiff.lerp(_cA.setHex(sHor), 0.92 * this.weatherBlendSnow);
     }
 
+    const overcastFade =
+      1 - Math.min(1, this.weatherBlendRain * 0.88 + this.weatherBlendMist * 0.94 + this.weatherBlendSnow * 0.82);
+    const rainCloudTarget = Math.min(0.96, preset.cloudOpacity + 0.34);
+    let finalCloudOpacity =
+      preset.cloudOpacity + (rainCloudTarget - preset.cloudOpacity) * this.weatherBlendRain;
+    finalCloudOpacity *= 1 - this.weatherBlendMist * 0.84;
+    finalCloudOpacity = Math.max(0, Math.min(0.98, finalCloudOpacity));
     return {
       skyTintColor: _skyTint,
       cloudDiffuseColor: _cloudDiff,
       cloudEmissiveColor: _cloudEmiss,
-      cloudEmissiveIntensity: preset.cloudEmissiveIntensity,
+      cloudEmissiveIntensity: preset.cloudEmissiveIntensity * (1 - this.weatherBlendRain * 0.72),
       sunDirection: _sunDirV3,
       sunCoreColor: _sunCore,
       sunHaloColor: _sunHalo,
-      sunHaloOpacity: preset.sunHaloOpacity,
-      sunOpacity: weather === 'rain' ? preset.sunOpacity * 0.25 : preset.sunOpacity,
+      sunHaloOpacity: preset.sunHaloOpacity * overcastFade,
+      sunOpacity: preset.sunOpacity * overcastFade,
       moonDirection: _moonDirV3,
-      moonOpacity: preset.moonOpacity,
-      starOpacity: weather === 'clear' ? preset.starOpacity : preset.starOpacity * 0.2,
+      moonOpacity: preset.moonOpacity * (1 - this.weatherBlendMist * 0.85),
+      starOpacity: preset.starOpacity * (1 - Math.min(1, this.weatherBlendRain * 0.88 + this.weatherBlendMist * 0.96 + this.weatherBlendSnow * 0.85)),
       streetLightLevel: preset.streetLightLevel,
       skyTopColor: _skyTopC,
       skyMidColor: _skyMidC,
       skyHorizonColor: _skyHorizonC,
-      sunGlow:
-        weather === 'rain'
-          ? 0.08
-          : weather === 'mist' || weather === 'snow'
-            ? 0.22
-            : Math.min(1.0, 0.35 + preset.sunHaloOpacity * 0.7),
+      sunGlow: (0.35 + preset.sunHaloOpacity * 0.7) * overcastFade,
       sunRays:
-        weather === 'rain'
-          ? 0.0
-          : weather === 'snow'
-            ? preset.sunRays * 0.2
-            : weather === 'mist'
-              ? preset.sunRays * 0.65
-              : preset.sunRays,
-      cloudOpacity:
-        weather === 'clear'
-          ? preset.cloudOpacity
-          : 0.80,
+        preset.sunRays * Math.max(0, 1 - this.weatherBlendRain - this.weatherBlendSnow - this.weatherBlendMist),
+      cloudOpacity: finalCloudOpacity,
       cloudQuality:
         this.isSoftwareGl || this.graphicsSettings.preset === 'low'
           ? 0.0
@@ -1961,6 +2008,7 @@ export class RallyEngine {
               : this.graphicsSettings.preset === 'high'
                 ? 2.0
                 : 3.0,
+      fogCover: Math.max(this.weatherBlendMist, this.weatherBlendSnow * 0.25),
     };
   }
 
@@ -2241,6 +2289,10 @@ export class RallyEngine {
     this.multiplayerDifficulty = 'medium';
     this.mpOverrideTimeOfDay = params.timeOfDay;
     this.mpWeather = params.weather;
+    this.mpWeatherSeed = params.runId || params.mapId;
+    this.mpWeatherTimerSec = 0;
+    this.snapWeatherBlends(this.getEffectiveWeather());
+    this.syncWeatherVisuals(this.getEffectiveWeather());
     this.mpCollisionsEnabled = params.collisionsEnabled;
     this.mpSpawnProtectionUntilMs = params.spawnProtectionUntilMs;
     this.mpRoomPlayers = params.players;
@@ -3614,7 +3666,7 @@ export class RallyEngine {
         }
       }
 
-      if (this.career.timeOfDay === 'auto') {
+      if (this.getActiveTimeKey() === 'auto') {
         this.autoCycleElapsedSec =
           (this.autoCycleElapsedSec + dt) % AUTO_CYCLE_DURATION_SEC;
       }
@@ -4178,61 +4230,107 @@ export class RallyEngine {
   }
 
   private updateWeatherParticles(dt: number): void {
-    // Rotate random weather smoothly every RANDOM_WEATHER_ROTATE_INTERVAL_SEC in solo / free roam
-    if (!this.multiplayerActive && this.screen === 'playing' && this.weatherOverride === 'random') {
-      this.randomWeatherTimerSec += dt;
-      if (this.randomWeatherTimerSec >= RANDOM_WEATHER_ROTATE_INTERVAL_SEC) {
-        this.randomWeatherTimerSec = 0;
-        this.resolvedRandomWeather = pickRandomWeather(this.resolvedRandomWeather);
-        this.syncWeatherVisuals(this.getEffectiveWeather());
+    // Rotate random weather smoothly in solo / free roam and deterministically in multiplayer
+    if (this.screen === 'playing') {
+      if (this.multiplayerActive && this.mpWeather === 'random') {
+        this.mpWeatherTimerSec += dt;
+      } else if (!this.multiplayerActive && this.weatherOverride === 'random') {
+        this.randomWeatherTimerSec += dt;
+        if (this.randomWeatherTimerSec >= RANDOM_WEATHER_ROTATE_INTERVAL_SEC) {
+          this.randomWeatherTimerSec = 0;
+          this.resolvedRandomWeather = pickRandomWeather(this.resolvedRandomWeather);
+        }
       }
     }
 
     const weather = this.getEffectiveWeather();
-    if (this.screen === 'title' || (weather !== 'rain' && weather !== 'snow')) {
+    this.syncWeatherVisuals(weather);
+
+    // Smoothly blend weather lighting, fog density, volumetric banks, and 10-20% snow dusting
+    const blendAlpha = 1 - Math.exp(-dt * 1.45);
+    this.weatherBlendRain += ((weather === 'rain' ? 1 : 0) - this.weatherBlendRain) * blendAlpha;
+    this.weatherBlendMist += ((weather === 'mist' ? 1 : 0) - this.weatherBlendMist) * blendAlpha;
+    this.weatherBlendSnow += ((weather === 'snow' ? 1 : 0) - this.weatherBlendSnow) * blendAlpha;
+    if (this.weatherBlendRain < 0.004) this.weatherBlendRain = 0;
+    if (this.weatherBlendMist < 0.004) this.weatherBlendMist = 0;
+    if (this.weatherBlendSnow < 0.004) this.weatherBlendSnow = 0;
+    setWorldSnowDust(this.weatherBlendSnow);
+
+    if (this.screen === 'title') {
       this.rainLines.visible = false;
       this.rainRipples.visible = false;
-      this.snowPoints.visible = false;
+      this.snowStreakRig.mesh.visible = false;
+      this.volumetricFogRig.group.visible = false;
       return;
     }
 
+    const tSec = performance.now() * 0.001;
     const cx = this.camera.position.x;
     const cy = this.camera.position.y;
     const cz = this.camera.position.z;
+    const fogColor =
+      this.scene.fog instanceof THREE.FogExp2
+        ? this.scene.fog.color
+        : this._fogColorTmp.setHex(0xcfd8e2);
 
-    if (weather === 'rain') {
-      this.snowPoints.visible = false;
+    // Update volumetric fog banks on road & valleys
+    this.volumetricFogRig.update(
+      dt,
+      tSec,
+      this.camera.position,
+      this.car,
+      fogColor,
+      this.weatherBlendMist,
+      (x, z) => (this.world ? this.world.terrainColliderHeightAt(x, z) : this.car.y)
+    );
+
+    if (this.weatherBlendRain > 0.015) {
       this.rainLines.visible = true;
       this.rainRipples.visible = true;
+      this.rainMat.uniforms.uOpacity.value = 0.56 * this.weatherBlendRain;
+      this.rainMat.uniforms.uColor.value.copy(fogColor).lerp(_cRainStreakTint, 0.55);
+
       const activeCount = Math.min(
         this.weatherMaxRain,
         getWeatherParticleLimit(this.graphicsSettings.weatherQuality, true)
       );
       this.rainLines.geometry.setDrawRange(0, activeCount * 2);
       const pos = this.rainPosAttr.array as Float32Array;
-      const fallSpeed = 32;
-      const slantX = -0.34;
-      const slantZ = 0.22;
-      const streakLen = 1.25;
+      const fallSpeed = 34;
+      // Apparent rain velocity relative to moving car gives genuine directional motion blur streaking
+      const relVx = -this.car.vx * 0.72 - 3.6;
+      const relVy = -fallSpeed - this.car.vy * 0.4;
+      const relVz = -this.car.vz * 0.72 + 2.2;
+      const speedNorm = Math.min(1, this.car.speed / 44);
+      const streakDt = 0.048 + speedNorm * 0.088;
+
       for (let i = 0; i < activeCount; i++) {
         const oi = i * 3;
-        let oy = this.rainOffsets[oi + 1] - fallSpeed * dt;
-        if (oy < -4) oy += 24;
+        const layer = this.rainLayerDepths[i];
+        const spanY = layer === 2 ? 64 : layer === 1 ? 46 : 30;
+        const minY = layer === 2 ? -14 : layer === 1 ? -10 : -5;
+        let oy = this.rainOffsets[oi + 1] - fallSpeed * (layer === 2 ? 0.9 : 1.0) * dt;
+        if (oy < minY) oy += spanY;
         this.rainOffsets[oi + 1] = oy;
+
         const x = cx + this.rainOffsets[oi];
-        const y = cy + oy - 6;
+        const y = cy + oy - 4;
         const z = cz + this.rainOffsets[oi + 2];
+        const lenScale = layer === 2 ? streakDt * 1.45 : layer === 1 ? streakDt * 1.2 : streakDt;
+
         const pi = i * 6;
-        pos[pi] = x;
-        pos[pi + 1] = y;
-        pos[pi + 2] = z;
-        pos[pi + 3] = x + slantX;
-        pos[pi + 4] = y - streakLen;
-        pos[pi + 5] = z + slantZ;
+        // Tail (soft fade behind motion direction)
+        pos[pi] = x - relVx * lenScale;
+        pos[pi + 1] = y - relVy * lenScale;
+        pos[pi + 2] = z - relVz * lenScale;
+        // Head (bright leading tip)
+        pos[pi + 3] = x;
+        pos[pi + 4] = y;
+        pos[pi + 5] = z;
       }
       this.rainPosAttr.needsUpdate = true;
 
-      // Update animated raindrop splash ripples touching road, bridge & ground surfaces
+      // Update animated raindrop splash ripples extending farther down visible road ahead
       const activeRipples = Math.min(
         this.rainRippleMax,
         getRainRippleLimit(this.graphicsSettings.weatherQuality)
@@ -4249,26 +4347,25 @@ export class RallyEngine {
         r.age += dt;
         const dxCam = r.x - cx;
         const dzCam = r.z - cz;
-        if (r.age >= r.life || dxCam * dxCam + dzCam * dzCam > 34 * 34) {
+        if (r.age >= r.life || dxCam * dxCam + dzCam * dzCam > 64 * 64) {
           r.age = r.age >= r.life ? r.age % r.life : Math.random() * 0.2;
           r.life = 0.42 + Math.random() * 0.36;
-          r.baseScale = 0.46 + Math.random() * 0.46;
-          // Bias 74% of ripples onto the visible road ahead/beside the car
-          if (Math.random() < 0.74) {
-            const ahead = -2.0 + Math.random() * 24.0;
-            const side = (Math.random() - 0.5) * 9.5;
+          r.baseScale = 0.46 + Math.random() * 0.48;
+          if (Math.random() < 0.68) {
+            const ahead = -4.0 + Math.random() * 58.0;
+            const side = (Math.random() - 0.5) * 22.0;
             r.x = this.car.x + fwdX * ahead + rightX * side;
             r.z = this.car.z + fwdZ * ahead + rightZ * side;
           } else {
-            r.x = cx + (Math.random() - 0.5) * 32;
-            r.z = cz + (Math.random() - 0.5) * 32;
+            r.x = cx + (Math.random() - 0.5) * 64;
+            r.z = cz + (Math.random() - 0.5) * 64;
           }
           r.y = this.sampleSurfaceYForRainRipple(r.x, r.z);
         }
         const progress = Math.min(1, r.age / r.life);
         const env = evaluateRainRippleEnvelope(progress);
         progArr[i] = progress;
-        opArr[i] = env.opacity;
+        opArr[i] = env.opacity * this.weatherBlendRain;
         this.rainRippleDummy.position.set(r.x, r.y, r.z);
         this.rainRippleDummy.rotation.set(0, 0, 0);
         this.rainRippleDummy.scale.setScalar(r.baseScale * env.scale);
@@ -4281,30 +4378,30 @@ export class RallyEngine {
     } else {
       this.rainLines.visible = false;
       this.rainRipples.visible = false;
-      this.snowPoints.visible = true;
+    }
+
+    if (this.weatherBlendSnow > 0.015) {
+      this.snowStreakRig.mesh.visible = true;
+      this._camRightV3.setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+      this._camUpV3.setFromMatrixColumn(this.camera.matrixWorld, 1).normalize();
       const activeCount = Math.min(
         this.weatherMaxSnow,
         getWeatherParticleLimit(this.graphicsSettings.weatherQuality, false)
       );
-      this.snowPoints.geometry.setDrawRange(0, activeCount);
-      const pos = this.snowPosAttr.array as Float32Array;
-      const t = performance.now() * 0.001;
-      for (let i = 0; i < activeCount; i++) {
-        const oi = i * 3;
-        const speed = this.snowSpeeds[i];
-        const freq = this.snowSwayFreqs[i];
-        let oy = this.snowOffsets[oi + 1] - speed * dt;
-        if (oy < -5) oy += 24;
-        this.snowOffsets[oi + 1] = oy;
-        const swayX =
-          Math.sin(t * freq + i * 0.73) * 1.15 + Math.sin(t * 0.35 + i * 0.19) * 0.65;
-        const swayZ =
-          Math.cos(t * (freq * 0.85) + i * 0.51) * 0.85 + Math.cos(t * 0.28 + i * 0.27) * 0.45;
-        pos[oi] = cx + this.snowOffsets[oi] + swayX;
-        pos[oi + 1] = cy + oy - 5;
-        pos[oi + 2] = cz + this.snowOffsets[oi + 2] + swayZ;
-      }
-      this.snowPosAttr.needsUpdate = true;
+      this.snowStreakRig.update(
+        dt,
+        tSec,
+        activeCount,
+        this.camera.position,
+        this._camRightV3,
+        this._camUpV3,
+        this.car.vx,
+        this.car.vy,
+        this.car.vz,
+        this.weatherBlendSnow
+      );
+    } else {
+      this.snowStreakRig.mesh.visible = false;
     }
   }
 
@@ -4690,11 +4787,11 @@ export class RallyEngine {
     this.headlightConeMesh.geometry.dispose();
     this.headlightConeMat.dispose();
     this.rainLines.geometry.dispose();
-    (this.rainLines.material as THREE.Material).dispose();
+    this.rainMat.dispose();
     this.rainRipples.geometry.dispose();
     (this.rainRipples.material as THREE.Material).dispose();
-    this.snowPoints.geometry.dispose();
-    (this.snowPoints.material as THREE.Material).dispose();
+    this.snowStreakRig.dispose();
+    this.volumetricFogRig.dispose();
     this.hdriEnv?.dispose();
     this.enhancedParticles?.dispose();
     this.skidDecals?.dispose();

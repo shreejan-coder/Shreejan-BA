@@ -37,6 +37,36 @@ export function pickRandomWeather(
   return pool[idx] ?? 'clear';
 }
 
+/**
+ * FNV-1a string hash producing a stable unsigned integer seed for multiplayer weather sync.
+ */
+export function hashWeatherSeed(seedText: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < seedText.length; i++) {
+    h ^= seedText.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/**
+ * Picks a deterministic weather mode from a shared multiplayer seed & rotation step
+ * so all players in the same room experience identical random weather.
+ */
+export function pickDeterministicWeather(
+  seedText: string,
+  step = 0
+): ResolvedWeatherMode {
+  const baseHash = hashWeatherSeed(`${seedText}#${step}`);
+  if (step <= 0) {
+    return RESOLVED_WEATHER_MODES[baseHash % RESOLVED_WEATHER_MODES.length] ?? 'clear';
+  }
+  const prevHash = hashWeatherSeed(`${seedText}#${step - 1}`);
+  const prev = RESOLVED_WEATHER_MODES[prevHash % RESOLVED_WEATHER_MODES.length] ?? 'clear';
+  const pool = RESOLVED_WEATHER_MODES.filter((mode) => mode !== prev);
+  return pool[baseHash % pool.length] ?? 'clear';
+}
+
 export function resolveWeatherMode(
   selected: LocalWeatherPreview | null | undefined,
   activeRandomWeather: ResolvedWeatherMode
