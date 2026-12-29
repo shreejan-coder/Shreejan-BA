@@ -462,17 +462,21 @@ export function buildShowroomWorld(
   warmSideFill.position.set(4.5, 2.2, -3.5);
   root.add(warmSideFill);
 
-  const updateAtmosphere = (lighting: EvaluatedTimeLighting) => {
-    const isNight = lighting.activePhaseId === 'night';
-    const isGolden = lighting.activePhaseId === 'golden_hour';
+  const skyDay = new THREE.Color(0xf4f8ff);
+  const skyGolden = new THREE.Color(0xffdfb8);
+  const skyNight = new THREE.Color(0x60a5fa);
+  const warmDay = new THREE.Color(0xffdfab);
+  const warmGolden = new THREE.Color(0xffb36b);
 
-    skylightMat.color.setHex(
-      isNight ? 0x60a5fa : isGolden ? 0xffdfb8 : 0xf4f8ff
-    );
-    overheadSpot.intensity = isNight ? 88 : 68;
-    coolFill.intensity = isNight ? 28 : 20;
-    warmSideFill.color.setHex(isGolden ? 0xffb36b : 0xffdfab);
-    warmSideFill.intensity = isNight ? 22 : isGolden ? 26 : 16;
+  const updateAtmosphere = (lighting: EvaluatedTimeLighting) => {
+    const nw = Math.max(0, Math.min(1, lighting.nightWeight ?? 0));
+    const gw = Math.max(0, Math.min(1, lighting.goldenWeight ?? 0));
+
+    skylightMat.color.copy(skyDay).lerp(skyGolden, gw).lerp(skyNight, nw);
+    overheadSpot.intensity = 68 + nw * 20;
+    coolFill.intensity = 20 + nw * 8;
+    warmSideFill.color.copy(warmDay).lerp(warmGolden, gw);
+    warmSideFill.intensity = 16 + gw * 10 + nw * 6;
   };
 
   return {

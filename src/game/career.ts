@@ -28,7 +28,7 @@ export const TIME_OF_DAY_OPTIONS: {
   id: TimeOfDayId;
   label: string;
 }[] = [
-  { id: 'auto', label: 'Auto 5m' },
+  { id: 'auto', label: 'Auto 8m' },
   { id: 'morning', label: 'Morning' },
   { id: 'afternoon', label: 'Afternoon' },
   { id: 'golden_hour', label: 'Golden Hour' },

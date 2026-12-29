@@ -7,6 +7,7 @@ import {
   isLocalOrPreviewHost,
   isMobileAuthEnvironment,
   isPopupRelatedErrorMessage,
+  isSafariBrowser,
   isWithinRedirectLoopGuard,
   normalizeAuthErrorMessage,
   parsePendingRedirect,
@@ -15,6 +16,7 @@ import {
   resolveFirebaseAuthDomain,
   serializePendingRedirect,
   shouldAttemptGuestAccountLink,
+  shouldAttemptRedirectFallback,
   shouldFallbackToRedirect,
   shouldPreferRedirectForGoogle,
   shouldReportRedirectFailure,
@@ -73,7 +75,7 @@ test('guest linking only runs when anonymous guest has meaningful progress and d
   );
 });
 
-test('shouldPreferRedirectForGoogle uses redirect only on mobile outside embedded iframes', () => {
+test('shouldPreferRedirectForGoogle avoids cross-site redirects on mobile/Safari to prevent sign-in loops', () => {
   const iosSafari =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
   const androidChrome =
@@ -84,12 +86,82 @@ test('shouldPreferRedirectForGoogle uses redirect only on mobile outside embedde
   assert.equal(isMobileAuthEnvironment(iosSafari), true);
   assert.equal(isMobileAuthEnvironment(androidChrome), true);
   assert.equal(isMobileAuthEnvironment(desktopChrome), false);
+  assert.equal(isSafariBrowser(iosSafari), true);
+  assert.equal(isSafariBrowser(desktopChrome), false);
 
-  assert.equal(shouldPreferRedirectForGoogle({ userAgent: iosSafari, isEmbeddedIframe: false }), true);
-  assert.equal(shouldPreferRedirectForGoogle({ userAgent: androidChrome, isEmbeddedIframe: false }), true);
-  assert.equal(shouldPreferRedirectForGoogle({ userAgent: iosSafari, isEmbeddedIframe: true }), false);
-  assert.equal(shouldPreferRedirectForGoogle({ userAgent: desktopChrome, isEmbeddedIframe: false }), false);
-  assert.equal(shouldPreferRedirectForGoogle({ userAgent: desktopChrome, isEmbeddedIframe: true }), false);
+  // Cross-origin: always use popup (never loop via third-party redirect)
+  assert.equal(
+    shouldPreferRedirectForGoogle({
+      userAgent: iosSafari,
+      isEmbeddedIframe: false,
+      isFirstPartyAuthDomain: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldPreferRedirectForGoogle({
+      userAgent: androidChrome,
+      isEmbeddedIframe: false,
+      isFirstPartyAuthDomain: false,
+    }),
+    false
+  );
+
+  // First-party auth domain (e.g. Vercel /__/auth proxy): mobile may use redirect
+  assert.equal(
+    shouldPreferRedirectForGoogle({
+      userAgent: iosSafari,
+      isEmbeddedIframe: false,
+      isFirstPartyAuthDomain: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldPreferRedirectForGoogle({
+      userAgent: androidChrome,
+      isEmbeddedIframe: false,
+      isFirstPartyAuthDomain: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldPreferRedirectForGoogle({
+      userAgent: iosSafari,
+      isEmbeddedIframe: true,
+      isFirstPartyAuthDomain: true,
+    }),
+    false
+  );
+  assert.equal(
+    shouldPreferRedirectForGoogle({
+      userAgent: desktopChrome,
+      isEmbeddedIframe: false,
+      isFirstPartyAuthDomain: true,
+    }),
+    false
+  );
+
+  // Redirect fallback blocked on cross-origin Safari, allowed on first-party
+  assert.equal(
+    shouldAttemptRedirectFallback({
+      error: { code: 'auth/popup-blocked' },
+      isEmbeddedIframe: false,
+      isFirstPartyAuthDomain: false,
+      recentlyRedirected: false,
+      userAgent: iosSafari,
+    }),
+    false
+  );
+  assert.equal(
+    shouldAttemptRedirectFallback({
+      error: { code: 'auth/popup-blocked' },
+      isEmbeddedIframe: false,
+      isFirstPartyAuthDomain: true,
+      recentlyRedirected: false,
+      userAgent: iosSafari,
+    }),
+    true
+  );
 });
 
 test('shouldReportRedirectFailure never reports error when onAuthStateChanged restored a user', () => {

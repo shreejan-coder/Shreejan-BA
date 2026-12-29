@@ -52,14 +52,51 @@ export function isMobileAuthEnvironment(userAgent?: string | null): boolean {
   return /iphone|ipad|ipod|android|mobile|blackberry|iemobile|opera mini/.test(ua);
 }
 
+export function isSafariBrowser(userAgent?: string | null): boolean {
+  const ua = (
+    userAgent ??
+    (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  ).toLowerCase();
+  if (!ua) return false;
+  const isWebKitSafari =
+    ua.includes('safari') &&
+    !ua.includes('chrome') &&
+    !ua.includes('crios') &&
+    !ua.includes('fxios') &&
+    !ua.includes('edgios') &&
+    !ua.includes('android');
+  const isIosBrowser = /iphone|ipad|ipod/.test(ua);
+  return isWebKitSafari || isIosBrowser;
+}
+
 export function shouldPreferRedirectForGoogle(params: {
   userAgent?: string | null;
   isEmbeddedIframe: boolean;
+  isFirstPartyAuthDomain?: boolean;
 }): boolean {
-  // Never initiate full-page redirect inside a cross-origin embedded iframe (e.g. AI Studio preview)
+  // Never initiate full-page redirect inside a cross-origin embedded iframe
   if (params.isEmbeddedIframe) return false;
-  // On mobile Safari / iOS Chrome / Android browsers, prefer redirect for reliable Google sign-in
+  // On Safari / mobile browsers, cross-site signInWithRedirect drops the session due to
+  // third-party storage partitioning (ITP) and loops back to the Sign In screen.
+  // Only prefer redirect on mobile when the authDomain is first-party (e.g. /__/auth proxy on Vercel).
+  if (!params.isFirstPartyAuthDomain) return false;
   return isMobileAuthEnvironment(params.userAgent);
+}
+
+export function shouldAttemptRedirectFallback(params: {
+  error: unknown;
+  isEmbeddedIframe: boolean;
+  isFirstPartyAuthDomain: boolean;
+  recentlyRedirected: boolean;
+  userAgent?: string | null;
+}): boolean {
+  if (!shouldFallbackToRedirect(params.error)) return false;
+  if (params.isEmbeddedIframe || params.recentlyRedirected) return false;
+  // Avoid triggering a broken cross-site redirect loop on Safari / iOS browsers
+  if (!params.isFirstPartyAuthDomain && isSafariBrowser(params.userAgent)) {
+    return false;
+  }
+  return true;
 }
 
 export function shouldReportRedirectFailure(params: {

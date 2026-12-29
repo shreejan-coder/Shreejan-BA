@@ -41,6 +41,12 @@ export function computeColorGradeForScene(params: {
   isSnowWeather: boolean;
   isRainWeather: boolean;
   baseWarmth: number;
+  overrideBase?: {
+    saturation: number;
+    contrast: number;
+    shadowTint: [number, number, number];
+    highlightTint: [number, number, number];
+  };
 }): SceneColorGrade {
   const {
     phase,
@@ -50,6 +56,7 @@ export function computeColorGradeForScene(params: {
     isSnowWeather,
     isRainWeather,
     baseWarmth,
+    overrideBase,
   } = params;
 
   let saturation = 1.04;
@@ -62,7 +69,12 @@ export function computeColorGradeForScene(params: {
   let hiG = 0.008;
   let hiB = -0.006;
 
-  if (phase === 'golden_hour') {
+  if (overrideBase) {
+    saturation = overrideBase.saturation;
+    contrast = overrideBase.contrast;
+    [shR, shG, shB] = overrideBase.shadowTint;
+    [hiR, hiG, hiB] = overrideBase.highlightTint;
+  } else if (phase === 'golden_hour') {
     saturation = 1.08;
     contrast = 1.03;
     shR = 0.016;

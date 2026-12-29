@@ -2,7 +2,7 @@ import type { TimeOfDayId } from './types';
 
 export type FixedTimeOfDayId = Exclude<TimeOfDayId, 'auto'>;
 
-export const AUTO_CYCLE_DURATION_SEC = 300; // 5 minutes full day-to-night cycle
+export const AUTO_CYCLE_DURATION_SEC = 480; // 8 minutes full smooth day-to-night cycle (2m per phase)
 
 export interface TimeLightingPreset {
   sunDir: [number, number, number];
@@ -36,6 +36,14 @@ export interface TimeLightingPreset {
   skyMidColor: number;
   skyHorizonColor: number;
   gradeWarmth: number;
+  gradeSaturation: number;
+  gradeContrast: number;
+  gradeShadowTint: [number, number, number];
+  gradeHighlightTint: [number, number, number];
+  vignetteIntensity: number;
+  cloudOpacity: number;
+  nightWeight: number;
+  goldenWeight: number;
   bloomStrength: number;
 }
 
@@ -73,6 +81,14 @@ export const TIME_LIGHTING_PRESETS: Record<FixedTimeOfDayId, TimeLightingPreset>
     skyMidColor: 0x4ca4f2,
     skyHorizonColor: 0xc2e2fc,
     gradeWarmth: 0.025,
+    gradeSaturation: 1.04,
+    gradeContrast: 1.02,
+    gradeShadowTint: [0.002, 0.010, 0.024],
+    gradeHighlightTint: [0.024, 0.018, 0.004],
+    vignetteIntensity: 0.045,
+    cloudOpacity: 0.92,
+    nightWeight: 0.0,
+    goldenWeight: 0.0,
     bloomStrength: 0.0,
   },
   // Bright alpine daytime: vivid blue sky, crisp small white clouds, sunlit road & lush hillsides
@@ -108,6 +124,14 @@ export const TIME_LIGHTING_PRESETS: Record<FixedTimeOfDayId, TimeLightingPreset>
     skyMidColor: 0x4eacf2,
     skyHorizonColor: 0xc2e2fc,
     gradeWarmth: 0.022,
+    gradeSaturation: 1.04,
+    gradeContrast: 1.02,
+    gradeShadowTint: [0.002, 0.006, 0.010],
+    gradeHighlightTint: [0.018, 0.016, 0.002],
+    vignetteIntensity: 0.045,
+    cloudOpacity: 0.92,
+    nightWeight: 0.0,
+    goldenWeight: 0.0,
     bloomStrength: 0.0,
   },
   // Radiant golden-hour sunset: bright sunlit amber warmth, luminous sky, lifted shadows
@@ -143,6 +167,14 @@ export const TIME_LIGHTING_PRESETS: Record<FixedTimeOfDayId, TimeLightingPreset>
     skyMidColor: 0xd49678,
     skyHorizonColor: 0xffcf94,
     gradeWarmth: 0.052,
+    gradeSaturation: 1.08,
+    gradeContrast: 1.03,
+    gradeShadowTint: [0.016, 0.002, 0.022],
+    gradeHighlightTint: [0.044, 0.022, -0.016],
+    vignetteIntensity: 0.06,
+    cloudOpacity: 0.92,
+    nightWeight: 0.0,
+    goldenWeight: 1.0,
     bloomStrength: 0.0,
   },
   // Atmospheric moonlit Himalayan night: deep blue sky, soft moonlight, clear driving visibility
@@ -178,6 +210,14 @@ export const TIME_LIGHTING_PRESETS: Record<FixedTimeOfDayId, TimeLightingPreset>
     skyMidColor: 0x101b3b,
     skyHorizonColor: 0x252b4c,
     gradeWarmth: -0.02,
+    gradeSaturation: 0.98,
+    gradeContrast: 1.06,
+    gradeShadowTint: [-0.018, -0.004, 0.032],
+    gradeHighlightTint: [-0.004, 0.008, 0.024],
+    vignetteIntensity: 0.10,
+    cloudOpacity: 0.16,
+    nightWeight: 1.0,
+    goldenWeight: 0.0,
     bloomStrength: 0.0,
   },
 };
@@ -252,8 +292,8 @@ export function evaluateTimeLighting(
   const idxA = Math.floor(scaled) % PHASE_ORDER.length;
   const idxB = (idxA + 1) % PHASE_ORDER.length;
   const rawFrac = scaled - Math.floor(scaled);
-  // Smooth ease-in-out S-curve so each time of day settles gently before transitioning
-  const smoothFrac = rawFrac * rawFrac * (3 - 2 * rawFrac);
+  // C2-continuous smootherstep S-curve so every phase flows imperceptibly into the next with zero sudden shifts
+  const smoothFrac = rawFrac * rawFrac * rawFrac * (rawFrac * (rawFrac * 6 - 15) + 10);
 
   const idA = PHASE_ORDER[idxA];
   const idB = PHASE_ORDER[idxB];
@@ -261,12 +301,12 @@ export function evaluateTimeLighting(
   const b = TIME_LIGHTING_PRESETS[idB];
   const nearestId = rawFrac < 0.5 ? idA : idB;
 
-  // Keep street lights and car headlights off throughout daytime and turn them on only as night arrives
+  // Smoothly fade street lights and car headlights in as dusk deepens and out as dawn breaks
   let nightLightFactor = 0;
   if (idB === 'night') {
-    nightLightFactor = smoothFrac > 0.45 ? (smoothFrac - 0.45) / 0.55 : 0;
+    nightLightFactor = smoothstep01((smoothFrac - 0.35) / 0.65);
   } else if (idA === 'night') {
-    nightLightFactor = smoothFrac < 0.35 ? 1 - smoothFrac / 0.35 : 0;
+    nightLightFactor = smoothstep01(1 - smoothFrac / 0.55);
   }
 
   return {
@@ -305,6 +345,14 @@ export function evaluateTimeLighting(
     skyMidColor: lerpHexColor(a.skyMidColor, b.skyMidColor, smoothFrac),
     skyHorizonColor: lerpHexColor(a.skyHorizonColor, b.skyHorizonColor, smoothFrac),
     gradeWarmth: lerpNumber(a.gradeWarmth, b.gradeWarmth, smoothFrac),
+    gradeSaturation: lerpNumber(a.gradeSaturation, b.gradeSaturation, smoothFrac),
+    gradeContrast: lerpNumber(a.gradeContrast, b.gradeContrast, smoothFrac),
+    gradeShadowTint: lerpVec3Tuple(a.gradeShadowTint, b.gradeShadowTint, smoothFrac),
+    gradeHighlightTint: lerpVec3Tuple(a.gradeHighlightTint, b.gradeHighlightTint, smoothFrac),
+    vignetteIntensity: lerpNumber(a.vignetteIntensity, b.vignetteIntensity, smoothFrac),
+    cloudOpacity: lerpNumber(a.cloudOpacity, b.cloudOpacity, smoothFrac),
+    nightWeight: lerpNumber(a.nightWeight, b.nightWeight, smoothFrac),
+    goldenWeight: lerpNumber(a.goldenWeight, b.goldenWeight, smoothFrac),
     bloomStrength: lerpNumber(a.bloomStrength, b.bloomStrength, smoothFrac),
     activePhaseId: nearestId,
     activePhaseLabel: PHASE_LABELS[nearestId],
@@ -312,7 +360,7 @@ export function evaluateTimeLighting(
   };
 }
 
-export const MANUAL_TIME_TRANSITION_SEC = 3.8;
+export const MANUAL_TIME_TRANSITION_SEC = 6.0;
 
 export function smoothstep01(t: number): number {
   const c = Math.max(0, Math.min(1, Number.isFinite(t) ? t : 1));
@@ -368,6 +416,14 @@ export function interpolateTimeLighting(
     skyMidColor: lerpHexColor(from.skyMidColor, to.skyMidColor, t),
     skyHorizonColor: lerpHexColor(from.skyHorizonColor, to.skyHorizonColor, t),
     gradeWarmth: lerpNumber(from.gradeWarmth, to.gradeWarmth, t),
+    gradeSaturation: lerpNumber(from.gradeSaturation, to.gradeSaturation, t),
+    gradeContrast: lerpNumber(from.gradeContrast, to.gradeContrast, t),
+    gradeShadowTint: lerpVec3Tuple(from.gradeShadowTint, to.gradeShadowTint, t),
+    gradeHighlightTint: lerpVec3Tuple(from.gradeHighlightTint, to.gradeHighlightTint, t),
+    vignetteIntensity: lerpNumber(from.vignetteIntensity, to.vignetteIntensity, t),
+    cloudOpacity: lerpNumber(from.cloudOpacity, to.cloudOpacity, t),
+    nightWeight: lerpNumber(from.nightWeight, to.nightWeight, t),
+    goldenWeight: lerpNumber(from.goldenWeight, to.goldenWeight, t),
     bloomStrength: lerpNumber(from.bloomStrength, to.bloomStrength, t),
     activePhaseId: t < 0.5 ? from.activePhaseId : to.activePhaseId,
     activePhaseLabel: t < 0.5 ? from.activePhaseLabel : to.activePhaseLabel,

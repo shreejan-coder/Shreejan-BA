@@ -37,14 +37,14 @@ test('Night preset illuminates moon, stars, street lights, and headlights', () =
   assert.equal(night.sunOpacity, 0);
 });
 
-test('Auto time mode cycles smoothly through all 4 phases over exactly 5 minutes (300 seconds)', () => {
-  assert.equal(AUTO_CYCLE_DURATION_SEC, 300);
+test('Auto time mode cycles smoothly through all 4 phases over 8 minutes (480 seconds) with zero snaps', () => {
+  assert.equal(AUTO_CYCLE_DURATION_SEC, 480);
 
   const p0 = evaluateTimeLighting('auto', 0);
-  const p1 = evaluateTimeLighting('auto', 75);
-  const p2 = evaluateTimeLighting('auto', 150);
-  const p3 = evaluateTimeLighting('auto', 225);
-  const pWrap = evaluateTimeLighting('auto', 300);
+  const p1 = evaluateTimeLighting('auto', 120);
+  const p2 = evaluateTimeLighting('auto', 240);
+  const p3 = evaluateTimeLighting('auto', 360);
+  const pWrap = evaluateTimeLighting('auto', 480);
 
   assert.equal(p0.activePhaseId, 'morning');
   assert.equal(p1.activePhaseId, 'afternoon');
@@ -52,7 +52,21 @@ test('Auto time mode cycles smoothly through all 4 phases over exactly 5 minutes
   assert.equal(p3.activePhaseId, 'night');
   assert.equal(pWrap.activePhaseId, 'morning');
   assert.equal(pWrap.skyBg, p0.skyBg);
-  assert.equal(getAutoPhaseStartSeconds('night'), 225);
+  assert.equal(getAutoPhaseStartSeconds('night'), 360);
+
+  // Verify continuous transitions across every midpoint (no sudden jump in grading, clouds, or lights)
+  for (const boundary of [60, 180, 300, 420]) {
+    const before = evaluateTimeLighting('auto', boundary - 0.1);
+    const after = evaluateTimeLighting('auto', boundary + 0.1);
+    assert.ok(Math.abs(after.gradeSaturation - before.gradeSaturation) < 0.01);
+    assert.ok(Math.abs(after.gradeContrast - before.gradeContrast) < 0.01);
+    assert.ok(Math.abs(after.vignetteIntensity - before.vignetteIntensity) < 0.01);
+    assert.ok(Math.abs(after.cloudOpacity - before.cloudOpacity) < 0.02);
+    assert.ok(Math.abs(after.nightWeight - before.nightWeight) < 0.02);
+    assert.ok(Math.abs(after.goldenWeight - before.goldenWeight) < 0.02);
+    assert.ok(Math.abs(after.streetLightLevel - before.streetLightLevel) < 0.02);
+    assert.ok(Math.abs(after.headlightLevel - before.headlightLevel) < 0.02);
+  }
 });
 
 test('interpolateTimeLighting blends smoothly and preserves exact preset endpoints', () => {

@@ -3,12 +3,18 @@ import test from 'node:test';
 import {
   clampGraphicsSettings,
   computeEffectiveExposure,
+  DESKTOP_DEFAULT_BRIGHTNESS,
   getEnvIntensityMultiplier,
   getPresetSettings,
   getTargetFrameIntervalMs,
   getWeatherParticleLimit,
   GRAPHICS_PRESET_CONFIGS,
+  GRAPHICS_STORAGE_KEY,
+  loadGraphicsSettings,
+  MOBILE_BRIGHTNESS_MIGRATION_KEY,
+  MOBILE_DEFAULT_BRIGHTNESS,
   stepAdaptiveScale,
+  type HardwareCapabilityReport,
 } from './graphicsSettings';
 
 test('graphics presets span low to ultra with monotonic quality scaling', () => {
@@ -103,4 +109,55 @@ test('helper multipliers handle edge cases cleanly', () => {
   assert.ok(getWeatherParticleLimit('high', true) > getWeatherParticleLimit('low', true));
   assert.equal(getTargetFrameIntervalMs('unlimited', false), 0);
   assert.ok(getTargetFrameIntervalMs('unlimited', true) >= 33);
+});
+
+test('default brightness is 150% on mobile only and stays 100% on desktop', () => {
+  const mobileHw: HardwareCapabilityReport = {
+    isWebGL2: true,
+    isSoftwareGl: false,
+    maxTextureSize: 4096,
+    deviceMemoryGb: 6,
+    hardwareConcurrency: 8,
+    isMobileViewport: true,
+    devicePixelRatio: 2,
+    gpuRenderer: 'Apple GPU',
+    recommendedPreset: 'medium',
+  };
+  const desktopHw: HardwareCapabilityReport = {
+    ...mobileHw,
+    isMobileViewport: false,
+    recommendedPreset: 'high',
+  };
+
+  assert.equal(MOBILE_DEFAULT_BRIGHTNESS, 1.5);
+  assert.equal(DESKTOP_DEFAULT_BRIGHTNESS, 1.0);
+  assert.equal(getPresetSettings('auto', mobileHw).brightness, 1.5);
+  assert.equal(getPresetSettings('auto', desktopHw).brightness, 1.0);
+
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const store = new Map<string, string>();
+  try {
+    (globalThis as { window?: unknown }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      },
+    };
+
+    // Existing mobile save at old 1.0 default migrates once to 1.5
+    store.set(GRAPHICS_STORAGE_KEY, JSON.stringify({ preset: 'medium', brightness: 1.0 }));
+    assert.equal(loadGraphicsSettings(mobileHw).brightness, 1.5);
+    assert.equal(store.get(MOBILE_BRIGHTNESS_MIGRATION_KEY), '1');
+
+    // Subsequent manual adjustment on mobile is preserved
+    store.set(GRAPHICS_STORAGE_KEY, JSON.stringify({ preset: 'medium', brightness: 1.0 }));
+    assert.equal(loadGraphicsSettings(mobileHw).brightness, 1.0);
+
+    // Desktop remains 1.0
+    store.clear();
+    assert.equal(loadGraphicsSettings(desktopHw).brightness, 1.0);
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWindow;
+  }
 });

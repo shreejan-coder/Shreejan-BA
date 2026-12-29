@@ -118,6 +118,7 @@ import {
   getAutoPhaseStartSeconds,
   interpolateTimeLighting,
   MANUAL_TIME_TRANSITION_SEC,
+  smoothstep01,
   type EvaluatedTimeLighting,
   type FixedTimeOfDayId,
 } from './timeCycle';
@@ -1707,6 +1708,12 @@ export class RallyEngine {
       isSnowWeather: weather === 'snow',
       isRainWeather: weather === 'rain',
       baseWarmth: l.gradeWarmth,
+      overrideBase: {
+        saturation: l.gradeSaturation,
+        contrast: l.gradeContrast,
+        shadowTint: l.gradeShadowTint,
+        highlightTint: l.gradeHighlightTint,
+      },
     });
 
     // Subtle HDR-only selective bloom strictly on Ultra & Cinematic presets (no Bloom UI toggle)
@@ -1729,12 +1736,7 @@ export class RallyEngine {
       warmth: grade.warmth,
       shadowTint: grade.shadowTint,
       highlightTint: grade.highlightTint,
-      vignetteIntensity:
-        l.activePhaseId === 'night'
-          ? 0.10
-          : l.activePhaseId === 'golden_hour'
-            ? 0.06
-            : 0.045,
+      vignetteIntensity: l.vignetteIntensity,
       motionBlurStrength,
       selectiveBloomStrength,
     };
@@ -1947,9 +1949,7 @@ export class RallyEngine {
               : preset.sunRays,
       cloudOpacity:
         weather === 'clear'
-          ? preset.activePhaseId === 'night'
-            ? 0.16
-            : 0.92
+          ? preset.cloudOpacity
           : 0.80,
       cloudQuality:
         this.isSoftwareGl || this.graphicsSettings.preset === 'low'
@@ -3793,7 +3793,21 @@ export class RallyEngine {
       this.updateWorkshopShowcaseCamera(dt);
     } else {
       this.audio.silence();
-      if (!this.isSoftwareGl) {
+      if (this.timeTransitionFrom) {
+        const lighting = this.getLighting();
+        this.updateRegionalAtmosphere(lighting);
+        this.updateSunFollow(lighting);
+        this.updateDynamicStreetAndHeadlights(this.car, lighting);
+        this.world?.updateAnimatedProps(
+          now * 0.001,
+          this.car.x,
+          this.car.z,
+          this.getSkyAnimationOptions(lighting)
+        );
+        if (!this.isSoftwareGl) {
+          this.renderSceneFrame(lighting);
+        }
+      } else if (!this.isSoftwareGl) {
         this.renderSceneFrame();
       }
       this.scheduleNextTick();
@@ -4128,7 +4142,7 @@ export class RallyEngine {
           p.z + fwdZ * 1.55
         );
         this.headlightConeMesh.rotation.y = p.yaw;
-        const darknessBoost = preset.headlightLevel > 0.2 ? 0.56 : 0.24;
+        const darknessBoost = 0.24 + smoothstep01(preset.headlightLevel) * 0.32;
         this.headlightConeMat.opacity = headLvl * darknessBoost;
       }
     } else {

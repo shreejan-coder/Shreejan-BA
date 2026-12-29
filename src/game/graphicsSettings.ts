@@ -329,16 +329,27 @@ export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): Hardw
   };
 }
 
+export const DESKTOP_DEFAULT_BRIGHTNESS = 1.0;
+export const MOBILE_DEFAULT_BRIGHTNESS = 1.5;
+
 export function getPresetSettings(preset: Exclude<GraphicsPresetId, 'custom'>, report?: HardwareCapabilityReport): GraphicsSettings {
+  const hw = report ?? (preset === 'auto' ? probeHardwareCapabilities() : undefined);
+  const mobileBrightness = hw?.isMobileViewport
+    ? MOBILE_DEFAULT_BRIGHTNESS
+    : DESKTOP_DEFAULT_BRIGHTNESS;
   if (preset === 'auto') {
-    const hw = report ?? probeHardwareCapabilities();
+    const resolvedHw = hw ?? probeHardwareCapabilities();
     return {
-      ...GRAPHICS_PRESET_CONFIGS[hw.recommendedPreset],
+      ...GRAPHICS_PRESET_CONFIGS[resolvedHw.recommendedPreset],
       preset: 'auto',
+      brightness: mobileBrightness,
       autoOptimize: true,
     };
   }
-  return { ...GRAPHICS_PRESET_CONFIGS[preset] };
+  return {
+    ...GRAPHICS_PRESET_CONFIGS[preset],
+    ...(report?.isMobileViewport ? { brightness: MOBILE_DEFAULT_BRIGHTNESS } : {}),
+  };
 }
 
 export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: GraphicsSettings): GraphicsSettings {
@@ -439,6 +450,7 @@ export function clampGraphicsSettings(raw: Partial<GraphicsSettings>, fallback: 
 }
 
 export const GRAPHICS_STORAGE_KEY = 'danda_rally_graphics_v1';
+export const MOBILE_BRIGHTNESS_MIGRATION_KEY = 'danda_rally_mobile_b150_v1';
 
 export function loadGraphicsSettings(report?: HardwareCapabilityReport): GraphicsSettings {
   const hw = report ?? probeHardwareCapabilities();
@@ -446,7 +458,12 @@ export function loadGraphicsSettings(report?: HardwareCapabilityReport): Graphic
   if (typeof window === 'undefined') return defaultPreset;
   try {
     const raw = window.localStorage.getItem(GRAPHICS_STORAGE_KEY);
-    if (!raw) return defaultPreset;
+    if (!raw) {
+      if (hw.isMobileViewport) {
+        window.localStorage.setItem(MOBILE_BRIGHTNESS_MIGRATION_KEY, '1');
+      }
+      return defaultPreset;
+    }
     const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
     const rawPreset = String(parsed.preset ?? '');
     const migrated = rawPreset === 'ultra_low' ? 'low' : rawPreset;
@@ -456,9 +473,21 @@ export function loadGraphicsSettings(report?: HardwareCapabilityReport): Graphic
       migrated === 'high' ||
       migrated === 'ultra' ||
       migrated === 'cinematic'
-        ? getPresetSettings(migrated)
+        ? getPresetSettings(migrated, hw)
         : defaultPreset;
-    return clampGraphicsSettings(parsed, baseFallback);
+    const clamped = clampGraphicsSettings(parsed, baseFallback);
+    if (
+      hw.isMobileViewport &&
+      !window.localStorage.getItem(MOBILE_BRIGHTNESS_MIGRATION_KEY)
+    ) {
+      window.localStorage.setItem(MOBILE_BRIGHTNESS_MIGRATION_KEY, '1');
+      if (Math.abs(clamped.brightness - DESKTOP_DEFAULT_BRIGHTNESS) < 0.001) {
+        const updated = { ...clamped, brightness: MOBILE_DEFAULT_BRIGHTNESS };
+        saveGraphicsSettings(updated);
+        return updated;
+      }
+    }
+    return clamped;
   } catch {
     return defaultPreset;
   }

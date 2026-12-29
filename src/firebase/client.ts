@@ -12,6 +12,7 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  indexedDBLocalPersistence,
   linkWithCredential,
   linkWithPopup,
   linkWithRedirect,
@@ -38,7 +39,7 @@ import {
   parsePendingRedirect,
   resolveFirebaseAuthDomain,
   serializePendingRedirect,
-  shouldFallbackToRedirect,
+  shouldAttemptRedirectFallback,
   shouldPreferRedirectForGoogle,
 } from './authFlow';
 import { getDatabase, onValue, ref, type Database } from 'firebase/database';
@@ -190,10 +191,14 @@ function ensureInitialized(): void {
     cachedApp = initializeApp(cachedConfig);
     cachedAuth = getAuth(cachedApp);
     if (typeof window !== 'undefined') {
+      // Prefer IndexedDB persistence (survives Safari ITP 7-day localStorage purges),
+      // falling back cleanly to browserLocalPersistence if IndexedDB is blocked.
       authPersistencePromise = setPersistence(
         cachedAuth,
-        browserLocalPersistence
-      ).catch(() => {});
+        indexedDBLocalPersistence
+      )
+        .catch(() => setPersistence(cachedAuth!, browserLocalPersistence))
+        .catch(() => {});
     } else {
       authPersistencePromise = Promise.resolve();
     }
@@ -233,6 +238,13 @@ export async function ensureAuthPersistence(): Promise<void> {
 export function getFirebaseAuthDomain(): string | null {
   ensureInitialized();
   return cachedConfig?.authDomain ?? null;
+}
+
+export function isFirstPartyFirebaseAuthDomain(): boolean {
+  ensureInitialized();
+  const hostname = getCurrentAppHostname()?.toLowerCase() ?? '';
+  const authDomain = cachedConfig?.authDomain?.toLowerCase() ?? '';
+  return Boolean(hostname && authDomain && hostname === authDomain);
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {
@@ -544,9 +556,13 @@ export function startGoogleSignIn(options?: {
   const provider = createGoogleAuthProvider();
   const hostname = getCurrentAppHostname() ?? '';
   const embedded = isEmbeddedInIframe();
+  const isFirstPartyAuthDomain = isFirstPartyFirebaseAuthDomain();
   const shouldUseRedirect =
     options?.preferRedirect ??
-    shouldPreferRedirectForGoogle({ isEmbeddedIframe: embedded });
+    shouldPreferRedirectForGoogle({
+      isEmbeddedIframe: embedded,
+      isFirstPartyAuthDomain,
+    });
   const anonUser =
     options?.linkExistingGuest && auth.currentUser?.isAnonymous
       ? auth.currentUser
@@ -642,38 +658,51 @@ export function startGoogleSignIn(options?: {
         }
       }
 
-      if (shouldFallbackToRedirect(err)) {
-        const pending = parsePendingRedirect(readPendingRedirectRaw(), Date.now());
-        const recentlyRedirected = isWithinRedirectLoopGuard(
-          pending,
-          hostname,
-          Date.now()
-        );
+      const pending = parsePendingRedirect(readPendingRedirectRaw(), Date.now());
+      const recentlyRedirected = isWithinRedirectLoopGuard(
+        pending,
+        hostname,
+        Date.now()
+      );
 
-        if (!recentlyRedirected && !embedded) {
-          try {
-            writePendingRedirect();
-            if (anonUser) {
-              await linkWithRedirect(anonUser, provider, browserPopupRedirectResolver);
-            } else {
-              await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
-            }
-            return { status: 'redirecting' };
-          } catch (redirectErr) {
-            clearPendingRedirect();
-            return {
-              status: 'popup_blocked',
-              message: normalizeAuthError(redirectErr),
-              error: redirectErr,
-            };
+      if (
+        shouldAttemptRedirectFallback({
+          error: err,
+          isEmbeddedIframe: embedded,
+          isFirstPartyAuthDomain,
+          recentlyRedirected,
+        })
+      ) {
+        try {
+          writePendingRedirect();
+          if (anonUser) {
+            await linkWithRedirect(anonUser, provider, browserPopupRedirectResolver);
+          } else {
+            await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
           }
+          return { status: 'redirecting' };
+        } catch (redirectErr) {
+          clearPendingRedirect();
+          return {
+            status: 'popup_blocked',
+            message: normalizeAuthError(redirectErr),
+            error: redirectErr,
+          };
         }
+      }
 
+      const code = extractAuthErrorCode(err);
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment'
+      ) {
         const msg = embedded
           ? 'This embedded preview restricted the Google sign-in popup. Open the game in a normal browser tab to sign in with Google.'
-          : recentlyRedirected
-            ? 'Your browser blocked the Google sign-in popup. Allow popups for this site or open the game in a normal browser tab and try again.'
-            : normalizeAuthError(err);
+          : !isFirstPartyAuthDomain
+            ? 'Your browser blocked the Google sign-in popup. Allow popups for this site in your browser settings and tap "Continue with Google" again.'
+            : recentlyRedirected
+              ? 'Your browser blocked the Google sign-in popup. Allow popups for this site or open the game in a normal browser tab and try again.'
+              : normalizeAuthError(err);
         return {
           status: 'popup_blocked',
           message: msg,
