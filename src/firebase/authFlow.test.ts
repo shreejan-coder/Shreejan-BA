@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   extractAuthErrorCode,
+  isCredentialAlreadyInUseError,
   isIframeBlockedAuthMessage,
   isLocalOrPreviewHost,
   isMobileAuthEnvironment,
@@ -13,6 +14,7 @@ import {
   REDIRECT_STALE_MS,
   resolveFirebaseAuthDomain,
   serializePendingRedirect,
+  shouldAttemptGuestAccountLink,
   shouldFallbackToRedirect,
   shouldPreferRedirectForGoogle,
   shouldReportRedirectFailure,
@@ -36,6 +38,39 @@ test('shouldFallbackToRedirect triggers only for popup-blocked or unsupported po
   assert.equal(shouldFallbackToRedirect({ code: 'auth/popup-closed-by-user' }), false);
   assert.equal(shouldFallbackToRedirect({ code: 'auth/cancelled-popup-request' }), false);
   assert.equal(shouldFallbackToRedirect({ code: 'auth/unauthorized-domain' }), false);
+});
+
+test('guest linking only runs when anonymous guest has meaningful progress and detects credential-already-in-use', () => {
+  assert.equal(
+    isCredentialAlreadyInUseError({ code: 'auth/credential-already-in-use' }),
+    true
+  );
+  assert.equal(isCredentialAlreadyInUseError({ code: 'auth/popup-blocked' }), false);
+
+  assert.equal(
+    shouldAttemptGuestAccountLink({
+      isAnonymous: true,
+      isLinkingGuest: true,
+      hasMeaningfulGuestProgress: true,
+    }),
+    true
+  );
+  assert.equal(
+    shouldAttemptGuestAccountLink({
+      isAnonymous: true,
+      isLinkingGuest: true,
+      hasMeaningfulGuestProgress: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldAttemptGuestAccountLink({
+      isAnonymous: false,
+      isLinkingGuest: true,
+      hasMeaningfulGuestProgress: true,
+    }),
+    false
+  );
 });
 
 test('shouldPreferRedirectForGoogle uses redirect only on mobile outside embedded iframes', () => {

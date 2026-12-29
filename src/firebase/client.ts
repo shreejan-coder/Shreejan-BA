@@ -19,6 +19,7 @@ import {
   sendPasswordResetEmail,
   setPersistence,
   signInAnonymously,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -30,6 +31,7 @@ import {
 import {
   AUTH_REDIRECT_PENDING_KEY,
   extractAuthErrorCode,
+  isCredentialAlreadyInUseError,
   isEmbeddedInIframe,
   isWithinRedirectLoopGuard,
   normalizeAuthErrorMessage,
@@ -427,10 +429,25 @@ export interface RedirectResultOutcome {
 
 let cachedRedirectOutcomePromise: Promise<RedirectResultOutcome> | null = null;
 
+async function trySignInWithExistingGoogleCredential(
+  auth: Auth,
+  error: unknown
+): Promise<User | null> {
+  if (!isCredentialAlreadyInUseError(error)) return null;
+  const credential = GoogleAuthProvider.credentialFromError(
+    error as Parameters<typeof GoogleAuthProvider.credentialFromError>[0]
+  );
+  if (!credential) return null;
+  const signedIn = await signInWithCredential(auth, credential);
+  return signedIn.user;
+}
+
 /**
  * Resolves a pending Google redirect sign-in exactly once per page load
  * so React StrictMode double-mounts never trigger duplicate redirect reads.
  * Waits for browserLocalPersistence to finish initializing before reading.
+ * If a guest account link hits an already-registered Google account, signs
+ * directly into that existing Google account using the returned credential.
  */
 export function consumeGoogleRedirectResult(): Promise<RedirectResultOutcome> {
   if (cachedRedirectOutcomePromise) return cachedRedirectOutcomePromise;
@@ -458,6 +475,29 @@ export function consumeGoogleRedirectResult(): Promise<RedirectResultOutcome> {
         error: null,
       };
     } catch (err) {
+      if (isCredentialAlreadyInUseError(err)) {
+        try {
+          const existingUser = await trySignInWithExistingGoogleCredential(
+            auth,
+            err
+          );
+          if (existingUser) {
+            clearPendingRedirect();
+            return {
+              user: existingUser,
+              hadPendingRedirect,
+              error: null,
+            };
+          }
+        } catch (signInErr) {
+          clearPendingRedirect();
+          return {
+            user: null,
+            hadPendingRedirect,
+            error: signInErr,
+          };
+        }
+      }
       clearPendingRedirect();
       return {
         user: null,
@@ -521,13 +561,23 @@ export function startGoogleSignIn(options?: {
       () => ({ status: 'redirecting' as const }),
       (err: unknown) => {
         clearPendingRedirect();
-        const code = extractAuthErrorCode(err);
-        if (code === 'auth/credential-already-in-use') {
-          return {
-            status: 'already_in_use' as const,
-            message: normalizeAuthError(err),
-            error: err,
-          };
+        if (isCredentialAlreadyInUseError(err)) {
+          return trySignInWithExistingGoogleCredential(auth, err)
+            .then((existingUser) => {
+              if (existingUser) {
+                return { status: 'signed_in' as const, user: existingUser };
+              }
+              return {
+                status: 'already_in_use' as const,
+                message: normalizeAuthError(err),
+                error: err,
+              };
+            })
+            .catch((signInErr: unknown) => ({
+              status: 'error' as const,
+              message: normalizeAuthError(signInErr),
+              error: signInErr,
+            }));
         }
         return {
           status: 'error' as const,
@@ -549,13 +599,47 @@ export function startGoogleSignIn(options?: {
       return { status: 'signed_in' as const, user: cred.user };
     },
     async (err: unknown): Promise<GoogleSignInOutcome> => {
-      const code = extractAuthErrorCode(err);
-      if (code === 'auth/credential-already-in-use') {
-        return {
-          status: 'already_in_use',
-          message: normalizeAuthError(err),
-          error: err,
-        };
+      if (isCredentialAlreadyInUseError(err)) {
+        try {
+          const existingUser = await trySignInWithExistingGoogleCredential(
+            auth,
+            err
+          );
+          if (existingUser) {
+            clearPendingRedirect();
+            return { status: 'signed_in', user: existingUser };
+          }
+        } catch (signInErr) {
+          return {
+            status: 'error',
+            message: normalizeAuthError(signInErr),
+            error: signInErr,
+          };
+        }
+        // Fallback when SDK error did not include the OAuth credential directly
+        try {
+          const directCred = await signInWithPopup(
+            auth,
+            provider,
+            browserPopupRedirectResolver
+          );
+          clearPendingRedirect();
+          return { status: 'signed_in', user: directCred.user };
+        } catch (fallbackErr) {
+          const fallbackCode = extractAuthErrorCode(fallbackErr);
+          if (fallbackCode === 'auth/popup-closed-by-user') {
+            return {
+              status: 'error',
+              message: normalizeAuthError(fallbackErr),
+              error: fallbackErr,
+            };
+          }
+          return {
+            status: 'already_in_use',
+            message: normalizeAuthError(err),
+            error: err,
+          };
+        }
       }
 
       if (shouldFallbackToRedirect(err)) {

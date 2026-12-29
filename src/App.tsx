@@ -26,7 +26,10 @@ import {
   type FirebaseAvailability,
   type RedirectResultOutcome,
 } from './firebase/client';
-import { shouldReportRedirectFailure } from './firebase/authFlow';
+import {
+  shouldAttemptGuestAccountLink,
+  shouldReportRedirectFailure,
+} from './firebase/authFlow';
 import {
   applyStageCompletion,
   createDefaultCareerState,
@@ -1907,9 +1910,13 @@ export default function App() {
     if (authInFlightRef.current) return;
 
     const currentFbUser = getFirebaseAuth()?.currentUser ?? null;
-    const linkExistingGuest = Boolean(
-      currentFbUser?.isAnonymous && linkingGuestOpen
-    );
+    const linkExistingGuest = shouldAttemptGuestAccountLink({
+      isAnonymous: Boolean(currentFbUser?.isAnonymous),
+      isLinkingGuest: linkingGuestOpen,
+      hasMeaningfulGuestProgress: hasMeaningfulGuestProgress(
+        loadGuestCareerLocal()
+      ),
+    });
 
     // Trigger signInWithPopup / signInWithRedirect synchronously BEFORE any state
     // updates or async work so browsers keep the transient user gesture active.
@@ -3600,7 +3607,11 @@ export default function App() {
             firebaseConfigured={firebaseAvailability.configured}
             authError={authError}
             authLoading={authLoading}
-            isLinkingGuest={linkingGuestOpen && guestSessionActive}
+            isLinkingGuest={
+              linkingGuestOpen &&
+              guestSessionActive &&
+              hasMeaningfulGuestProgress(career)
+            }
             onGoogleSignIn={() => handleSignIn()}
             onCancelLink={() => {
               setLinkingGuestOpen(false);

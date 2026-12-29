@@ -27,6 +27,22 @@ export function shouldFallbackToRedirect(error: unknown): boolean {
   );
 }
 
+export function isCredentialAlreadyInUseError(error: unknown): boolean {
+  return extractAuthErrorCode(error) === 'auth/credential-already-in-use';
+}
+
+export function shouldAttemptGuestAccountLink(params: {
+  isAnonymous: boolean;
+  isLinkingGuest: boolean;
+  hasMeaningfulGuestProgress: boolean;
+}): boolean {
+  return (
+    params.isAnonymous &&
+    params.isLinkingGuest &&
+    params.hasMeaningfulGuestProgress
+  );
+}
+
 export function isMobileAuthEnvironment(userAgent?: string | null): boolean {
   const ua = (
     userAgent ??
@@ -199,7 +215,7 @@ export function normalizeAuthErrorMessage(
     case 'auth/account-exists-with-different-credential':
       return 'An account already exists with this email using a different sign-in method. Sign in with that method instead.';
     case 'auth/credential-already-in-use':
-      return 'This Google or email account is already registered. Sign out of guest mode and sign in directly to access that account.';
+      return 'This account is already registered. Switch to Sign In to access it directly.';
     case 'auth/provider-already-linked':
       return 'This sign-in method is already connected to your account.';
     case 'auth/redirect-cancelled-by-user':

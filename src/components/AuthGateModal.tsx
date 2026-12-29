@@ -192,7 +192,7 @@ export function AuthGateModal({
           </div>
           <p className="mt-1 text-xs sm:text-sm text-zinc-400">
             {isLinkingGuest
-              ? 'Connect an account to keep your guest coins, cars, and progress safe across devices.'
+              ? 'Sign in to an existing account or create a new one to save your guest progress across devices.'
               : mode === 'login'
                 ? 'Sign in to sync your garage, coins, and championship progress.'
                 : mode === 'signup'
