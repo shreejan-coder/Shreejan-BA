@@ -52,6 +52,157 @@
           }
         }
       }
+    },
+    "players": {
+      ".read": false,
+      ".write": false,
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid && newData.exists()",
+        ".validate": "newData.hasChildren(['profile', 'economy', 'garage', 'progress', 'settings', 'metadata'])",
+        "profile": {
+          ".validate": "newData.hasChildren(['displayName', 'createdAt', 'lastLogin'])",
+          "displayName": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+          },
+          "email": {
+            ".validate": "!newData.exists() || (newData.isString() && newData.val().length <= 160)"
+          },
+          "photoUrl": {
+            ".validate": "!newData.exists() || (newData.isString() && newData.val().length <= 512)"
+          },
+          "createdAt": {
+            ".validate": "newData.isNumber() && (!data.exists() || newData.val() === data.val())"
+          },
+          "lastLogin": {
+            ".validate": "newData.isNumber()"
+          }
+        },
+        "economy": {
+          ".validate": "newData.hasChildren(['coins', 'totalCoinsEarned'])",
+          "coins": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000000 && newData.val() % 1 === 0"
+          },
+          "totalCoinsEarned": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000000 && newData.val() % 1 === 0"
+          }
+        },
+        "garage": {
+          ".validate": "newData.hasChildren(['ownedCars', 'selectedCar', 'selectedColor', 'selectedCarModel']) && newData.child('ownedCars/car_1').val() === true && newData.child('ownedCars/' + newData.child('selectedCar').val()).val() === true",
+          "ownedCars": {
+            "$carId": {
+              ".validate": "$carId.matches(/^car_[1-7]$/) && newData.val() === true"
+            }
+          },
+          "selectedCar": {
+            ".validate": "newData.isString() && newData.val().matches(/^car_[1-7]$/)"
+          },
+          "selectedColor": {
+            ".validate": "newData.isString() && newData.val().matches(/^(crimson|blue|saffron|emerald|glacier|graphite)$/)"
+          },
+          "selectedCarModel": {
+            ".validate": "newData.isString() && newData.val().matches(/^(hatchback|ae86|hakosuka|evo_rally|muscle_blower|gt_widebody)$/)"
+          },
+          "upgrades": {
+            "unlocked": {
+              "$upgradeId": {
+                ".validate": "$upgradeId.matches(/^(gravel_tires|shorter_gearing)$/) && newData.val() === true"
+              }
+            },
+            "selected": {
+              ".validate": "!newData.exists() || (newData.isString() && newData.val().matches(/^(gravel_tires|shorter_gearing)$/))"
+            }
+          }
+        },
+        "progress": {
+          ".validate": "newData.hasChildren(['unlockedMaps', 'selectedMap', 'currentDifficulty', 'totalWins', 'totalRaces', 'firstRunCompleted']) && newData.child('unlockedMaps/ridge_road').val() === true && newData.child('unlockedMaps/' + newData.child('selectedMap').val()).val() === true",
+          "unlockedMaps": {
+            "$mapId": {
+              ".validate": "$mapId.matches(/^(ridge_road|after_the_rain|wind_valley)$/) && newData.val() === true"
+            }
+          },
+          "completedMaps": {
+            "$mapId": {
+              ".validate": "$mapId.matches(/^(ridge_road|after_the_rain|wind_valley)$/) && newData.val() === true"
+            }
+          },
+          "wonMaps": {
+            "$mapId": {
+              ".validate": "$mapId.matches(/^(ridge_road|after_the_rain|wind_valley)$/) && newData.val() === true"
+            }
+          },
+          "selectedMap": {
+            ".validate": "newData.isString() && newData.val().matches(/^(ridge_road|after_the_rain|wind_valley)$/)"
+          },
+          "currentDifficulty": {
+            ".validate": "newData.isString() && newData.val().matches(/^(easy|medium|hard)$/)"
+          },
+          "championshipProgress": {
+            "completedByDifficulty": {
+              "$diff": {
+                ".validate": "$diff.matches(/^(easy|medium|hard)$/)",
+                "$mapId": {
+                  ".validate": "$mapId.matches(/^(ridge_road|after_the_rain|wind_valley)$/) && newData.val() === true"
+                }
+              }
+            },
+            "championshipsWon": {
+              "$diff": {
+                ".validate": "$diff.matches(/^(easy|medium|hard)$/) && newData.val() === true"
+              }
+            }
+          },
+          "bestRaceTimes": {
+            "$mapId": {
+              ".validate": "$mapId.matches(/^(ridge_road|after_the_rain|wind_valley)$/) && newData.isNumber() && newData.val() > 0 && newData.val() < 36000"
+            }
+          },
+          "awardedRunIds": {
+            "$runId": {
+              ".validate": "$runId.length >= 1 && $runId.length <= 128 && newData.val() === true"
+            }
+          },
+          "totalWins": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0"
+          },
+          "totalRaces": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0"
+          },
+          "firstRunCompleted": {
+            ".validate": "newData.isBoolean()"
+          }
+        },
+        "settings": {
+          ".validate": "newData.hasChildren(['muted', 'effectsVolume', 'timeOfDay', 'cameraMode'])",
+          "muted": {
+            ".validate": "newData.isBoolean()"
+          },
+          "effectsVolume": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1"
+          },
+          "timeOfDay": {
+            ".validate": "newData.isString() && newData.val().matches(/^(auto|morning|afternoon|golden_hour|night)$/)"
+          },
+          "cameraMode": {
+            ".validate": "newData.isString() && newData.val().matches(/^(chase|bird|close)$/)"
+          }
+        },
+        "metadata": {
+          ".validate": "newData.hasChildren(['schemaVersion', 'lastSaved', 'guestMigrated'])",
+          "schemaVersion": {
+            ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() % 1 === 0"
+          },
+          "lastSaved": {
+            ".validate": "newData.isNumber()"
+          },
+          "guestMigrated": {
+            ".validate": "newData.isBoolean()"
+          },
+          "migratedFromLegacy": {
+            ".validate": "!newData.exists() || newData.isBoolean()"
+          }
+        }
+      }
     }
   }
 }

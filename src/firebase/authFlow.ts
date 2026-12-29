@@ -27,9 +27,55 @@ export function shouldFallbackToRedirect(error: unknown): boolean {
   );
 }
 
+export function isMobileAuthEnvironment(userAgent?: string | null): boolean {
+  const ua = (
+    userAgent ??
+    (typeof navigator !== 'undefined' ? navigator.userAgent : '')
+  ).toLowerCase();
+  if (!ua) return false;
+  return /iphone|ipad|ipod|android|mobile|blackberry|iemobile|opera mini/.test(ua);
+}
+
+export function shouldPreferRedirectForGoogle(params: {
+  userAgent?: string | null;
+  isEmbeddedIframe: boolean;
+}): boolean {
+  // Never initiate full-page redirect inside a cross-origin embedded iframe (e.g. AI Studio preview)
+  if (params.isEmbeddedIframe) return false;
+  // On mobile Safari / iOS Chrome / Android browsers, prefer redirect for reliable Google sign-in
+  return isMobileAuthEnvironment(params.userAgent);
+}
+
+export function shouldReportRedirectFailure(params: {
+  hadPendingRedirect: boolean;
+  redirectUserPresent: boolean;
+  restoredSignedInUserPresent: boolean;
+  redirectError: unknown | null;
+}): boolean {
+  if (params.redirectError) {
+    const code = extractAuthErrorCode(params.redirectError);
+    if (code === 'auth/redirect-cancelled-by-user') return false;
+    return true;
+  }
+  // A null getRedirectResult() does NOT mean failure if onAuthStateChanged restored the user.
+  if (params.redirectUserPresent || params.restoredSignedInUserPresent) {
+    return false;
+  }
+  return params.hadPendingRedirect;
+}
+
 export function isPopupRelatedErrorMessage(message: string | null): boolean {
   if (!message) return false;
-  return /popup|redirect|third-party|browser storage|cookies|in-app/i.test(message);
+  return /popup|redirect|third-party|browser storage|cookies|in-app|embedded preview/i.test(
+    message
+  );
+}
+
+export function isIframeBlockedAuthMessage(message: string | null): boolean {
+  if (!message) return false;
+  return /embedded (preview|window)|browser tab|popup was blocked|open the game in your browser/i.test(
+    message
+  );
 }
 
 export function isLocalOrPreviewHost(hostname: string | null | undefined): boolean {
@@ -48,8 +94,9 @@ export function isLocalOrPreviewHost(hostname: string | null | undefined): boole
  * Resolves authDomain for Firebase Auth.
  * Defaults to the Firebase project's authDomain (`drift-race-nepal.firebaseapp.com`)
  * so existing OAuth redirect URIs never fail with `redirect_uri_mismatch`.
- * When `VITE_FIREBASE_USE_AUTH_PROXY=true` is explicitly enabled on a deployed
- * non-preview host (like Vercel), returns that host so `/__/auth/*` runs first-party.
+ * When `VITE_FIREBASE_USE_AUTH_PROXY=true` is enabled on a deployed non-preview
+ * host (like Vercel), returns that host so `/__/auth/*` runs first-party and avoids
+ * Safari / mobile cross-site storage partitioning.
  */
 export function resolveFirebaseAuthDomain(params: {
   defaultAuthDomain: string;
@@ -131,28 +178,32 @@ export function normalizeAuthErrorMessage(
 
   switch (code) {
     case 'auth/popup-closed-by-user':
-      return 'Google sign-in popup was closed before completing sign-in. Try again or use redirect sign-in.';
+      return 'Google sign-in was cancelled before finishing. Tap "Continue with Google" to try again.';
     case 'auth/cancelled-popup-request':
       return 'A sign-in window is already open. Complete it or try again.';
     case 'auth/popup-blocked':
-      return 'Your browser blocked the Google sign-in popup. Use redirect sign-in below or allow popups for this site.';
+      return 'Your browser blocked the Google sign-in window. Allow popups for this site or open the game in a normal browser tab.';
     case 'auth/operation-not-supported-in-this-environment':
-      return 'Popup sign-in is not supported in this browser. Use redirect sign-in below.';
+      return 'Google sign-in is not supported in this embedded window. Open the game in your browser to continue.';
     case 'auth/web-storage-unsupported':
-      return 'Browser storage or cookies are blocked. Enable cookies/storage (or exit strict private mode) to sign in with Google.';
+      return 'Browser storage is unavailable in this browsing mode. Exit strict private mode or open the game in a normal browser tab.';
     case 'auth/unauthorized-domain':
       if (detectedDomain) {
-        return `Add "${detectedDomain}" to Firebase Auth -> Settings -> Authorized domains in Firebase Console.`;
+        return `This domain ("${detectedDomain}") is not authorized yet in Firebase Authentication. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.`;
       }
       return 'This app domain is not yet added to Firebase Auth Authorized Domains in Firebase Console.';
     case 'auth/operation-not-allowed':
-      return 'This sign-in provider is not enabled yet in Firebase Console -> Authentication -> Sign-in method.';
+      return 'This sign-in method is not enabled yet in Firebase Console -> Authentication -> Sign-in method.';
     case 'auth/network-request-failed':
-      return 'Network error during sign-in. Check your connection and retry.';
+      return 'Network error during sign-in. Check your connection and try again.';
     case 'auth/account-exists-with-different-credential':
-      return 'An account already exists with this email using a different sign-in method.';
+      return 'An account already exists with this email using a different sign-in method. Sign in with that method instead.';
+    case 'auth/credential-already-in-use':
+      return 'This Google or email account is already registered. Sign out of guest mode and sign in directly to access that account.';
+    case 'auth/provider-already-linked':
+      return 'This sign-in method is already connected to your account.';
     case 'auth/redirect-cancelled-by-user':
-      return 'Google sign-in was cancelled before completing.';
+      return 'Google sign-in was cancelled before finishing.';
     case 'auth/user-disabled':
       return 'This account has been disabled in Firebase Authentication.';
     case 'auth/invalid-email':
@@ -169,7 +220,12 @@ export function normalizeAuthErrorMessage(
       return 'Too many failed attempts. Wait a moment and try again.';
     case 'auth/missing-password':
       return 'Enter your password to continue.';
+    case 'auth/requires-recent-login':
+      return 'Please sign in again to complete this action.';
     default:
+      if (/Firebase:|auth\//i.test(raw)) {
+        return 'Sign-in could not be completed. Please try again.';
+      }
       return raw || 'Sign-in failed. Please try again.';
   }
 }

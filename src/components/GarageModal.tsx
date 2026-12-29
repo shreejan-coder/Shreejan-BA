@@ -19,7 +19,11 @@ interface GarageModalProps {
   onPreviewCar: (carId: GlbCarId | null) => void;
   onSelectOwnedCar: (carId: GlbCarId) => void;
   onSelectColor: (colorId: CarColorId) => void;
-  onBuyCar: (carId: GlbCarId) => { ok: boolean; shortfall: number };
+  onBuyCar: (
+    carId: GlbCarId
+  ) =>
+    | { ok: boolean; shortfall: number; message?: string }
+    | Promise<{ ok: boolean; shortfall: number; message?: string }>;
   onClose: () => void;
 }
 
@@ -47,6 +51,7 @@ export function GarageModal({
     initialFocusCarId ?? career.selectedGlbCar
   );
   const [confirmingPurchase, setConfirmingPurchase] = useState(false);
+  const [buying, setBuying] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,14 +89,25 @@ export function GarageModal({
     setFeedbackMsg(null);
   };
 
-  const handleConfirmPurchase = () => {
-    const res = onBuyCar(focusedSpec.id);
-    if (res.ok) {
+  const handleConfirmPurchase = async () => {
+    if (buying) return;
+    setBuying(true);
+    setFeedbackMsg(null);
+    try {
+      const res = await onBuyCar(focusedSpec.id);
       setConfirmingPurchase(false);
-      setFeedbackMsg(`${focusedSpec.label} purchased and selected!`);
-    } else {
-      setConfirmingPurchase(false);
-      setFeedbackMsg(`Need ${res.shortfall} more Coins to unlock ${focusedSpec.label}.`);
+      if (res.ok) {
+        setFeedbackMsg(
+          res.message ?? `${focusedSpec.label} purchased and selected!`
+        );
+      } else {
+        setFeedbackMsg(
+          res.message ??
+            `Need ${res.shortfall} more Coins to unlock ${focusedSpec.label}.`
+        );
+      }
+    } finally {
+      setBuying(false);
     }
   };
 
@@ -391,16 +407,18 @@ export function GarageModal({
                   <button
                     type="button"
                     data-testid="garage-btn-confirm-buy"
-                    onClick={handleConfirmPurchase}
-                    className="min-h-[36px] rounded bg-amber-400 hover:bg-amber-300 text-stone-950 font-bold text-xs py-1.5 cursor-pointer"
+                    disabled={buying}
+                    onClick={() => void handleConfirmPurchase()}
+                    className="min-h-[36px] rounded bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-stone-950 font-bold text-xs py-1.5 cursor-pointer"
                   >
-                    Confirm Buy
+                    {buying ? 'Saving...' : 'Confirm Buy'}
                   </button>
                   <button
                     type="button"
                     data-testid="garage-btn-cancel-buy"
+                    disabled={buying}
                     onClick={() => setConfirmingPurchase(false)}
-                    className="min-h-[36px] rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 text-stone-200 font-semibold text-xs py-1.5 cursor-pointer"
+                    className="min-h-[36px] rounded border border-stone-600 bg-stone-800 hover:bg-stone-700 disabled:opacity-60 text-stone-200 font-semibold text-xs py-1.5 cursor-pointer"
                   >
                     Cancel
                   </button>

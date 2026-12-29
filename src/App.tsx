@@ -15,6 +15,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TouchControlsOverlay } from './components/TouchControlsOverlay';
 import { WorkshopScreen } from './components/WorkshopScreen';
 import {
+  clearPendingRedirect,
   consumeGoogleRedirectResult,
   getFirebaseAuth,
   getFirebaseAvailability,
@@ -23,25 +24,40 @@ import {
   startGoogleSignIn,
   subscribeToAuth,
   type FirebaseAvailability,
+  type RedirectResultOutcome,
 } from './firebase/client';
+import { shouldReportRedirectFailure } from './firebase/authFlow';
 import {
   applyStageCompletion,
   createDefaultCareerState,
   EVENTS_META,
-  loadCareerState,
   purchaseGlbCar,
   resetCareerProgress,
-  saveCareerState,
   selectOwnedGlbCar,
   selectUnlockedEvent,
 } from './game/career';
 import {
   hasMeaningfulGuestProgress,
-  loadUserCloudCareer,
   mergeGuestCareerWithCloud,
-  saveUserCloudCareer,
-  saveUserPrivateProfile,
 } from './game/careerSync';
+import {
+  clearAccountCareerCache,
+  clearGuestCareerLocal,
+  executeAtomicCarPurchaseRtdb,
+  executeAtomicRaceRewardRtdb,
+  initializeNewPlayerAtomic,
+  loadGuestCareerLocal,
+  loadPlayerProfileFromRtdb,
+  saveAccountCareerCache,
+  saveFullMigratedProfile,
+  saveGuestCareerLocal,
+  savePlayerCareerTargeted,
+  shouldApplyIncomingCloudUpdate,
+  subscribeToPlayerProfile,
+  touchPlayerLastLogin,
+  type CloudSaveStatusKind,
+  type PlayerCloudMetadata,
+} from './game/playerCloudStore';
 import {
   GLB_CAR_SPEC_BY_ID,
   GLB_CAR_SPECS,
@@ -145,7 +161,7 @@ interface PendingGuestMigration {
   guestCareer: CareerState;
   cloudCareer: CareerState;
   cloudHasData: boolean;
-  cloudCreatedAt: unknown;
+  cloudMeta: PlayerCloudMetadata | null;
 }
 
 interface MultiplayerResultsSummary {
@@ -202,7 +218,7 @@ export default function App() {
   const engineRef = useRef<RallyEngine | null>(null);
   const networkRef = useRef<NetworkManager | null>(null);
 
-  const [career, setCareer] = useState<CareerState>(() => loadCareerState());
+  const [career, setCareer] = useState<CareerState>(() => loadGuestCareerLocal());
   const [screen, setScreen] = useState<GameScreenState>('title');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
@@ -210,7 +226,7 @@ export default function App() {
   const [garageOpen, setGarageOpen] = useState(false);
   const [garageFocusCarId, setGarageFocusCarId] = useState<GlbCarId | null>(null);
   const [focusedCarId, setFocusedCarId] = useState<GlbCarId>(
-    () => loadCareerState().selectedGlbCar
+    () => loadGuestCareerLocal().selectedGlbCar
   );
   const [mapOpen, setMapOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -259,9 +275,21 @@ export default function App() {
   );
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [linkingGuestOpen, setLinkingGuestOpen] = useState(false);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const [cloudLoadError, setCloudLoadError] = useState<string | null>(null);
+  const [cloudSaveStatus, setCloudSaveStatus] =
+    useState<CloudSaveStatusKind>('idle');
+  const [signingOut, setSigningOut] = useState(false);
+  const [logoutWarning, setLogoutWarning] = useState<string | null>(null);
+  const [purchaseBusy, setPurchaseBusy] = useState(false);
+  const [authReloadNonce, setAuthReloadNonce] = useState(0);
   const authInFlightRef = useRef(false);
+  const purchaseInFlightRef = useRef(false);
   const redirectResetTimerRef = useRef<number | null>(null);
-  const [cloudSaving, setCloudSaving] = useState(false);
+  const redirectOutcomeRef = useRef<RedirectResultOutcome | null>(null);
+  const authRestoredUserRef = useRef<boolean>(false);
+  const redirectCheckCompletedRef = useRef<boolean>(false);
   const [pendingMigration, setPendingMigration] =
     useState<PendingGuestMigration | null>(null);
 
@@ -333,11 +361,18 @@ export default function App() {
   const authUserRef = useRef<AuthProfile | null>(null);
   authUserRef.current = authUser;
   const authSessionTokenRef = useRef(0);
-  const cloudCreatedAtRef = useRef<unknown>(null);
+  const cloudMetaRef = useRef<PlayerCloudMetadata | null>(null);
+  const profileLoadedRef = useRef(false);
+  profileLoadedRef.current = profileLoaded;
+  const profileUnsubRef = useRef<(() => void) | null>(null);
   const guestMigratedRef = useRef(false);
   const pendingMigrationRef = useRef<PendingGuestMigration | null>(null);
   pendingMigrationRef.current = pendingMigration;
   const cloudSaveTimerRef = useRef<number | null>(null);
+  const saveRetryTimerRef = useRef<number | null>(null);
+  const saveRetryAttemptRef = useRef(0);
+  const pendingSaveCareerRef = useRef<CareerState | null>(null);
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null);
 
   const mpRoomRef = useRef<RoomStateSnapshot | null>(null);
   mpRoomRef.current = mpRoom;
@@ -360,61 +395,157 @@ export default function App() {
     finishTimeSec: number | null;
   }>({ x: 0, y: 0, z: 0, s: 0, finishTimeSec: null });
 
+  const persistLocalCareerScoped = useCallback((nextCareer: CareerState) => {
+    const user = authUserRef.current;
+    if (user) {
+      saveAccountCareerCache(
+        user.uid,
+        nextCareer,
+        cloudMetaRef.current?.lastSaved ?? Date.now()
+      );
+    } else {
+      saveGuestCareerLocal(nextCareer);
+    }
+  }, []);
+
+  const executePendingCloudSave = useCallback(async (): Promise<boolean> => {
+    const user = authUserRef.current;
+    if (!user || !profileLoadedRef.current || pendingMigrationRef.current) {
+      return true;
+    }
+    const targetCareer = pendingSaveCareerRef.current;
+    if (!targetCareer) return true;
+
+    if (!getFirebaseAvailability().rtdbAvailable) {
+      setCloudSaveStatus('offline_pending');
+      return false;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setCloudSaveStatus('offline_pending');
+      return false;
+    }
+
+    if (saveInFlightRef.current) {
+      return saveInFlightRef.current;
+    }
+
+    const promise = (async () => {
+      setCloudSaveStatus('saving');
+      try {
+        const res = await savePlayerCareerTargeted(user.uid, targetCareer, {
+          displayName: user.displayName,
+          email: user.email,
+          photoUrl: user.photoUrl,
+          guestMigrated: guestMigratedRef.current,
+          existingMeta: cloudMetaRef.current,
+        });
+        if (cloudMetaRef.current) {
+          cloudMetaRef.current = {
+            ...cloudMetaRef.current,
+            lastSaved: Math.max(cloudMetaRef.current.lastSaved, res.lastSaved),
+          };
+        }
+        // Only clear pending if no newer state arrived during the write
+        if (pendingSaveCareerRef.current === targetCareer) {
+          pendingSaveCareerRef.current = null;
+        }
+        saveRetryAttemptRef.current = 0;
+        if (saveRetryTimerRef.current !== null) {
+          window.clearTimeout(saveRetryTimerRef.current);
+          saveRetryTimerRef.current = null;
+        }
+        setCloudSaveStatus(
+          pendingSaveCareerRef.current ? 'saving' : 'saved'
+        );
+        return true;
+      } catch (err) {
+        console.warn('[CloudSave] Unable to persist career to RTDB:', err);
+        const offline =
+          typeof navigator !== 'undefined' && navigator.onLine === false;
+        setCloudSaveStatus(offline ? 'offline_pending' : 'error');
+        // Bounded exponential backoff retry (1s, 2s, 4s, 8s, 15s max)
+        const attempt = saveRetryAttemptRef.current;
+        saveRetryAttemptRef.current = Math.min(attempt + 1, 5);
+        const delayMs = Math.min(15_000, 1000 * 2 ** attempt);
+        if (saveRetryTimerRef.current !== null) {
+          window.clearTimeout(saveRetryTimerRef.current);
+        }
+        saveRetryTimerRef.current = window.setTimeout(() => {
+          saveRetryTimerRef.current = null;
+          if (authUserRef.current?.uid === user.uid && pendingSaveCareerRef.current) {
+            void executePendingCloudSave();
+          }
+        }, delayMs);
+        return false;
+      } finally {
+        saveInFlightRef.current = null;
+      }
+    })();
+
+    saveInFlightRef.current = promise;
+    return promise;
+  }, []);
+
   const scheduleCloudSave = useCallback(
     (nextCareer: CareerState, immediate = false) => {
       const user = authUserRef.current;
-      if (!user || pendingMigrationRef.current) return;
-      if (!getFirebaseAvailability().firestoreAvailable) return;
+      // Never write to cloud before existing cloud profile finishes loading!
+      if (!user || !profileLoadedRef.current || pendingMigrationRef.current) {
+        return;
+      }
+      pendingSaveCareerRef.current = nextCareer;
 
       if (cloudSaveTimerRef.current !== null) {
         window.clearTimeout(cloudSaveTimerRef.current);
         cloudSaveTimerRef.current = null;
       }
 
-      const executeSave = () => {
-        if (!authUserRef.current || authUserRef.current.uid !== user.uid) return;
-        setCloudSaving(true);
-        void saveUserCloudCareer(user.uid, nextCareer, {
-          guestMigrated: guestMigratedRef.current,
-          existingCreatedAt: cloudCreatedAtRef.current,
-        })
-          .then((createdAtVal) => {
-            if (createdAtVal && !cloudCreatedAtRef.current) {
-              cloudCreatedAtRef.current = createdAtVal;
-            }
-          })
-          .catch((err) => {
-            console.warn('[CloudSave] Unable to persist career to Firestore:', err);
-          })
-          .finally(() => {
-            setCloudSaving(false);
-          });
-      };
-
       if (immediate) {
-        executeSave();
+        void executePendingCloudSave();
       } else {
+        setCloudSaveStatus('saving');
         cloudSaveTimerRef.current = window.setTimeout(() => {
           cloudSaveTimerRef.current = null;
-          executeSave();
-        }, 1100);
+          void executePendingCloudSave();
+        }, 900);
       }
     },
-    []
+    [executePendingCloudSave]
   );
+
+  // Flush pending cloud saves automatically when browser reconnects
+  useEffect(() => {
+    const onOnline = () => {
+      if (authUserRef.current && pendingSaveCareerRef.current) {
+        saveRetryAttemptRef.current = 0;
+        void executePendingCloudSave();
+      }
+    };
+    const onOffline = () => {
+      if (authUserRef.current && pendingSaveCareerRef.current) {
+        setCloudSaveStatus('offline_pending');
+      }
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [executePendingCloudSave]);
 
   const updateAndSaveCareer = useCallback(
     (updater: (prev: CareerState) => CareerState, immediateCloud = false) => {
       setCareer((prev) => {
         const next = updater(prev);
         careerRef.current = next;
-        saveCareerState(next);
+        persistLocalCareerScoped(next);
         engineRef.current?.updateCareer(next);
         scheduleCloudSave(next, immediateCloud);
         return next;
       });
     },
-    [scheduleCloudSave]
+    [persistLocalCareerScoped, scheduleCloudSave]
   );
 
   const handleStageFinished = useCallback(
@@ -434,14 +565,65 @@ export default function App() {
           isCampaignRace: true,
         }
       );
+
+      const user = authUserRef.current;
+      if (user && profileLoadedRef.current) {
+        // Optimistically display finish summary while committing idempotent RTDB transaction
+        setFinishSummary(summary);
+        setCloudSaveStatus('saving');
+        void executeAtomicRaceRewardRtdb({
+          uid: user.uid,
+          eventId: payload.eventId,
+          stageTime: payload.stageTime,
+          displayName: user.displayName,
+          raceResult: {
+            runId: payload.runId,
+            racePosition: payload.racePosition,
+            totalRacers: payload.totalRacers,
+            standings: payload.standings,
+            botDifficulty: payload.botDifficulty,
+            playerCarId: payload.playerCarId,
+            playerCarName: payload.playerCarName,
+            isCampaignRace: true,
+          },
+        }).then((txRes) => {
+          if (authUserRef.current?.uid !== user.uid) return;
+          if (txRes.ok && txRes.career) {
+            careerRef.current = txRes.career;
+            setCareer(txRes.career);
+            engineRef.current?.updateCareer(txRes.career);
+            if (cloudMetaRef.current && txRes.lastSaved) {
+              cloudMetaRef.current = {
+                ...cloudMetaRef.current,
+                lastSaved: Math.max(
+                  cloudMetaRef.current.lastSaved,
+                  txRes.lastSaved
+                ),
+              };
+            }
+            if (txRes.summary) {
+              setFinishSummary(txRes.summary);
+            }
+            setCloudSaveStatus('saved');
+          } else {
+            // Preserve offline/failure state honestly without losing already-computed summary
+            setCloudSaveStatus(
+              typeof navigator !== 'undefined' && navigator.onLine === false
+                ? 'offline_pending'
+                : 'error'
+            );
+          }
+        });
+        return;
+      }
+
       careerRef.current = nextCareer;
       setCareer(nextCareer);
-      saveCareerState(nextCareer);
+      saveGuestCareerLocal(nextCareer);
       engineRef.current?.updateCareer(nextCareer);
-      scheduleCloudSave(nextCareer, true);
       setFinishSummary(summary);
     },
-    [scheduleCloudSave]
+    []
   );
 
   const handleMultiplayerFinished = useCallback(
@@ -462,12 +644,15 @@ export default function App() {
       let coinsEarned = 0;
       let alreadyAwarded = !eligible;
       if (eligible) {
-        setCareer((prev) => {
-          const { nextCareer, summary } = applyStageCompletion(
-            prev,
-            payload.eventId,
-            payload.stageTime,
-            {
+        const user = authUserRef.current;
+        if (user && profileLoadedRef.current) {
+          setCloudSaveStatus('saving');
+          void executeAtomicRaceRewardRtdb({
+            uid: user.uid,
+            eventId: payload.eventId,
+            stageTime: payload.stageTime,
+            displayName: user.displayName,
+            raceResult: {
               runId: payload.runId,
               racePosition: payload.racePosition,
               totalRacers: payload.totalRacers,
@@ -476,16 +661,67 @@ export default function App() {
               playerCarId: payload.playerCarId,
               playerCarName: payload.playerCarName,
               isCampaignRace: false,
+            },
+          }).then((txRes) => {
+            if (authUserRef.current?.uid !== user.uid) return;
+            if (txRes.ok && txRes.career) {
+              careerRef.current = txRes.career;
+              setCareer(txRes.career);
+              engineRef.current?.updateCareer(txRes.career);
+              if (cloudMetaRef.current && txRes.lastSaved) {
+                cloudMetaRef.current = {
+                  ...cloudMetaRef.current,
+                  lastSaved: Math.max(
+                    cloudMetaRef.current.lastSaved,
+                    txRes.lastSaved
+                  ),
+                };
+              }
+              if (txRes.summary) {
+                setMpFinalStandings((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        coinsEarned: txRes.summary!.coinsEarned,
+                        alreadyAwarded: txRes.summary!.alreadyAwarded,
+                      }
+                    : prev
+                );
+              }
+              setCloudSaveStatus('saved');
+            } else {
+              setCloudSaveStatus(
+                typeof navigator !== 'undefined' && navigator.onLine === false
+                  ? 'offline_pending'
+                  : 'error'
+              );
             }
-          );
-          coinsEarned = summary.coinsEarned;
-          alreadyAwarded = summary.alreadyAwarded;
-          careerRef.current = nextCareer;
-          saveCareerState(nextCareer);
-          engineRef.current?.updateCareer(nextCareer);
-          scheduleCloudSave(nextCareer, true);
-          return nextCareer;
-        });
+          });
+        } else {
+          setCareer((prev) => {
+            const { nextCareer, summary } = applyStageCompletion(
+              prev,
+              payload.eventId,
+              payload.stageTime,
+              {
+                runId: payload.runId,
+                racePosition: payload.racePosition,
+                totalRacers: payload.totalRacers,
+                standings: payload.standings,
+                botDifficulty: payload.botDifficulty,
+                playerCarId: payload.playerCarId,
+                playerCarName: payload.playerCarName,
+                isCampaignRace: false,
+              }
+            );
+            coinsEarned = summary.coinsEarned;
+            alreadyAwarded = summary.alreadyAwarded;
+            careerRef.current = nextCareer;
+            saveGuestCareerLocal(nextCareer);
+            engineRef.current?.updateCareer(nextCareer);
+            return nextCareer;
+          });
+        }
       }
 
       const fallbackStandings: RaceStandingsItem[] = payload.standings.map((s, idx) => {
@@ -613,7 +849,7 @@ export default function App() {
         );
         careerRef.current = updated;
         setCareer(updated);
-        saveCareerState(updated);
+        persistLocalCareerScoped(updated);
         engineRef.current?.updateCareer(updated);
       }
 
@@ -1200,13 +1436,45 @@ export default function App() {
     }
   }, [authReady, authUser, guestSessionActive, screen]);
 
-  // Subscribe to Firebase Auth state & restore any pending redirect sign-in result
+  // Subscribe to Firebase Auth state & safely wait for persistence + redirect settlement
   useEffect(() => {
     let unsub: (() => void) | null = null;
     let cancelled = false;
+    authRestoredUserRef.current = false;
+    redirectCheckCompletedRef.current = false;
+
+    const finalizeRedirectCheckIfReady = () => {
+      if (cancelled) return;
+      if (!redirectCheckCompletedRef.current) return;
+      const outcome = redirectOutcomeRef.current;
+      if (!outcome) return;
+
+      if (
+        shouldReportRedirectFailure({
+          hadPendingRedirect: outcome.hadPendingRedirect,
+          redirectUserPresent: Boolean(outcome.user),
+          restoredSignedInUserPresent: authRestoredUserRef.current,
+          redirectError: outcome.error,
+        })
+      ) {
+        clearPendingRedirect();
+        setAuthError(
+          outcome.error
+            ? normalizeAuthError(outcome.error)
+            : 'Google sign-in did not complete. Please tap "Continue with Google" again or open the game in your browser.'
+        );
+      } else if (outcome.hadPendingRedirect || outcome.user) {
+        clearPendingRedirect();
+      }
+      setAuthLoading(false);
+      authInFlightRef.current = false;
+    };
+
     void consumeGoogleRedirectResult()
       .then((outcome) => {
         if (cancelled) return;
+        redirectOutcomeRef.current = outcome;
+        redirectCheckCompletedRef.current = true;
         if (outcome.error) {
           setAuthError(normalizeAuthError(outcome.error));
           setAuthLoading(false);
@@ -1219,27 +1487,26 @@ export default function App() {
           authInFlightRef.current = false;
           return;
         }
-        if (outcome.hadPendingRedirect) {
-          const current = getFirebaseAuth()?.currentUser ?? null;
-          if (!current || current.isAnonymous) {
-            setAuthError(
-              'Google redirect returned without a session. Your browser may be blocking cross-site cookies or storage. Allow cookies for this site or try signing in again.'
-            );
-          }
-          setAuthLoading(false);
-          authInFlightRef.current = false;
+        // Only evaluate null redirect result AFTER onAuthStateChanged fires!
+        if (authRestoredUserRef.current) {
+          finalizeRedirectCheckIfReady();
         }
       })
       .catch(() => {
         if (!cancelled) {
+          redirectCheckCompletedRef.current = true;
           setAuthLoading(false);
           authInFlightRef.current = false;
         }
       });
 
+    // Safety fallback only if Firebase SDK fails to emit initial auth event on a stalled connection
     const authTimeout = window.setTimeout(() => {
-      if (!cancelled) setAuthReady(true);
-    }, 2500);
+      if (!cancelled) {
+        setAuthReady(true);
+        finalizeRedirectCheckIfReady();
+      }
+    }, 6500);
 
     try {
       unsub = subscribeToAuth((fbUser) => {
@@ -1252,88 +1519,216 @@ export default function App() {
           // Ignore availability check failure
         }
 
-      if (!fbUser) {
+        // Tear down any previous account's RTDB listener & timers before switching
+        if (profileUnsubRef.current) {
+          profileUnsubRef.current();
+          profileUnsubRef.current = null;
+        }
         if (cloudSaveTimerRef.current !== null) {
           window.clearTimeout(cloudSaveTimerRef.current);
           cloudSaveTimerRef.current = null;
         }
-        setAuthUser(null);
-        setPendingMigration(null);
-        cloudCreatedAtRef.current = null;
-        guestMigratedRef.current = false;
-        networkRef.current?.setProfile(loadSavedNickname(), null);
-        return;
-      }
+        if (saveRetryTimerRef.current !== null) {
+          window.clearTimeout(saveRetryTimerRef.current);
+          saveRetryTimerRef.current = null;
+        }
+        pendingSaveCareerRef.current = null;
 
-      if (fbUser.isAnonymous) {
-        setAuthUser(null);
-        setPendingMigration(null);
-        const savedNick = fbUser.displayName || loadSavedNickname();
-        networkRef.current?.setProfile(savedNick, fbUser.uid);
-        return;
-      }
+        if (!fbUser) {
+          authRestoredUserRef.current = false;
+          setAuthUser(null);
+          setProfileLoaded(false);
+          setCloudLoadError(null);
+          setCloudSaveStatus('idle');
+          setPendingMigration(null);
+          cloudMetaRef.current = null;
+          guestMigratedRef.current = false;
+          const guestCareer = loadGuestCareerLocal();
+          careerRef.current = guestCareer;
+          setCareer(guestCareer);
+          setFocusedCarId(guestCareer.selectedGlbCar);
+          engineRef.current?.updateCareer(guestCareer);
+          networkRef.current?.setProfile(loadSavedNickname(), null);
+          finalizeRedirectCheckIfReady();
+          return;
+        }
 
-      const displayName =
-        (fbUser.displayName ?? fbUser.email?.split('@')[0] ?? 'Driver')
-          .trim()
-          .slice(0, 60) || 'Driver';
-      const profile: AuthProfile = {
-        uid: fbUser.uid,
-        displayName,
-        photoUrl: fbUser.photoURL ?? null,
-        email: fbUser.email ?? null,
-      };
-      setAuthUser(profile);
-      setAuthError(null);
-      networkRef.current?.setProfile(displayName, fbUser.uid);
+        if (fbUser.isAnonymous) {
+          authRestoredUserRef.current = false;
+          setAuthUser(null);
+          setProfileLoaded(false);
+          setCloudLoadError(null);
+          setCloudSaveStatus('idle');
+          setPendingMigration(null);
+          cloudMetaRef.current = null;
+          guestMigratedRef.current = false;
+          const guestCareer = loadGuestCareerLocal();
+          careerRef.current = guestCareer;
+          setCareer(guestCareer);
+          setFocusedCarId(guestCareer.selectedGlbCar);
+          engineRef.current?.updateCareer(guestCareer);
+          const savedNick = fbUser.displayName || loadSavedNickname();
+          networkRef.current?.setProfile(savedNick, fbUser.uid);
+          finalizeRedirectCheckIfReady();
+          return;
+        }
 
-      void (async () => {
-        try {
-          await saveUserPrivateProfile({
-            uid: fbUser.uid,
-            displayName: fbUser.displayName,
-            email: fbUser.email,
-            photoURL: fbUser.photoURL,
-          });
+        // Genuine authenticated user (Google or Email/Password)
+        authRestoredUserRef.current = true;
+        setLinkingGuestOpen(false);
+        finalizeRedirectCheckIfReady();
+
+        const displayName =
+          (fbUser.displayName ?? fbUser.email?.split('@')[0] ?? 'Driver')
+            .trim()
+            .slice(0, 60) || 'Driver';
+        const profile: AuthProfile = {
+          uid: fbUser.uid,
+          displayName,
+          photoUrl: fbUser.photoURL ?? null,
+          email: fbUser.email ?? null,
+        };
+        setAuthUser(profile);
+        setAuthError(null);
+        setCloudLoadError(null);
+        setProfileLoaded(false);
+        setCloudSaveStatus('loading');
+        networkRef.current?.setProfile(displayName, fbUser.uid);
+
+        void (async () => {
+          const loadRes = await loadPlayerProfileFromRtdb(fbUser.uid);
           if (authSessionTokenRef.current !== token) return;
 
-          const cloudSnap = await loadUserCloudCareer(fbUser.uid);
-          if (authSessionTokenRef.current !== token) return;
+          if (loadRes.status === 'error') {
+            // NEVER initialize a new default profile on network or permission error!
+            setCloudLoadError(loadRes.message);
+            setCloudSaveStatus('error');
+            return;
+          }
 
-          cloudCreatedAtRef.current = cloudSnap.createdAtValue;
-          guestMigratedRef.current = cloudSnap.guestMigrated;
+          const attachCrossDeviceListener = (uid: string) => {
+            if (profileUnsubRef.current) {
+              profileUnsubRef.current();
+            }
+            profileUnsubRef.current = subscribeToPlayerProfile(
+              uid,
+              (remoteCareer, remoteMeta) => {
+                if (authSessionTokenRef.current !== token) return;
+                if (pendingMigrationRef.current || pendingSaveCareerRef.current) {
+                  return;
+                }
+                const localLastSaved = cloudMetaRef.current?.lastSaved ?? 0;
+                if (
+                  !shouldApplyIncomingCloudUpdate(
+                    localLastSaved,
+                    remoteMeta.lastSaved
+                  )
+                ) {
+                  return;
+                }
+                cloudMetaRef.current = remoteMeta;
+                guestMigratedRef.current = remoteMeta.guestMigrated;
+                careerRef.current = remoteCareer;
+                setCareer(remoteCareer);
+                setFocusedCarId(remoteCareer.selectedGlbCar);
+                engineRef.current?.updateCareer(remoteCareer);
+              },
+              (_kind, msg) => {
+                if (authSessionTokenRef.current !== token) return;
+                console.warn('[CloudSync] Live listener warning:', msg);
+                setCloudSaveStatus(
+                  typeof navigator !== 'undefined' && navigator.onLine === false
+                    ? 'offline_pending'
+                    : 'error'
+                );
+              }
+            );
+          };
 
-          const localGuest = careerRef.current;
-          if (hasMeaningfulGuestProgress(localGuest) && !cloudSnap.guestMigrated) {
+          if (loadRes.status === 'found') {
+            cloudMetaRef.current = loadRes.meta;
+            guestMigratedRef.current = loadRes.meta.guestMigrated;
+            careerRef.current = loadRes.career;
+            setCareer(loadRes.career);
+            setFocusedCarId(loadRes.career.selectedGlbCar);
+            engineRef.current?.updateCareer(loadRes.career);
+            setProfileLoaded(true);
+            setCloudSaveStatus('saved');
+            void touchPlayerLastLogin(
+              fbUser.uid,
+              displayName,
+              fbUser.email,
+              fbUser.photoURL
+            );
+            attachCrossDeviceListener(fbUser.uid);
+            return;
+          }
+
+          // status === 'missing': migrate legacy Firestore profile or ask to merge guest data,
+          // otherwise initialize atomically via RTDB runTransaction (never overwrites existing data!).
+          const localGuest = loadGuestCareerLocal();
+          if (loadRes.legacyFirestoreCareer) {
+            const initRes = await initializeNewPlayerAtomic({
+              uid: fbUser.uid,
+              initialCareer: loadRes.legacyFirestoreCareer,
+              displayName,
+              email: fbUser.email,
+              photoUrl: fbUser.photoURL,
+              guestMigrated: true,
+              migratedFromLegacy: true,
+              createdAtMs: loadRes.legacyFirestoreCreatedAt ?? undefined,
+            });
+            if (authSessionTokenRef.current !== token) return;
+            cloudMetaRef.current = initRes.meta;
+            guestMigratedRef.current = true;
+            careerRef.current = initRes.career;
+            setCareer(initRes.career);
+            setFocusedCarId(initRes.career.selectedGlbCar);
+            engineRef.current?.updateCareer(initRes.career);
+            setProfileLoaded(true);
+            setCloudSaveStatus('saved');
+            attachCrossDeviceListener(fbUser.uid);
+            return;
+          }
+
+          if (hasMeaningfulGuestProgress(localGuest)) {
             setPendingMigration({
               uid: fbUser.uid,
               guestCareer: localGuest,
-              cloudCareer: cloudSnap.career,
-              cloudHasData: cloudSnap.exists,
-              cloudCreatedAt: cloudSnap.createdAtValue,
+              cloudCareer: createDefaultCareerState(),
+              cloudHasData: false,
+              cloudMeta: null,
             });
-          } else if (cloudSnap.exists) {
-            careerRef.current = cloudSnap.career;
-            setCareer(cloudSnap.career);
-            setFocusedCarId(cloudSnap.career.selectedGlbCar);
-            saveCareerState(cloudSnap.career);
-            engineRef.current?.updateCareer(cloudSnap.career);
-          } else {
-            guestMigratedRef.current = true;
-            const createdVal = await saveUserCloudCareer(fbUser.uid, localGuest, {
-              guestMigrated: true,
-              existingCreatedAt: null,
-            });
-            if (createdVal) cloudCreatedAtRef.current = createdVal;
+            setCloudSaveStatus('saved');
+            return;
           }
-        } catch (err) {
+
+          const initRes = await initializeNewPlayerAtomic({
+            uid: fbUser.uid,
+            initialCareer: createDefaultCareerState(),
+            displayName,
+            email: fbUser.email,
+            photoUrl: fbUser.photoURL,
+            guestMigrated: true,
+          });
           if (authSessionTokenRef.current !== token) return;
-          console.warn('[AuthSync] Failed loading cloud profile:', err);
-          setAuthError(
-            'Could not load cloud save (check Firestore rules/network). Local progress remains safe.'
+          cloudMetaRef.current = initRes.meta;
+          guestMigratedRef.current = true;
+          careerRef.current = initRes.career;
+          setCareer(initRes.career);
+          setFocusedCarId(initRes.career.selectedGlbCar);
+          engineRef.current?.updateCareer(initRes.career);
+          setProfileLoaded(true);
+          setCloudSaveStatus('saved');
+          attachCrossDeviceListener(fbUser.uid);
+        })().catch((err) => {
+          if (authSessionTokenRef.current !== token) return;
+          console.warn('[AuthSync] Cloud load failure:', err);
+          setCloudLoadError(
+            'Unable to load your cloud profile right now. Retry to protect your saved progress.'
           );
-        }
-      })();
+          setCloudSaveStatus('error');
+        });
       });
     } catch (err) {
       window.clearTimeout(authTimeout);
@@ -1349,13 +1744,21 @@ export default function App() {
         window.clearTimeout(redirectResetTimerRef.current);
         redirectResetTimerRef.current = null;
       }
+      if (profileUnsubRef.current) {
+        profileUnsubRef.current();
+        profileUnsubRef.current = null;
+      }
+      if (saveRetryTimerRef.current !== null) {
+        window.clearTimeout(saveRetryTimerRef.current);
+        saveRetryTimerRef.current = null;
+      }
       try {
         unsub?.();
       } catch {
         // Ignore teardown errors
       }
     };
-  }, []);
+  }, [authReloadNonce]);
 
   // Block iPhone Safari copy/paste callout, selection, drag, and pinch-zoom strictly during active gameplay
   useEffect(() => {
@@ -1418,7 +1821,7 @@ export default function App() {
       careerRef.current = bootCareer;
       setCareer(bootCareer);
       setFocusedCarId(bootCareer.selectedGlbCar);
-      saveCareerState(bootCareer);
+      persistLocalCareerScoped(bootCareer);
     }
 
     const engine = new RallyEngine(mount, bootCareer, {
@@ -1500,24 +1903,26 @@ export default function App() {
     };
   }, []);
 
-  const handleSignIn = useCallback((preferRedirect = false) => {
+  const handleSignIn = useCallback(() => {
     if (authInFlightRef.current) return;
 
-    // Trigger signInWithPopup/signInWithRedirect synchronously BEFORE any state
+    const currentFbUser = getFirebaseAuth()?.currentUser ?? null;
+    const linkExistingGuest = Boolean(
+      currentFbUser?.isAnonymous && linkingGuestOpen
+    );
+
+    // Trigger signInWithPopup / signInWithRedirect synchronously BEFORE any state
     // updates or async work so browsers keep the transient user gesture active.
     authInFlightRef.current = true;
-    const signInPromise = startGoogleSignIn({ preferRedirect });
+    const signInPromise = startGoogleSignIn({ linkExistingGuest });
 
     setAuthLoading(true);
     setAuthError(null);
 
-    let availabilityChecked = false;
     try {
       const avail = getFirebaseAvailability();
       setFirebaseAvailability(avail);
-      availabilityChecked = true;
       if (!avail.configured) {
-        setMultiplayerOpen(true);
         setAuthError(
           avail.reason ??
             'Firebase is not configured yet. Configure Firebase Console settings first.'
@@ -1527,16 +1932,12 @@ export default function App() {
         return;
       }
     } catch {
-      if (!availabilityChecked) {
-        authInFlightRef.current = false;
-        setAuthLoading(false);
-      }
+      // Continue with active signInPromise
     }
 
     void signInPromise
       .then((outcome) => {
         if (outcome.status === 'redirecting') {
-          // Browser is navigating away; reset loading only if navigation is cancelled.
           if (redirectResetTimerRef.current !== null) {
             window.clearTimeout(redirectResetTimerRef.current);
           }
@@ -1547,10 +1948,15 @@ export default function App() {
           }, 10_000);
           return;
         }
-        if (outcome.status === 'popup_blocked' || outcome.status === 'error') {
+        if (
+          outcome.status === 'popup_blocked' ||
+          outcome.status === 'already_in_use' ||
+          outcome.status === 'error'
+        ) {
           setAuthError(outcome.message);
         } else {
           setAuthError(null);
+          setLinkingGuestOpen(false);
         }
         authInFlightRef.current = false;
         setAuthLoading(false);
@@ -1560,11 +1966,44 @@ export default function App() {
         authInFlightRef.current = false;
         setAuthLoading(false);
       });
-  }, []);
+  }, [linkingGuestOpen]);
 
-  const handleSignOut = useCallback(async () => {
-    setAuthError(null);
+  const performCompleteSignOut = useCallback(async () => {
+    const activeUid = authUserRef.current?.uid ?? null;
+    if (profileUnsubRef.current) {
+      profileUnsubRef.current();
+      profileUnsubRef.current = null;
+    }
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+      cloudSaveTimerRef.current = null;
+    }
+    if (saveRetryTimerRef.current !== null) {
+      window.clearTimeout(saveRetryTimerRef.current);
+      saveRetryTimerRef.current = null;
+    }
+    pendingSaveCareerRef.current = null;
+
+    if (activeUid) {
+      clearAccountCareerCache(activeUid);
+    }
     setGuestSessionActive(false);
+    setLinkingGuestOpen(false);
+    setProfileLoaded(false);
+    setCloudLoadError(null);
+    setLogoutWarning(null);
+    setCloudSaveStatus('idle');
+    setPendingMigration(null);
+    cloudMetaRef.current = null;
+    guestMigratedRef.current = false;
+
+    const freshGuest = createDefaultCareerState();
+    careerRef.current = freshGuest;
+    setCareer(freshGuest);
+    setFocusedCarId(freshGuest.selectedGlbCar);
+    engineRef.current?.setPreviewGlbCar(null);
+    engineRef.current?.updateCareer(freshGuest);
+
     try {
       sessionStorage.removeItem('drn_guest_session');
     } catch {
@@ -1577,37 +2016,136 @@ export default function App() {
     }
   }, []);
 
+  const handleSignOut = useCallback(async () => {
+    if (signingOut) return;
+    setAuthError(null);
+    setLogoutWarning(null);
+    setSigningOut(true);
+    try {
+      if (authUserRef.current && profileLoadedRef.current) {
+        if (cloudSaveTimerRef.current !== null) {
+          window.clearTimeout(cloudSaveTimerRef.current);
+          cloudSaveTimerRef.current = null;
+        }
+        if (pendingSaveCareerRef.current) {
+          const savedOk = await executePendingCloudSave();
+          if (!savedOk) {
+            setLogoutWarning(
+              'Some recent settings have not finished syncing to the cloud. You can retry saving or sign out anyway.'
+            );
+            setSigningOut(false);
+            return;
+          }
+        }
+      }
+      await performCompleteSignOut();
+    } finally {
+      setSigningOut(false);
+    }
+  }, [executePendingCloudSave, performCompleteSignOut, signingOut]);
+
   const handleImportGuestAndMerge = useCallback(() => {
     const mig = pendingMigrationRef.current;
     if (!mig) return;
     const merged = mergeGuestCareerWithCloud(mig.cloudCareer, mig.guestCareer);
-    guestMigratedRef.current = true;
-    cloudCreatedAtRef.current = mig.cloudCreatedAt;
-    setPendingMigration(null);
-    pendingMigrationRef.current = null;
-    careerRef.current = merged;
-    setCareer(merged);
-    setFocusedCarId(merged.selectedGlbCar);
-    saveCareerState(merged);
-    engineRef.current?.updateCareer(merged);
-    scheduleCloudSave(merged, true);
-  }, [scheduleCloudSave]);
+    const activeUser = authUserRef.current;
+    if (!activeUser || activeUser.uid !== mig.uid) return;
+
+    setCloudSaveStatus('saving');
+    void saveFullMigratedProfile(mig.uid, merged, {
+      displayName: activeUser.displayName,
+      email: activeUser.email,
+      photoUrl: activeUser.photoUrl,
+      existingMeta: mig.cloudMeta,
+    })
+      .then((res) => {
+        guestMigratedRef.current = true;
+        cloudMetaRef.current = {
+          createdAt: mig.cloudMeta?.createdAt ?? res.lastSaved,
+          lastSaved: res.lastSaved,
+          totalCoinsEarned: Math.max(
+            mig.cloudMeta?.totalCoinsEarned ?? 0,
+            merged.coins
+          ),
+          totalWins: Math.max(
+            mig.cloudMeta?.totalWins ?? 0,
+            merged.wonEvents.length
+          ),
+          totalRaces: Math.max(
+            mig.cloudMeta?.totalRaces ?? 0,
+            merged.raceResults.length
+          ),
+          guestMigrated: true,
+          schemaVersion: 1,
+        };
+        clearGuestCareerLocal();
+        setPendingMigration(null);
+        pendingMigrationRef.current = null;
+        careerRef.current = merged;
+        setCareer(merged);
+        setFocusedCarId(merged.selectedGlbCar);
+        engineRef.current?.updateCareer(merged);
+        setProfileLoaded(true);
+        setCloudSaveStatus('saved');
+      })
+      .catch((err) => {
+        console.warn('[Migration] Failed saving merged profile:', err);
+        setCloudLoadError(
+          'Could not save merged progress to your cloud account. Please retry.'
+        );
+        setCloudSaveStatus('error');
+      });
+  }, []);
 
   const handleKeepCloudOnly = useCallback(() => {
     const mig = pendingMigrationRef.current;
     if (!mig) return;
+    const activeUser = authUserRef.current;
+    if (!activeUser || activeUser.uid !== mig.uid) return;
     const chosen = mig.cloudHasData ? mig.cloudCareer : createDefaultCareerState();
-    guestMigratedRef.current = true;
-    cloudCreatedAtRef.current = mig.cloudCreatedAt;
-    setPendingMigration(null);
-    pendingMigrationRef.current = null;
-    careerRef.current = chosen;
-    setCareer(chosen);
-    setFocusedCarId(chosen.selectedGlbCar);
-    saveCareerState(chosen);
-    engineRef.current?.updateCareer(chosen);
-    scheduleCloudSave(chosen, true);
-  }, [scheduleCloudSave]);
+
+    setCloudSaveStatus('saving');
+    const op = mig.cloudHasData
+      ? Promise.resolve({
+          career: chosen,
+          meta: mig.cloudMeta ?? {
+            createdAt: Date.now(),
+            lastSaved: Date.now(),
+            totalCoinsEarned: chosen.coins,
+            totalWins: chosen.wonEvents.length,
+            totalRaces: chosen.raceResults.length,
+            guestMigrated: true,
+            schemaVersion: 1,
+          },
+        })
+      : initializeNewPlayerAtomic({
+          uid: mig.uid,
+          initialCareer: chosen,
+          displayName: activeUser.displayName,
+          email: activeUser.email,
+          photoUrl: activeUser.photoUrl,
+          guestMigrated: true,
+        });
+
+    void op
+      .then((res) => {
+        guestMigratedRef.current = true;
+        cloudMetaRef.current = res.meta;
+        setPendingMigration(null);
+        pendingMigrationRef.current = null;
+        careerRef.current = res.career;
+        setCareer(res.career);
+        setFocusedCarId(res.career.selectedGlbCar);
+        engineRef.current?.updateCareer(res.career);
+        setProfileLoaded(true);
+        setCloudSaveStatus('saved');
+      })
+      .catch((err) => {
+        console.warn('[Migration] Failed initializing cloud profile:', err);
+        setCloudLoadError('Unable to initialize your cloud account. Please retry.');
+        setCloudSaveStatus('error');
+      });
+  }, []);
 
   const handleSaveNickname = useCallback((name: string) => {
     const clean = name.trim().slice(0, 18);
@@ -2057,20 +2595,83 @@ export default function App() {
   );
 
   const handleBuyGlbCar = useCallback(
-    (carId: GlbCarId): { ok: boolean; shortfall: number } => {
+    async (
+      carId: GlbCarId
+    ): Promise<{ ok: boolean; shortfall: number; message?: string }> => {
+      if (purchaseInFlightRef.current) {
+        return {
+          ok: false,
+          shortfall: 0,
+          message: 'Purchase already in progress...',
+        };
+      }
+
+      const user = authUserRef.current;
+      if (user) {
+        if (!profileLoadedRef.current) {
+          return {
+            ok: false,
+            shortfall: 0,
+            message: 'Wait for your cloud save to finish loading.',
+          };
+        }
+        purchaseInFlightRef.current = true;
+        setPurchaseBusy(true);
+        setCloudSaveStatus('saving');
+        try {
+          const txRes = await executeAtomicCarPurchaseRtdb(user.uid, carId);
+          if (txRes.ok && txRes.career) {
+            careerRef.current = txRes.career;
+            setCareer(txRes.career);
+            setFocusedCarId(txRes.career.selectedGlbCar);
+            engineRef.current?.setPreviewGlbCar(null);
+            engineRef.current?.updateCareer(txRes.career);
+            if (cloudMetaRef.current && txRes.lastSaved) {
+              cloudMetaRef.current = {
+                ...cloudMetaRef.current,
+                lastSaved: Math.max(
+                  cloudMetaRef.current.lastSaved,
+                  txRes.lastSaved
+                ),
+              };
+            }
+            setCloudSaveStatus('saved');
+            return { ok: true, shortfall: 0, message: txRes.message };
+          }
+          if (txRes.career) {
+            careerRef.current = txRes.career;
+            setCareer(txRes.career);
+            engineRef.current?.updateCareer(txRes.career);
+          }
+          setCloudSaveStatus(
+            txRes.reason === 'offline' || txRes.reason === 'network_error'
+              ? 'offline_pending'
+              : 'saved'
+          );
+          return {
+            ok: false,
+            shortfall: txRes.shortfall,
+            message: txRes.message,
+          };
+        } finally {
+          purchaseInFlightRef.current = false;
+          setPurchaseBusy(false);
+        }
+      }
+
+      // Guest mode (device-local isolated storage)
       const result = purchaseGlbCar(careerRef.current, carId);
       if (result.ok) {
         careerRef.current = result.career;
         setCareer(result.career);
         setFocusedCarId(result.career.selectedGlbCar);
-        saveCareerState(result.career);
+        saveGuestCareerLocal(result.career);
         engineRef.current?.setPreviewGlbCar(null);
         engineRef.current?.updateCareer(result.career);
-        scheduleCloudSave(result.career, true);
       }
       return { ok: result.ok, shortfall: result.shortfall };
     },
-    [scheduleCloudSave]
+    []
   );
 
   const handlePreviewCar = useCallback((carId: GlbCarId | null) => {
@@ -2078,11 +2679,36 @@ export default function App() {
   }, []);
 
   const handleResetCareer = useCallback(() => {
+    const user = authUserRef.current;
     setFinishSummary(null);
     setFocusedCarId('car_1');
     engineRef.current?.setPreviewGlbCar(null);
-    updateAndSaveCareer((prev) => resetCareerProgress(prev), true);
-  }, [updateAndSaveCareer]);
+    const fresh = resetCareerProgress(careerRef.current);
+    careerRef.current = fresh;
+    setCareer(fresh);
+    engineRef.current?.updateCareer(fresh);
+    if (user && profileLoadedRef.current) {
+      setCloudSaveStatus('saving');
+      void saveFullMigratedProfile(user.uid, fresh, {
+        displayName: user.displayName,
+        email: user.email,
+        photoUrl: user.photoUrl,
+        existingMeta: cloudMetaRef.current,
+      })
+        .then((res) => {
+          if (cloudMetaRef.current) {
+            cloudMetaRef.current = {
+              ...cloudMetaRef.current,
+              lastSaved: res.lastSaved,
+            };
+          }
+          setCloudSaveStatus('saved');
+        })
+        .catch(() => setCloudSaveStatus('error'));
+    } else {
+      saveGuestCareerLocal(fresh);
+    }
+  }, []);
 
   const handleToggleMute = useCallback(() => {
     updateAndSaveCareer((prev) => ({
@@ -2544,21 +3170,18 @@ export default function App() {
           authUser={authUser}
           authLoading={authLoading}
           authError={authError}
-          cloudSaving={cloudSaving}
+          cloudSaveStatus={cloudSaveStatus}
+          signingOut={signingOut}
+          purchaseBusy={purchaseBusy}
           firebaseConfigured={firebaseAvailability.configured}
           compactLandscape={compactWorkshopLandscape}
           showFullscreenButton={showFullscreenControl}
           fullscreenActive={fullscreenActive}
           onRequestFullscreen={() => void handleToggleFullscreen(true)}
           onSignIn={() => {
-            setGuestSessionActive(false);
-            try {
-              sessionStorage.removeItem('drn_guest_session');
-            } catch {
-              // Ignore storage error
-            }
+            setAuthError(null);
+            setLinkingGuestOpen(true);
           }}
-          onSignInRedirect={() => handleSignIn(true)}
           onSignOut={() => void handleSignOut()}
           onDismissAuthError={() => setAuthError(null)}
           onOpenMultiplayer={() => {
@@ -2873,32 +3496,132 @@ export default function App() {
         >
           <Loader2 className="w-7 h-7 animate-spin text-amber-400" />
           <p className="mt-3 text-xs uppercase tracking-[0.22em] text-zinc-400">
-            Drift Race Nepal
+            Restoring Session...
           </p>
         </div>
       )}
 
-      {authReady && !authUser && !guestSessionActive && screen === 'title' && (
-        <AuthGateModal
-          firebaseConfigured={firebaseAvailability.configured}
-          authError={authError}
-          authLoading={authLoading}
-          onGoogleSignIn={(preferRedirect) => handleSignIn(preferRedirect)}
-          onGuestReady={(displayName) => {
-            setGuestSessionActive(true);
-            try {
-              sessionStorage.setItem('drn_guest_session', '1');
-            } catch {
-              // Ignore storage error
-            }
-            if (displayName) {
-              setMpSavedNickname(displayName);
-              networkRef.current?.setProfile(displayName, null);
-            }
-          }}
-          onClearError={() => setAuthError(null)}
-        />
+      {authReady && authUser && !profileLoaded && !pendingMigration && (
+        <div
+          data-testid="cloud-profile-loading-gate"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Loading player cloud profile"
+          className="fixed inset-0 z-[82] flex items-center justify-center p-4 bg-stone-950/92 text-zinc-100"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-white/12 bg-zinc-950/95 p-6 text-center shadow-2xl">
+            {cloudLoadError ? (
+              <>
+                <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
+                <h2 className="mt-3 font-display text-xl font-bold text-white">
+                  Could Not Load Cloud Save
+                </h2>
+                <p className="mt-1.5 text-xs text-zinc-300 leading-relaxed">
+                  {cloudLoadError}
+                </p>
+                <p className="mt-2 text-[11px] text-zinc-500">
+                  Your saved progress has not been reset or overwritten.
+                </p>
+                <div className="mt-4 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    data-testid="btn-retry-cloud-load"
+                    onClick={() => {
+                      setCloudLoadError(null);
+                      setAuthReloadNonce((n) => n + 1);
+                    }}
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 font-semibold text-sm cursor-pointer"
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>Retry Loading Save</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void performCompleteSignOut()}
+                    className="w-full min-h-[40px] rounded-lg border border-stone-700 bg-stone-900 hover:bg-stone-800 text-zinc-200 text-xs font-semibold cursor-pointer"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <Loader2 className="w-7 h-7 animate-spin text-amber-400 mx-auto" />
+                <h2 className="mt-3 font-display text-lg font-bold text-white">
+                  Syncing Garage & Progress
+                </h2>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Loading your saved coins, cars, and races...
+                </p>
+              </>
+            )}
+          </div>
+        </div>
       )}
+
+      {logoutWarning && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="logout-warning-modal"
+          className="fixed inset-0 z-[85] flex items-center justify-center p-4 bg-black/75"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-amber-400/50 bg-zinc-950 p-5 text-zinc-100 shadow-2xl">
+            <h2 className="font-display text-lg font-bold text-amber-300">
+              Pending Changes Not Synced
+            </h2>
+            <p className="mt-1.5 text-xs text-zinc-300 leading-relaxed">
+              {logoutWarning}
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="min-h-[40px] rounded-lg bg-amber-400 hover:bg-amber-300 text-stone-950 font-semibold text-xs cursor-pointer"
+              >
+                Retry Save
+              </button>
+              <button
+                type="button"
+                onClick={() => void performCompleteSignOut()}
+                className="min-h-[40px] rounded-lg border border-stone-600 bg-stone-900 hover:bg-stone-800 text-zinc-200 font-semibold text-xs cursor-pointer"
+              >
+                Sign Out Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {authReady &&
+        ((!authUser && !guestSessionActive && screen === 'title') ||
+          (!authUser && linkingGuestOpen)) && (
+          <AuthGateModal
+            firebaseConfigured={firebaseAvailability.configured}
+            authError={authError}
+            authLoading={authLoading}
+            isLinkingGuest={linkingGuestOpen && guestSessionActive}
+            onGoogleSignIn={() => handleSignIn()}
+            onCancelLink={() => {
+              setLinkingGuestOpen(false);
+              setAuthError(null);
+            }}
+            onGuestReady={(displayName) => {
+              setGuestSessionActive(true);
+              setLinkingGuestOpen(false);
+              try {
+                sessionStorage.setItem('drn_guest_session', '1');
+              } catch {
+                // Ignore storage error
+              }
+              if (displayName) {
+                setMpSavedNickname(displayName);
+                networkRef.current?.setProfile(displayName, null);
+              }
+            }}
+            onClearError={() => setAuthError(null)}
+          />
+        )}
 
       <LoadingScreen
         state={loadingState}

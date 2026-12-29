@@ -23,8 +23,8 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { isPopupRelatedErrorMessage } from '../firebase/authFlow';
 import { getCurrentAppHostname } from '../firebase/client';
+import type { CloudSaveStatusKind } from '../game/playerCloudStore';
 import {
   CAR_COLOR_OPTIONS,
   EVENTS_META,
@@ -55,10 +55,11 @@ interface WorkshopScreenProps {
   } | null;
   authLoading: boolean;
   authError: string | null;
-  cloudSaving: boolean;
+  cloudSaveStatus: CloudSaveStatusKind;
+  signingOut?: boolean;
+  purchaseBusy?: boolean;
   firebaseConfigured: boolean;
   onSignIn: () => void;
-  onSignInRedirect?: () => void;
   onSignOut: () => void;
   onDismissAuthError: () => void;
   onOpenMultiplayer: () => void;
@@ -67,7 +68,11 @@ interface WorkshopScreenProps {
   onFocusCar: (carId: GlbCarId) => void;
   onSelectGlbCar: (carId: GlbCarId) => void;
   onSelectColor: (colorId: CarColorId) => void;
-  onBuyGlbCar: (carId: GlbCarId) => { ok: boolean; shortfall: number };
+  onBuyGlbCar: (
+    carId: GlbCarId
+  ) =>
+    | { ok: boolean; shortfall: number; message?: string }
+    | Promise<{ ok: boolean; shortfall: number; message?: string }>;
   onOpenGarage: (focusCarId?: GlbCarId) => void;
   onOpenMap: () => void;
   onOpenSettings: () => void;
@@ -99,10 +104,11 @@ export function WorkshopScreen({
   authUser,
   authLoading,
   authError,
-  cloudSaving,
+  cloudSaveStatus,
+  signingOut = false,
+  purchaseBusy = false,
   firebaseConfigured,
   onSignIn,
-  onSignInRedirect,
   onSignOut,
   onDismissAuthError,
   onOpenMultiplayer,
@@ -125,18 +131,35 @@ export function WorkshopScreen({
   onRequestFullscreen,
 }: WorkshopScreenProps) {
   const [confirmingPurchase, setConfirmingPurchase] = useState(false);
+  const [localBuying, setLocalBuying] = useState(false);
   const [purchaseNotice, setPurchaseNotice] = useState<string | null>(null);
   const [copiedDomain, setCopiedDomain] = useState(false);
   const currentHostname = getCurrentAppHostname();
+  const isBuying = purchaseBusy || localBuying;
   const isUnauthorizedDomainAuthError = Boolean(
     authError &&
       (authError.includes('Authorized domains') ||
         authError.includes('Authorized Domains') ||
         authError.includes('auth/unauthorized-domain'))
   );
-  const showRedirectFallbackButton = Boolean(
-    onSignInRedirect && isPopupRelatedErrorMessage(authError)
-  );
+  const cloudStatusLabel =
+    cloudSaveStatus === 'saving'
+      ? 'Saving...'
+      : cloudSaveStatus === 'loading'
+        ? 'Loading...'
+        : cloudSaveStatus === 'offline_pending'
+          ? 'Offline — pending'
+          : cloudSaveStatus === 'error'
+            ? 'Save failed — retrying'
+            : 'Progress saved';
+  const cloudStatusTone =
+    cloudSaveStatus === 'error'
+      ? 'text-rose-300'
+      : cloudSaveStatus === 'offline_pending'
+        ? 'text-amber-300'
+        : cloudSaveStatus === 'saving' || cloudSaveStatus === 'loading'
+          ? 'text-sky-300'
+          : 'text-emerald-300';
 
   useEffect(() => {
     setConfirmingPurchase(false);
@@ -169,13 +192,22 @@ export function WorkshopScreen({
     }
   };
 
-  const handleConfirmPurchase = () => {
-    const res = onBuyGlbCar(focusedSpec.id);
-    setConfirmingPurchase(false);
-    if (res.ok) {
-      setPurchaseNotice(`${focusedSpec.label} unlocked & selected!`);
-    } else {
-      setPurchaseNotice(`Need ${res.shortfall} more Coins.`);
+  const handleConfirmPurchase = async () => {
+    if (isBuying) return;
+    setLocalBuying(true);
+    setPurchaseNotice(null);
+    try {
+      const res = await onBuyGlbCar(focusedSpec.id);
+      setConfirmingPurchase(false);
+      if (res.ok) {
+        setPurchaseNotice(res.message ?? `${focusedSpec.label} unlocked & selected!`);
+      } else {
+        setPurchaseNotice(
+          res.message ?? `Need ${res.shortfall} more Coins.`
+        );
+      }
+    } finally {
+      setLocalBuying(false);
     }
   };
 
@@ -298,22 +330,30 @@ export function WorkshopScreen({
                     {authUser.displayName.charAt(0).toUpperCase()}
                   </span>
                 )}
-                <div className="hidden lg:flex flex-col leading-none max-w-[116px]">
+                <div className="hidden lg:flex flex-col leading-none max-w-[138px]">
                   <span className="text-[11px] font-bold text-zinc-100 truncate">
                     {authUser.displayName}
                   </span>
-                  <span className="mt-0.5 inline-flex items-center gap-1 text-[9px] text-emerald-300">
-                    <Cloud className="w-2.5 h-2.5" />
-                    {cloudSaving ? 'Saving' : 'Synced'}
+                  <span
+                    data-testid="cloud-save-status"
+                    className={`mt-0.5 inline-flex items-center gap-1 text-[9px] whitespace-nowrap ${cloudStatusTone}`}
+                  >
+                    <Cloud className="w-2.5 h-2.5 shrink-0" />
+                    {cloudStatusLabel}
                   </span>
                 </div>
                 <button
                   type="button"
                   data-testid="btn-sign-out"
+                  disabled={signingOut}
                   onClick={onSignOut}
                   aria-label="Sign out"
-                  title={`Sign out (${authUser.displayName})`}
-                  className="inline-flex items-center justify-center rounded p-1 text-zinc-300 hover:text-amber-300 hover:bg-zinc-800/80 transition-colors cursor-pointer"
+                  title={
+                    signingOut
+                      ? 'Saving progress...'
+                      : `Sign out (${authUser.displayName})`
+                  }
+                  className="inline-flex items-center justify-center rounded p-1 text-zinc-300 hover:text-amber-300 hover:bg-zinc-800/80 disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -399,18 +439,6 @@ export function WorkshopScreen({
                       )}
                     </button>
                   </div>
-                )}
-                {showRedirectFallbackButton && (
-                  <button
-                    type="button"
-                    data-testid="btn-sign-in-redirect"
-                    disabled={authLoading}
-                    onClick={onSignInRedirect}
-                    className="mt-2 inline-flex items-center gap-1 rounded border border-amber-400/70 bg-amber-400/20 hover:bg-amber-400/30 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-amber-100 cursor-pointer disabled:opacity-60"
-                  >
-                    <LogIn className="w-3 h-3 shrink-0" />
-                    <span>{authLoading ? 'Redirecting...' : 'Sign In via Redirect'}</span>
-                  </button>
                 )}
               </div>
               <button
@@ -657,16 +685,18 @@ export function WorkshopScreen({
                   <button
                     type="button"
                     data-testid="workshop-btn-confirm-buy"
-                    onClick={handleConfirmPurchase}
-                    className="rounded bg-amber-400 hover:bg-amber-300 text-zinc-950 font-extrabold text-xs py-1.5 cursor-pointer"
+                    disabled={isBuying}
+                    onClick={() => void handleConfirmPurchase()}
+                    className="rounded bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-zinc-950 font-extrabold text-xs py-1.5 cursor-pointer"
                   >
-                    Buy · {focusedSpec.price} C
+                    {isBuying ? 'Buying...' : `Buy · ${focusedSpec.price} C`}
                   </button>
                   <button
                     type="button"
                     data-testid="workshop-btn-cancel-buy"
+                    disabled={isBuying}
                     onClick={() => setConfirmingPurchase(false)}
-                    className="rounded border border-zinc-600 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 font-semibold text-xs py-1.5 cursor-pointer"
+                    className="rounded border border-zinc-600 bg-zinc-900 hover:bg-zinc-800 disabled:opacity-60 text-zinc-200 font-semibold text-xs py-1.5 cursor-pointer"
                   >
                     Cancel
                   </button>

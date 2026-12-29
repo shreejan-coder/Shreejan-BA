@@ -3,13 +3,17 @@ import {
   AlertCircle,
   ArrowLeft,
   CheckCircle2,
+  ExternalLink,
   Loader2,
   LogIn,
   Mail,
   User as UserIcon,
   UserPlus,
 } from 'lucide-react';
-import { isPopupRelatedErrorMessage } from '../firebase/authFlow';
+import {
+  isEmbeddedInIframe,
+  isIframeBlockedAuthMessage,
+} from '../firebase/authFlow';
 import {
   createEmailAccount,
   normalizeAuthError,
@@ -25,8 +29,10 @@ interface AuthGateModalProps {
   firebaseConfigured: boolean;
   authError: string | null;
   authLoading: boolean;
-  onGoogleSignIn: (preferRedirect?: boolean) => void;
+  isLinkingGuest?: boolean;
+  onGoogleSignIn: () => void;
   onGuestReady: (displayName?: string) => void;
+  onCancelLink?: () => void;
   onClearError: () => void;
 }
 
@@ -34,8 +40,10 @@ export function AuthGateModal({
   firebaseConfigured,
   authError,
   authLoading,
+  isLinkingGuest = false,
   onGoogleSignIn,
   onGuestReady,
+  onCancelLink,
   onClearError,
 }: AuthGateModalProps) {
   const [mode, setMode] = useState<AuthModalMode>('login');
@@ -47,7 +55,9 @@ export function AuthGateModal({
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
 
   const displayedError = localError || authError;
-  const showRedirectHint = isPopupRelatedErrorMessage(displayedError);
+  const embedded = isEmbeddedInIframe();
+  const showOpenInBrowser =
+    embedded && isIframeBlockedAuthMessage(displayedError);
 
   const clearMessages = () => {
     setLocalError(null);
@@ -62,6 +72,7 @@ export function AuthGateModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy || authLoading) return;
     clearMessages();
 
     const cleanEmail = email.trim();
@@ -104,6 +115,7 @@ export function AuthGateModal({
           email: cleanEmail,
           password,
           username: username.trim() || undefined,
+          linkExistingGuest: isLinkingGuest,
         });
       } catch (err) {
         setLocalError(normalizeAuthError(err));
@@ -124,6 +136,7 @@ export function AuthGateModal({
   };
 
   const handleGuestClick = async () => {
+    if (busy || authLoading) return;
     clearMessages();
     if (!firebaseConfigured) {
       onGuestReady('Guest Driver');
@@ -139,7 +152,10 @@ export function AuthGateModal({
           ? String((err as { code?: unknown }).code ?? '')
           : '';
       // If Anonymous auth isn't enabled yet in Firebase Console, still allow entering as local guest cleanly
-      if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+      if (
+        code === 'auth/operation-not-allowed' ||
+        code === 'auth/admin-restricted-operation'
+      ) {
         onGuestReady('Guest Driver');
         return;
       }
@@ -150,6 +166,8 @@ export function AuthGateModal({
   };
 
   const isDisabled = busy || authLoading;
+  const currentAppUrl =
+    typeof window !== 'undefined' ? window.location.href : '';
 
   return (
     <div
@@ -173,15 +191,17 @@ export function AuthGateModal({
             DRIFT RACE <span className="text-amber-400">NEPAL</span>
           </div>
           <p className="mt-1 text-xs sm:text-sm text-zinc-400">
-            {mode === 'login'
-              ? 'Sign in to sync your garage, coins, and championship progress.'
-              : mode === 'signup'
-                ? 'Create your driver account and save progress across devices.'
-                : 'Reset your password using your account email.'}
+            {isLinkingGuest
+              ? 'Connect an account to keep your guest coins, cars, and progress safe across devices.'
+              : mode === 'login'
+                ? 'Sign in to sync your garage, coins, and championship progress.'
+                : mode === 'signup'
+                  ? 'Create your driver account and save progress across devices.'
+                  : 'Reset your password using your account email.'}
           </p>
         </div>
 
-        {/* Google Sign-In */}
+        {/* Google Sign-In (Single smart button: auto-picks popup on desktop, redirect on mobile) */}
         {mode !== 'forgot' && firebaseConfigured && (
           <>
             <button
@@ -190,8 +210,9 @@ export function AuthGateModal({
               data-testid="auth-btn-google"
               disabled={isDisabled}
               onClick={() => {
+                if (isDisabled) return;
                 clearMessages();
-                onGoogleSignIn(false);
+                onGoogleSignIn();
               }}
               className="w-full min-h-[44px] inline-flex items-center justify-center gap-2.5 rounded-lg bg-white hover:bg-zinc-100 disabled:opacity-60 text-stone-950 font-semibold text-sm px-4 transition-colors cursor-pointer"
             >
@@ -200,24 +221,10 @@ export function AuthGateModal({
               ) : (
                 <LogIn className="w-4 h-4" />
               )}
-              <span>Continue with Google</span>
+              <span>
+                {authLoading ? 'Signing in...' : 'Continue with Google'}
+              </span>
             </button>
-
-            {showRedirectHint && (
-              <button
-                type="button"
-                data-allow-longpress="true"
-                data-testid="auth-btn-google-redirect"
-                disabled={isDisabled}
-                onClick={() => {
-                  clearMessages();
-                  onGoogleSignIn(true);
-                }}
-                className="mt-2 w-full min-h-[38px] rounded-lg border border-amber-400/50 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 text-xs font-semibold cursor-pointer"
-              >
-                Sign In with Google via Redirect
-              </button>
-            )}
 
             <div className="my-4 flex items-center gap-3 text-[11px] uppercase tracking-wider text-zinc-500">
               <div className="flex-1 h-px bg-white/10" />
@@ -232,10 +239,24 @@ export function AuthGateModal({
           <div
             role="alert"
             data-testid="auth-error-banner"
-            className="mb-3 flex items-start gap-2 rounded-lg border border-red-500/60 bg-red-950/50 px-3 py-2 text-xs text-red-200"
+            className="mb-3 rounded-lg border border-red-500/60 bg-red-950/50 px-3 py-2.5 text-xs text-red-200 space-y-2"
           >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
-            <span>{displayedError}</span>
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-400" />
+              <span className="leading-snug">{displayedError}</span>
+            </div>
+            {showOpenInBrowser && currentAppUrl && (
+              <a
+                href={currentAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="auth-open-browser-link"
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-400/60 bg-amber-400/15 hover:bg-amber-400/25 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200 transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                <span>Open Game in Browser Tab</span>
+              </a>
+            )}
           </div>
         )}
         {resetSentMsg && (
@@ -257,7 +278,7 @@ export function AuthGateModal({
                   htmlFor="auth-username"
                   className="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-1"
                 >
-                  Username (multiplayer name)
+                  Username (optional)
                 </label>
                 <div className="relative">
                   <UserIcon className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -312,7 +333,7 @@ export function AuthGateModal({
                       onClick={() => switchMode('forgot')}
                       className="text-[11px] font-medium text-amber-300 hover:text-amber-200 cursor-pointer"
                     >
-                      Forgot password?
+                      Forgot Password?
                     </button>
                   )}
                 </div>
@@ -343,11 +364,13 @@ export function AuthGateModal({
                 <UserPlus className="w-4 h-4" />
               ) : null}
               <span>
-                {mode === 'login'
-                  ? 'Sign In'
-                  : mode === 'signup'
-                    ? 'Create Account'
-                    : 'Send Reset Link'}
+                {busy
+                  ? 'Please wait...'
+                  : mode === 'login'
+                    ? 'Sign In'
+                    : mode === 'signup'
+                      ? 'Create Account'
+                      : 'Send Reset Link'}
               </span>
             </button>
 
@@ -377,18 +400,36 @@ export function AuthGateModal({
           </form>
         )}
 
-        {/* Continue as Guest */}
-        <div className="mt-4 pt-3 border-t border-white/10">
-          <button
-            type="button"
-            data-allow-longpress="true"
-            data-testid="auth-btn-guest"
-            disabled={isDisabled}
-            onClick={() => void handleGuestClick()}
-            className="w-full min-h-[42px] rounded-lg border border-stone-600 bg-stone-800/80 hover:bg-stone-700 disabled:opacity-60 text-stone-100 font-semibold text-sm px-4 cursor-pointer"
-          >
-            Continue as Guest
-          </button>
+        {/* Continue as Guest / Cancel Linking */}
+        <div className="mt-4 pt-3 border-t border-white/10 space-y-2">
+          {isLinkingGuest && onCancelLink ? (
+            <button
+              type="button"
+              data-allow-longpress="true"
+              data-testid="auth-btn-cancel-link"
+              disabled={isDisabled}
+              onClick={onCancelLink}
+              className="w-full min-h-[42px] rounded-lg border border-stone-600 bg-stone-800/80 hover:bg-stone-700 disabled:opacity-60 text-stone-100 font-semibold text-sm px-4 cursor-pointer"
+            >
+              Keep Playing as Guest
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                data-allow-longpress="true"
+                data-testid="auth-btn-guest"
+                disabled={isDisabled}
+                onClick={() => void handleGuestClick()}
+                className="w-full min-h-[42px] rounded-lg border border-stone-600 bg-stone-800/80 hover:bg-stone-700 disabled:opacity-60 text-stone-100 font-semibold text-sm px-4 cursor-pointer"
+              >
+                {busy ? 'Opening Garage...' : 'Continue as Guest'}
+              </button>
+              <p className="text-[11px] text-center text-zinc-500 leading-snug">
+                Guest progress is stored only in this browser and may be lost if storage is cleared before linking an account.
+              </p>
+            </>
+          )}
         </div>
       </div>
     </div>

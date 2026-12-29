@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   extractAuthErrorCode,
+  isIframeBlockedAuthMessage,
   isLocalOrPreviewHost,
+  isMobileAuthEnvironment,
   isPopupRelatedErrorMessage,
   isWithinRedirectLoopGuard,
   normalizeAuthErrorMessage,
@@ -12,6 +14,8 @@ import {
   resolveFirebaseAuthDomain,
   serializePendingRedirect,
   shouldFallbackToRedirect,
+  shouldPreferRedirectForGoogle,
+  shouldReportRedirectFailure,
 } from './authFlow.ts';
 
 test('extractAuthErrorCode extracts Firebase auth error codes from objects and strings', () => {
@@ -32,6 +36,73 @@ test('shouldFallbackToRedirect triggers only for popup-blocked or unsupported po
   assert.equal(shouldFallbackToRedirect({ code: 'auth/popup-closed-by-user' }), false);
   assert.equal(shouldFallbackToRedirect({ code: 'auth/cancelled-popup-request' }), false);
   assert.equal(shouldFallbackToRedirect({ code: 'auth/unauthorized-domain' }), false);
+});
+
+test('shouldPreferRedirectForGoogle uses redirect only on mobile outside embedded iframes', () => {
+  const iosSafari =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
+  const androidChrome =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+  const desktopChrome =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+  assert.equal(isMobileAuthEnvironment(iosSafari), true);
+  assert.equal(isMobileAuthEnvironment(androidChrome), true);
+  assert.equal(isMobileAuthEnvironment(desktopChrome), false);
+
+  assert.equal(shouldPreferRedirectForGoogle({ userAgent: iosSafari, isEmbeddedIframe: false }), true);
+  assert.equal(shouldPreferRedirectForGoogle({ userAgent: androidChrome, isEmbeddedIframe: false }), true);
+  assert.equal(shouldPreferRedirectForGoogle({ userAgent: iosSafari, isEmbeddedIframe: true }), false);
+  assert.equal(shouldPreferRedirectForGoogle({ userAgent: desktopChrome, isEmbeddedIframe: false }), false);
+  assert.equal(shouldPreferRedirectForGoogle({ userAgent: desktopChrome, isEmbeddedIframe: true }), false);
+});
+
+test('shouldReportRedirectFailure never reports error when onAuthStateChanged restored a user', () => {
+  assert.equal(
+    shouldReportRedirectFailure({
+      hadPendingRedirect: true,
+      redirectUserPresent: false,
+      restoredSignedInUserPresent: true,
+      redirectError: null,
+    }),
+    false
+  );
+  assert.equal(
+    shouldReportRedirectFailure({
+      hadPendingRedirect: true,
+      redirectUserPresent: true,
+      restoredSignedInUserPresent: false,
+      redirectError: null,
+    }),
+    false
+  );
+  assert.equal(
+    shouldReportRedirectFailure({
+      hadPendingRedirect: true,
+      redirectUserPresent: false,
+      restoredSignedInUserPresent: false,
+      redirectError: null,
+    }),
+    true
+  );
+  assert.equal(
+    shouldReportRedirectFailure({
+      hadPendingRedirect: false,
+      redirectUserPresent: false,
+      restoredSignedInUserPresent: false,
+      redirectError: { code: 'auth/redirect-cancelled-by-user' },
+    }),
+    false
+  );
+  assert.equal(
+    shouldReportRedirectFailure({
+      hadPendingRedirect: false,
+      redirectUserPresent: false,
+      restoredSignedInUserPresent: false,
+      redirectError: { code: 'auth/network-request-failed' },
+    }),
+    true
+  );
 });
 
 test('resolveFirebaseAuthDomain stays on default Firebase authDomain unless proxy flag is enabled on a deployed host', () => {
@@ -86,7 +157,7 @@ test('pending redirect serialization and loop guard prevent infinite redirects a
   assert.equal(parsePendingRedirect('{bad-json', now), null);
 });
 
-test('normalizeAuthErrorMessage gives clear actionable copy and keeps unauthorized-domain hostname', () => {
+test('normalizeAuthErrorMessage gives clear actionable copy and detects iframe-blocked popups', () => {
   const unauth = normalizeAuthErrorMessage(
     { code: 'auth/unauthorized-domain' },
     'shreejan-ba.vercel.app'
@@ -96,7 +167,20 @@ test('normalizeAuthErrorMessage gives clear actionable copy and keeps unauthoriz
 
   const blocked = normalizeAuthErrorMessage({ code: 'auth/popup-blocked' }, 'shreejan-ba.vercel.app');
   assert.equal(isPopupRelatedErrorMessage(blocked), true);
-  assert.match(blocked, /redirect/i);
+  assert.equal(isIframeBlockedAuthMessage(blocked), true);
+  assert.match(blocked, /browser tab/i);
+
+  const unsupported = normalizeAuthErrorMessage(
+    { code: 'auth/operation-not-supported-in-this-environment' },
+    'ais-dev.run.app'
+  );
+  assert.equal(isIframeBlockedAuthMessage(unsupported), true);
+
+  const linked = normalizeAuthErrorMessage(
+    { code: 'auth/credential-already-in-use' },
+    'shreejan-ba.vercel.app'
+  );
+  assert.match(linked, /already registered/i);
 
   const cancelled = normalizeAuthErrorMessage(
     { code: 'auth/cancelled-popup-request' },

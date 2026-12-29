@@ -8,9 +8,13 @@ import {
   browserLocalPersistence,
   browserPopupRedirectResolver,
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
+  linkWithRedirect,
   onAuthStateChanged,
   sendPasswordResetEmail,
   setPersistence,
@@ -25,6 +29,7 @@ import {
 } from 'firebase/auth';
 import {
   AUTH_REDIRECT_PENDING_KEY,
+  extractAuthErrorCode,
   isEmbeddedInIframe,
   isWithinRedirectLoopGuard,
   normalizeAuthErrorMessage,
@@ -32,6 +37,7 @@ import {
   resolveFirebaseAuthDomain,
   serializePendingRedirect,
   shouldFallbackToRedirect,
+  shouldPreferRedirectForGoogle,
 } from './authFlow';
 import { getDatabase, onValue, ref, type Database } from 'firebase/database';
 import {
@@ -166,6 +172,7 @@ let initialized = false;
 let initErrorReason: string | null = null;
 let firestoreOffline = false;
 let connectionTested = false;
+let authPersistencePromise: Promise<void> | null = null;
 
 function ensureInitialized(): void {
   if (initialized) return;
@@ -173,7 +180,7 @@ function ensureInitialized(): void {
   cachedConfig = readRuntimeFirebaseConfig();
   if (!cachedConfig) {
     initErrorReason =
-      'Firebase is not configured yet. Configure Authentication, Firestore, and Realtime Database in Firebase Console and set VITE_FIREBASE_* secrets (or firebase-applet-config.json).';
+      'Firebase is not configured yet. Configure Authentication and Realtime Database in Firebase Console and set VITE_FIREBASE_* secrets (or firebase-applet-config.json).';
     return;
   }
 
@@ -181,7 +188,12 @@ function ensureInitialized(): void {
     cachedApp = initializeApp(cachedConfig);
     cachedAuth = getAuth(cachedApp);
     if (typeof window !== 'undefined') {
-      void setPersistence(cachedAuth, browserLocalPersistence).catch(() => {});
+      authPersistencePromise = setPersistence(
+        cachedAuth,
+        browserLocalPersistence
+      ).catch(() => {});
+    } else {
+      authPersistencePromise = Promise.resolve();
     }
     cachedDb = cachedConfig.firestoreDatabaseId
       ? getFirestore(cachedApp, cachedConfig.firestoreDatabaseId)
@@ -203,6 +215,22 @@ function ensureInitialized(): void {
     initErrorReason =
       err instanceof Error ? err.message : 'Unable to initialize Firebase services.';
   }
+}
+
+/**
+ * Ensures Firebase browserLocalPersistence has finished initializing before
+ * reading redirect results or performing non-popup auth operations.
+ */
+export async function ensureAuthPersistence(): Promise<void> {
+  ensureInitialized();
+  if (authPersistencePromise) {
+    await authPersistencePromise;
+  }
+}
+
+export function getFirebaseAuthDomain(): string | null {
+  ensureInitialized();
+  return cachedConfig?.authDomain ?? null;
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {
@@ -308,6 +336,7 @@ export async function signInAnonymouslyIfNeeded(): Promise<User> {
       'Firebase Authentication is not configured yet. Please configure Firebase settings first.'
     );
   }
+  await ensureAuthPersistence();
   if (auth.currentUser) {
     return auth.currentUser;
   }
@@ -401,6 +430,7 @@ let cachedRedirectOutcomePromise: Promise<RedirectResultOutcome> | null = null;
 /**
  * Resolves a pending Google redirect sign-in exactly once per page load
  * so React StrictMode double-mounts never trigger duplicate redirect reads.
+ * Waits for browserLocalPersistence to finish initializing before reading.
  */
 export function consumeGoogleRedirectResult(): Promise<RedirectResultOutcome> {
   if (cachedRedirectOutcomePromise) return cachedRedirectOutcomePromise;
@@ -415,8 +445,13 @@ export function consumeGoogleRedirectResult(): Promise<RedirectResultOutcome> {
       return { user: null, hadPendingRedirect: false, error: null };
     }
     try {
+      await ensureAuthPersistence();
       const result = await getRedirectResult(auth, browserPopupRedirectResolver);
-      clearPendingRedirect();
+      // Do NOT clear pending redirect here when result is null; caller decides
+      // after onAuthStateChanged settles so a restored session is never falsely flagged.
+      if (result?.user) {
+        clearPendingRedirect();
+      }
       return {
         user: result?.user ?? null,
         hadPendingRedirect,
@@ -434,20 +469,26 @@ export function consumeGoogleRedirectResult(): Promise<RedirectResultOutcome> {
   return cachedRedirectOutcomePromise;
 }
 
+export { clearPendingRedirect };
+
 export type GoogleSignInOutcome =
   | { status: 'signed_in'; user: User }
   | { status: 'redirecting' }
   | { status: 'popup_blocked'; message: string; error: unknown }
+  | { status: 'already_in_use'; message: string; error: unknown }
   | { status: 'error'; message: string; error: unknown };
 
 /**
  * Triggers Google Sign-In directly from a click handler without awaiting anything
- * beforehand so browsers preserve the user-activation gesture for popups.
- * Automatically falls back to signInWithRedirect when popups are blocked/unsupported
- * (outside cross-origin iframes and protected against redirect loops).
+ * beforehand so desktop browsers preserve the user-activation gesture for popups.
+ * Automatically picks signInWithRedirect on mobile browsers (outside iframes)
+ * and signInWithPopup on desktop / embedded previews, with safe fallback.
+ * If the player is currently signed in as an anonymous guest, attempts account
+ * linking first to preserve their guest UID and progress.
  */
 export function startGoogleSignIn(options?: {
   preferRedirect?: boolean;
+  linkExistingGuest?: boolean;
 }): Promise<GoogleSignInOutcome> {
   const auth = getFirebaseAuth();
   if (!auth) {
@@ -462,13 +503,32 @@ export function startGoogleSignIn(options?: {
 
   const provider = createGoogleAuthProvider();
   const hostname = getCurrentAppHostname() ?? '';
+  const embedded = isEmbeddedInIframe();
+  const shouldUseRedirect =
+    options?.preferRedirect ??
+    shouldPreferRedirectForGoogle({ isEmbeddedIframe: embedded });
+  const anonUser =
+    options?.linkExistingGuest && auth.currentUser?.isAnonymous
+      ? auth.currentUser
+      : null;
 
-  if (options?.preferRedirect) {
+  if (shouldUseRedirect) {
     writePendingRedirect();
-    return signInWithRedirect(auth, provider, browserPopupRedirectResolver).then(
+    const redirectCall = anonUser
+      ? linkWithRedirect(anonUser, provider, browserPopupRedirectResolver)
+      : signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+    return redirectCall.then(
       () => ({ status: 'redirecting' as const }),
       (err: unknown) => {
         clearPendingRedirect();
+        const code = extractAuthErrorCode(err);
+        if (code === 'auth/credential-already-in-use') {
+          return {
+            status: 'already_in_use' as const,
+            message: normalizeAuthError(err),
+            error: err,
+          };
+        }
         return {
           status: 'error' as const,
           message: normalizeAuthError(err),
@@ -478,13 +538,26 @@ export function startGoogleSignIn(options?: {
     );
   }
 
-  // Call signInWithPopup synchronously inside the click event turn.
-  return signInWithPopup(auth, provider, browserPopupRedirectResolver).then(
+  // Call signInWithPopup / linkWithPopup synchronously inside the click event turn.
+  const popupCall = anonUser
+    ? linkWithPopup(anonUser, provider, browserPopupRedirectResolver)
+    : signInWithPopup(auth, provider, browserPopupRedirectResolver);
+
+  return popupCall.then(
     (cred) => {
       clearPendingRedirect();
       return { status: 'signed_in' as const, user: cred.user };
     },
     async (err: unknown): Promise<GoogleSignInOutcome> => {
+      const code = extractAuthErrorCode(err);
+      if (code === 'auth/credential-already-in-use') {
+        return {
+          status: 'already_in_use',
+          message: normalizeAuthError(err),
+          error: err,
+        };
+      }
+
       if (shouldFallbackToRedirect(err)) {
         const pending = parsePendingRedirect(readPendingRedirectRaw(), Date.now());
         const recentlyRedirected = isWithinRedirectLoopGuard(
@@ -492,12 +565,15 @@ export function startGoogleSignIn(options?: {
           hostname,
           Date.now()
         );
-        const embedded = isEmbeddedInIframe();
 
         if (!recentlyRedirected && !embedded) {
           try {
             writePendingRedirect();
-            await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+            if (anonUser) {
+              await linkWithRedirect(anonUser, provider, browserPopupRedirectResolver);
+            } else {
+              await signInWithRedirect(auth, provider, browserPopupRedirectResolver);
+            }
             return { status: 'redirecting' };
           } catch (redirectErr) {
             clearPendingRedirect();
@@ -510,9 +586,9 @@ export function startGoogleSignIn(options?: {
         }
 
         const msg = embedded
-          ? 'This embedded preview blocked the Google sign-in popup. Try "Sign In via Redirect" below or open the app in its own browser tab.'
+          ? 'This embedded preview restricted the Google sign-in popup. Open the game in a normal browser tab to sign in with Google.'
           : recentlyRedirected
-            ? 'Popup was blocked and a redirect was already attempted recently. Click "Sign In via Redirect" below to try again.'
+            ? 'Your browser blocked the Google sign-in popup. Allow popups for this site or open the game in a normal browser tab and try again.'
             : normalizeAuthError(err);
         return {
           status: 'popup_blocked',
@@ -642,6 +718,7 @@ export async function signInWithEmailAccount(
   if (!auth) {
     throw new Error('Firebase Authentication is not configured yet.');
   }
+  await ensureAuthPersistence();
   const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
   return cred.user;
 }
@@ -650,11 +727,13 @@ export async function createEmailAccount(params: {
   email: string;
   password: string;
   username?: string;
+  linkExistingGuest?: boolean;
 }): Promise<User> {
   const auth = getFirebaseAuth();
   if (!auth) {
     throw new Error('Firebase Authentication is not configured yet.');
   }
+  await ensureAuthPersistence();
   const trimmedUsername = params.username?.trim() ?? '';
   if (trimmedUsername) {
     const check = validateUsernameInput(trimmedUsername);
@@ -662,16 +741,29 @@ export async function createEmailAccount(params: {
       throw new Error(check.error ?? 'Invalid username.');
     }
   }
-  const cred = await createUserWithEmailAndPassword(
-    auth,
-    params.email.trim(),
-    params.password
-  );
-  if (trimmedUsername) {
-    await updateProfile(cred.user, { displayName: trimmedUsername }).catch(() => {});
-    await reserveUniqueUsername(cred.user.uid, trimmedUsername).catch(() => {});
+
+  let user: User;
+  if (params.linkExistingGuest && auth.currentUser?.isAnonymous) {
+    const emailCred = EmailAuthProvider.credential(
+      params.email.trim(),
+      params.password
+    );
+    const linked = await linkWithCredential(auth.currentUser, emailCred);
+    user = linked.user;
+  } else {
+    const cred = await createUserWithEmailAndPassword(
+      auth,
+      params.email.trim(),
+      params.password
+    );
+    user = cred.user;
   }
-  return cred.user;
+
+  if (trimmedUsername) {
+    await updateProfile(user, { displayName: trimmedUsername }).catch(() => {});
+    await reserveUniqueUsername(user.uid, trimmedUsername).catch(() => {});
+  }
+  return user;
 }
 
 export async function sendAccountPasswordReset(email: string): Promise<void> {
@@ -686,6 +778,10 @@ export async function signInAsGuestAccount(): Promise<User> {
   const auth = getFirebaseAuth();
   if (!auth) {
     throw new Error('Firebase Authentication is not configured yet.');
+  }
+  await ensureAuthPersistence();
+  if (auth.currentUser?.isAnonymous) {
+    return auth.currentUser;
   }
   const cred = await signInAnonymously(auth);
   return cred.user;
