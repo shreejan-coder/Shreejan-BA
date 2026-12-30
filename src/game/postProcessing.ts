@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { GpuCapabilities, PostFxMode } from './gpuCapabilities';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -244,8 +245,11 @@ export class CinematicPostProcessor {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private gradePass: ShaderPass | null = null;
+  private mode: PostFxMode = 'direct-render';
   private available = false;
   private active = false;
+  private checkedFirstRender = false;
+  private fallbackReason: string | null = null;
   private smoothedBlur = 0;
   private width = 1;
   private height = 1;
@@ -254,56 +258,111 @@ export class CinematicPostProcessor {
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
     camera: THREE.PerspectiveCamera,
-    isSoftwareGl: boolean
+    isSoftwareGl: boolean,
+    gpuCaps?: GpuCapabilities
   ) {
     this.renderer = renderer;
+    this.initComposer(scene, camera, isSoftwareGl, gpuCaps);
+  }
+
+  private initComposer(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    isSoftwareGl: boolean,
+    gpuCaps?: GpuCapabilities
+  ): void {
+    this.checkedFirstRender = false;
+    this.fallbackReason = null;
     if (isSoftwareGl) {
+      this.mode = 'direct-render';
       this.available = false;
+      this.fallbackReason = 'postfx-direct-software-gl';
+      return;
+    }
+
+    const desiredMode: PostFxMode = gpuCaps?.recommendedPostFxMode ?? 'full-half-float';
+    if (desiredMode === 'direct-render') {
+      this.mode = 'direct-render';
+      this.available = false;
+      this.fallbackReason = 'postfx-direct-capability';
       return;
     }
 
     try {
       const size = new THREE.Vector2();
-      renderer.getSize(size);
+      this.renderer.getSize(size);
       this.width = Math.max(2, Math.floor(size.x));
       this.height = Math.max(2, Math.floor(size.y));
 
+      const rtType =
+        desiredMode === 'full-half-float'
+          ? THREE.HalfFloatType
+          : THREE.UnsignedByteType;
       const rt = new THREE.WebGLRenderTarget(this.width, this.height, {
-        type: THREE.HalfFloatType,
+        type: rtType,
         samples: 0,
       });
-      const composer = new EffectComposer(renderer, rt);
+      const composer = new EffectComposer(this.renderer, rt);
       const renderPass = new RenderPass(scene, camera);
 
-      // Subtle HDR-only selective bloom: high threshold preserves matte roads & daytime clouds
-      const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(this.width, this.height),
-        0.0,
-        0.36,
-        1.04
-      );
-      bloomPass.enabled = false;
+      // Subtle HDR-only selective bloom: only enabled on full HalfFloat targets
+      const bloomPass =
+        desiredMode === 'full-half-float'
+          ? new UnrealBloomPass(
+              new THREE.Vector2(this.width, this.height),
+              0.0,
+              0.36,
+              1.04
+            )
+          : null;
+      if (bloomPass) bloomPass.enabled = false;
 
       const gradePass = new ShaderPass(CINEMATIC_GRADE_SHADER);
       const outputPass = new OutputPass();
 
       composer.addPass(renderPass);
-      composer.addPass(bloomPass);
+      if (bloomPass) composer.addPass(bloomPass);
       composer.addPass(gradePass);
       composer.addPass(outputPass);
 
       this.composer = composer;
       this.bloomPass = bloomPass;
       this.gradePass = gradePass;
+      this.mode = desiredMode;
       this.available = true;
+      if (desiredMode === 'sdr-unsigned-byte') {
+        this.fallbackReason = 'postfx-sdr-unsigned-byte';
+      }
     } catch {
+      this.mode = 'direct-render';
       this.available = false;
       this.composer = null;
+      this.bloomPass = null;
+      this.gradePass = null;
+      this.fallbackReason = 'postfx-init-exception';
     }
   }
 
   public isAvailable(): boolean {
     return this.available;
+  }
+
+  public getActiveMode(): PostFxMode {
+    return this.available ? this.mode : 'direct-render';
+  }
+
+  public getActiveFallback(): string | null {
+    return this.fallbackReason;
+  }
+
+  public rebuild(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    isSoftwareGl: boolean,
+    gpuCaps?: GpuCapabilities
+  ): void {
+    this.dispose();
+    this.initComposer(scene, camera, isSoftwareGl, gpuCaps);
   }
 
   public resetMotionBlur(): void {
@@ -320,6 +379,8 @@ export class CinematicPostProcessor {
       this.bloomPass?.resolution.set(this.width, this.height);
     } catch {
       this.available = false;
+      this.mode = 'direct-render';
+      this.fallbackReason = 'postfx-resize-exception';
     }
   }
 
@@ -332,7 +393,10 @@ export class CinematicPostProcessor {
     this.smoothedBlur += (targetBlur - this.smoothedBlur) * 0.22;
     if (this.smoothedBlur < 0.004) this.smoothedBlur = 0;
 
-    const wantBloom = cfg.selectiveBloomStrength > 0.01 && Boolean(this.bloomPass);
+    const wantBloom =
+      this.mode === 'full-half-float' &&
+      cfg.selectiveBloomStrength > 0.01 &&
+      Boolean(this.bloomPass);
     const wantPost =
       this.available &&
       this.composer &&
@@ -369,10 +433,29 @@ export class CinematicPostProcessor {
       );
       u.uVignette.value = cfg.vignette ? cfg.vignetteIntensity : 0.0;
       u.uMotionBlur.value = this.smoothedBlur;
-      this.composer.render();
+
+      if (!this.checkedFirstRender) {
+        const gl = this.renderer.getContext();
+        while (gl.getError() !== gl.NO_ERROR) {
+          // drain prior errors before checking composer health
+        }
+        this.composer.render();
+        this.checkedFirstRender = true;
+        if (gl.getError() !== gl.NO_ERROR) {
+          this.available = false;
+          this.active = false;
+          this.mode = 'direct-render';
+          this.fallbackReason = 'postfx-gl-error-direct-fallback';
+          this.renderer.render(scene, camera);
+        }
+      } else {
+        this.composer.render();
+      }
     } catch {
       this.available = false;
       this.active = false;
+      this.mode = 'direct-render';
+      this.fallbackReason = 'postfx-render-exception';
       this.renderer.render(scene, camera);
     }
   }
@@ -392,5 +475,6 @@ export class CinematicPostProcessor {
     this.bloomPass = null;
     this.gradePass = null;
     this.available = false;
+    this.mode = 'direct-render';
   }
 }

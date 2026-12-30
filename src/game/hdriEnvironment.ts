@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { FixedTimeOfDayId } from './timeCycle';
+import type { GpuCapabilities } from './gpuCapabilities';
 
 export interface HdriSkyPalette {
   zenith: [number, number, number];
@@ -179,18 +180,51 @@ export class HdriEnvironmentCache {
   private activeKey: string | null = null;
   private width: number;
   private height: number;
+  private renderer: THREE.WebGLRenderer;
+  private useFloatData = false;
   private pmrem: THREE.PMREMGenerator | null = null;
   private failed = false;
+  private fallbackReason: string | null = null;
 
-  constructor(renderer: THREE.WebGLRenderer, isLowRes: boolean) {
+  constructor(
+    renderer: THREE.WebGLRenderer,
+    isLowRes: boolean,
+    gpuCaps?: GpuCapabilities
+  ) {
+    this.renderer = renderer;
     this.width = isLowRes ? 64 : 128;
     this.height = isLowRes ? 32 : 64;
+    this.initGenerator(gpuCaps);
+  }
+
+  private initGenerator(gpuCaps?: GpuCapabilities): void {
+    this.failed = false;
+    this.fallbackReason = null;
+    this.useFloatData = Boolean(gpuCaps ? gpuCaps.canUseFloatDataTextures : false);
+
+    if (gpuCaps && !gpuCaps.canUsePmremEnv) {
+      this.pmrem = null;
+      this.failed = true;
+      this.fallbackReason = 'pmrem-disabled-capability';
+      return;
+    }
+
     try {
-      this.pmrem = new THREE.PMREMGenerator(renderer);
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
       this.pmrem.compileEquirectangularShader();
+      const gl = this.renderer.getContext();
+      if (gl.getError() !== gl.NO_ERROR) {
+        this.pmrem.dispose();
+        this.pmrem = null;
+        this.failed = true;
+        this.fallbackReason = 'pmrem-compile-gl-error';
+      } else if (!this.useFloatData) {
+        this.fallbackReason = 'hdri-sdr-unsigned-byte';
+      }
     } catch {
       this.pmrem = null;
       this.failed = true;
+      this.fallbackReason = 'pmrem-init-exception';
     }
   }
 
@@ -198,48 +232,45 @@ export class HdriEnvironmentCache {
     return !this.failed && this.pmrem !== null;
   }
 
+  public getActiveFallback(): string | null {
+    return this.fallbackReason;
+  }
+
+  public rebuild(renderer: THREE.WebGLRenderer, gpuCaps?: GpuCapabilities): void {
+    this.dispose();
+    this.renderer = renderer;
+    this.initGenerator(gpuCaps);
+  }
+
+  private checkGlHealthy(): boolean {
+    try {
+      const gl = this.renderer.getContext();
+      return gl.getError() === gl.NO_ERROR;
+    } catch {
+      return false;
+    }
+  }
+
   private bakePalette(key: string, palette: HdriSkyPalette): THREE.Texture | null {
     if (this.failed || !this.pmrem) return null;
     const cached = this.cache.get(key);
     if (cached) return cached;
 
+    // Drain any prior unrelated GL errors before checking PMREM bake health
     try {
-      const w = this.width;
-      const h = this.height;
-      const data = new Float32Array(w * h * 4);
-
-      for (let y = 0; y < h; y++) {
-        const v = (y + 0.5) / h;
-        for (let x = 0; x < w; x++) {
-          const u = (x + 0.5) / w;
-          const [r, g, b] = sampleHdriRadiance(u, v, palette);
-          const idx = (y * w + x) * 4;
-          data[idx] = r;
-          data[idx + 1] = g;
-          data[idx + 2] = b;
-          data[idx + 3] = 1.0;
-        }
+      const gl = this.renderer.getContext();
+      while (gl.getError() !== gl.NO_ERROR) {
+        // drain
       }
-
-      const eqTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
-      eqTex.mapping = THREE.EquirectangularReflectionMapping;
-      eqTex.colorSpace = THREE.LinearSRGBColorSpace;
-      eqTex.magFilter = THREE.LinearFilter;
-      eqTex.minFilter = THREE.LinearFilter;
-      eqTex.needsUpdate = true;
-
-      const envRt = this.pmrem.fromEquirectangular(eqTex);
-      eqTex.dispose();
-
-      const envTex = envRt.texture;
-      this.cache.set(key, envTex);
-      return envTex;
     } catch {
-      // Fall back to unsigned-byte SDR equirectangular map if FloatType isn't supported
+      // ignore
+    }
+
+    if (this.useFloatData) {
       try {
         const w = this.width;
         const h = this.height;
-        const data = new Uint8Array(w * h * 4);
+        const data = new Float32Array(w * h * 4);
 
         for (let y = 0; y < h; y++) {
           const v = (y + 0.5) / h;
@@ -247,14 +278,14 @@ export class HdriEnvironmentCache {
             const u = (x + 0.5) / w;
             const [r, g, b] = sampleHdriRadiance(u, v, palette);
             const idx = (y * w + x) * 4;
-            data[idx] = Math.min(255, Math.max(0, Math.round(Math.min(1, r / 2.2) * 255)));
-            data[idx + 1] = Math.min(255, Math.max(0, Math.round(Math.min(1, g / 2.2) * 255)));
-            data[idx + 2] = Math.min(255, Math.max(0, Math.round(Math.min(1, b / 2.2) * 255)));
-            data[idx + 3] = 255;
+            data[idx] = Number.isFinite(r) ? Math.max(0, r) : 0;
+            data[idx + 1] = Number.isFinite(g) ? Math.max(0, g) : 0;
+            data[idx + 2] = Number.isFinite(b) ? Math.max(0, b) : 0;
+            data[idx + 3] = 1.0;
           }
         }
 
-        const eqTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+        const eqTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
         eqTex.mapping = THREE.EquirectangularReflectionMapping;
         eqTex.colorSpace = THREE.LinearSRGBColorSpace;
         eqTex.magFilter = THREE.LinearFilter;
@@ -264,13 +295,67 @@ export class HdriEnvironmentCache {
         const envRt = this.pmrem.fromEquirectangular(eqTex);
         eqTex.dispose();
 
-        const envTex = envRt.texture;
-        this.cache.set(key, envTex);
-        return envTex;
+        if (!this.checkGlHealthy()) {
+          envRt.dispose();
+          this.useFloatData = false;
+          this.fallbackReason = 'hdri-float-gl-error-fallback-sdr';
+        } else {
+          const envTex = envRt.texture;
+          this.cache.set(key, envTex);
+          return envTex;
+        }
       } catch {
+        this.useFloatData = false;
+        this.fallbackReason = 'hdri-float-exception-fallback-sdr';
+      }
+    }
+
+    // Safe SDR UnsignedByteType equirectangular map path for mobile & non-float GPUs
+    try {
+      const w = this.width;
+      const h = this.height;
+      const data = new Uint8Array(w * h * 4);
+
+      for (let y = 0; y < h; y++) {
+        const v = (y + 0.5) / h;
+        for (let x = 0; x < w; x++) {
+          const u = (x + 0.5) / w;
+          const [r, g, b] = sampleHdriRadiance(u, v, palette);
+          const idx = (y * w + x) * 4;
+          const sr = Number.isFinite(r) ? r : 0;
+          const sg = Number.isFinite(g) ? g : 0;
+          const sb = Number.isFinite(b) ? b : 0;
+          data[idx] = Math.min(255, Math.max(0, Math.round(Math.min(1, sr / 2.2) * 255)));
+          data[idx + 1] = Math.min(255, Math.max(0, Math.round(Math.min(1, sg / 2.2) * 255)));
+          data[idx + 2] = Math.min(255, Math.max(0, Math.round(Math.min(1, sb / 2.2) * 255)));
+          data[idx + 3] = 255;
+        }
+      }
+
+      const eqTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.UnsignedByteType);
+      eqTex.mapping = THREE.EquirectangularReflectionMapping;
+      eqTex.colorSpace = THREE.LinearSRGBColorSpace;
+      eqTex.magFilter = THREE.LinearFilter;
+      eqTex.minFilter = THREE.LinearFilter;
+      eqTex.needsUpdate = true;
+
+      const envRt = this.pmrem.fromEquirectangular(eqTex);
+      eqTex.dispose();
+
+      if (!this.checkGlHealthy()) {
+        envRt.dispose();
         this.failed = true;
+        this.fallbackReason = 'pmrem-sdr-gl-error-disabled';
         return null;
       }
+
+      const envTex = envRt.texture;
+      this.cache.set(key, envTex);
+      return envTex;
+    } catch {
+      this.failed = true;
+      this.fallbackReason = 'pmrem-sdr-exception-disabled';
+      return null;
     }
   }
 
@@ -280,14 +365,21 @@ export class HdriEnvironmentCache {
 
   /**
    * Swaps `scene.environment` only when `phase` changes.
+   * Clears `scene.environment` to `null` if PMREM is unavailable so materials never sample invalid cubemaps.
    */
   public applyToScene(scene: THREE.Scene, phase: FixedTimeOfDayId): void {
-    if (this.failed) return;
+    if (this.failed) {
+      if (scene.environment !== null) scene.environment = null;
+      return;
+    }
     if (this.activeKey === phase && scene.environment !== null) return;
     const tex = this.getEnvironment(phase);
     if (tex) {
       scene.environment = tex;
       this.activeKey = phase;
+    } else {
+      scene.environment = null;
+      this.activeKey = null;
     }
   }
 
@@ -296,7 +388,10 @@ export class HdriEnvironmentCache {
    * so vehicle paint & wet road reflections never snap from sunset straight to night.
    */
   public applyCycleProgressToScene(scene: THREE.Scene, cycleProgress: number): void {
-    if (this.failed) return;
+    if (this.failed) {
+      if (scene.environment !== null) scene.environment = null;
+      return;
+    }
     const wrapped = ((cycleProgress % 1) + 1) % 1;
     const bin = Math.round(wrapped * _HDRI_BINS) % _HDRI_BINS;
     const key = `bin_${bin}`;
@@ -312,6 +407,9 @@ export class HdriEnvironmentCache {
     if (tex) {
       scene.environment = tex;
       this.activeKey = key;
+    } else {
+      scene.environment = null;
+      this.activeKey = null;
     }
   }
 

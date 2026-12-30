@@ -25,7 +25,9 @@ vec3 _sNorm = objectNormal;
 #ifdef USE_INSTANCING
   _sNorm = mat3(instanceMatrix) * _sNorm;
 #endif
-vSnowWorldNormal = normalize(mat3(modelMatrix) * _sNorm);
+vec3 _sWorldN = mat3(modelMatrix) * _sNorm;
+float _sLen = length(_sWorldN);
+vSnowWorldNormal = _sLen > 1e-4 ? _sWorldN / _sLen : vec3(0.0, 1.0, 0.0);
 vec4 _sWp = vec4(transformed, 1.0);
 #ifdef USE_INSTANCING
   _sWp = instanceMatrix * _sWp;

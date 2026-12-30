@@ -225,7 +225,13 @@ export default function App() {
   const [screen, setScreen] = useState<GameScreenState>('title');
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [finishSummary, setFinishSummary] = useState<FinishSummary | null>(null);
-  const [showPerf, setShowPerf] = useState(false);
+  const [showPerf, setShowPerf] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('diag') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [garageOpen, setGarageOpen] = useState(false);
   const [garageFocusCarId, setGarageFocusCarId] = useState<GlbCarId | null>(null);
   const [focusedCarId, setFocusedCarId] = useState<GlbCarId>(

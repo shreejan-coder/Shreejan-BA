@@ -184,11 +184,11 @@ export function buildHighlandsWorld(
       if (weather === 'snow') {
         mat.map = textures.snowPavement;
         mat.normalMap = textures.dryPavementNormal;
-        mat.normalScale.set(0.28, 0.28);
+        mat.normalScale.set(0.24, 0.24);
         mat.roughnessMap = textures.dryPavementRoughness;
-        mat.roughness = 0.96;
+        mat.roughness = 0.88;
         mat.metalness = 0.0;
-        mat.envMapIntensity = 0.04;
+        mat.envMapIntensity = 0.0;
       } else if (weather === 'rain') {
         mat.map = textures.wetPavement;
         mat.normalMap = textures.wetPavementNormal;
@@ -196,7 +196,7 @@ export function buildHighlandsWorld(
         mat.roughnessMap = textures.wetPavementRoughness;
         mat.roughness = 0.72;
         mat.metalness = 0.0;
-        mat.envMapIntensity = 0.24;
+        mat.envMapIntensity = 0.20;
       } else {
         mat.map = textures.dryPavement;
         mat.normalMap = textures.dryPavementNormal;
@@ -204,70 +204,73 @@ export function buildHighlandsWorld(
         mat.roughnessMap = textures.dryPavementRoughness;
         mat.roughness = 1.0;
         mat.metalness = 0.0;
-        mat.envMapIntensity = 0.02;
+        mat.envMapIntensity = 0.0;
       }
-      mat.color.setHex(0xffffff);
+      mat.color.setHex(weather === 'snow' ? 0xf6f9fc : 0xffffff);
+      mat.needsUpdate = true;
     } else if (key === 'wet_pavement') {
       if (weather === 'snow') {
         mat.map = textures.snowWetPavement;
         mat.normalMap = textures.wetPavementNormal;
-        mat.normalScale.set(0.28, 0.28);
+        mat.normalScale.set(0.24, 0.24);
         mat.roughnessMap = textures.wetPavementRoughness;
-        mat.roughness = 0.94;
+        mat.roughness = 0.88;
         mat.metalness = 0.0;
-        mat.envMapIntensity = 0.06;
+        mat.envMapIntensity = 0.0;
       } else if (weather === 'rain') {
         mat.map = textures.wetPavement;
         mat.normalScale.set(0.32, 0.32);
         mat.roughness = 0.68;
         mat.metalness = 0.0;
-        mat.envMapIntensity = 0.28;
+        mat.envMapIntensity = 0.24;
       } else {
         mat.map = textures.wetPavement;
         mat.normalScale.set(0.32, 0.32);
         mat.roughness = 1.0;
         mat.metalness = 0.0;
-        mat.envMapIntensity = weather === 'mist' ? 0.06 : 0.02;
+        mat.envMapIntensity = weather === 'mist' ? 0.04 : 0.0;
       }
-      mat.color.setHex(0xffffff);
+      mat.color.setHex(weather === 'snow' ? 0xf6f9fc : 0xffffff);
+      mat.needsUpdate = true;
     } else if (key === 'gravel' || key === 'mustang_gravel') {
       const isMustang = key === 'mustang_gravel';
       if (weather === 'snow') {
         mat.map = textures.snowGravel;
         mat.color.setHex(isMustang ? 0xf7f2eb : 0xffffff);
-        mat.roughness = 0.96;
-        mat.envMapIntensity = 0.03;
+        mat.roughness = 0.92;
+        mat.envMapIntensity = 0.0;
       } else if (weather === 'rain') {
         mat.map = textures.gravelRoad;
         mat.color.setHex(isMustang ? 0xb8b0a3 : 0xbab1a6);
         mat.roughness = 0.72;
-        mat.envMapIntensity = 0.16;
+        mat.envMapIntensity = 0.14;
       } else {
         mat.map = textures.gravelRoad;
         mat.color.setHex(isMustang ? 0xf4ece0 : 0xffffff);
         mat.roughness = 1.0;
         mat.envMapIntensity = 0.0;
       }
+      mat.needsUpdate = true;
     } else if (key === 'bridge') {
       if (weather === 'snow') {
         mat.map = textures.snowBridgeDeck;
-        mat.roughness = 0.90;
-        mat.metalness = 0.05;
-        mat.envMapIntensity = 0.08;
+        mat.roughness = 0.88;
+        mat.metalness = 0.04;
+        mat.envMapIntensity = 0.04;
       } else if (weather === 'rain') {
         mat.map = textures.bridgeDeck;
         mat.roughness = 0.68;
-        mat.metalness = 0.12;
-        mat.envMapIntensity = 0.20;
+        mat.metalness = 0.10;
+        mat.envMapIntensity = 0.18;
       } else {
         mat.map = textures.bridgeDeck;
         mat.roughness = 0.88;
-        mat.metalness = 0.08;
-        mat.envMapIntensity = 0.14;
+        mat.metalness = 0.06;
+        mat.envMapIntensity = 0.10;
       }
       mat.color.setHex(0xffffff);
+      mat.needsUpdate = true;
     }
-    mat.needsUpdate = true;
   };
 
   const setRoadWeatherVisuals = (weather: 'clear' | 'rain' | 'mist' | 'snow') => {

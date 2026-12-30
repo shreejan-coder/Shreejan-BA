@@ -1661,8 +1661,8 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   ) => {
     const { bankReach, bankAlpha, centerSnowAlpha, midTrackSlush, frostWash, seed, isBridge } = opts;
 
-    // Slight cold damp darkening so light snow blends softly onto realistic winter asphalt
-    ctx.fillStyle = 'rgba(24,28,34,0.16)';
+    // Subtle crisp cold wash so snow blends naturally without turning winter asphalt nearly black on mobile
+    ctx.fillStyle = 'rgba(138,148,162,0.14)';
     ctx.fillRect(0, 0, size, size);
 
     // Build silky per-pixel smooth snow mask on ImageData (zero sawtooth steps, zero hard blobs!)
@@ -1721,15 +1721,15 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     maskCtx.putImageData(img, 0, 0);
     ctx.drawImage(maskC, 0, 0);
 
-    // Soft darkened tire-track ruts for gentle wet depth
-    const rutAlpha = isBridge ? 0.16 : 0.26;
+    // Soft damp tire-track ruts for gentle wet depth without crushing road albedo black
+    const rutAlpha = isBridge ? 0.10 : 0.15;
     for (const rutNorm of [0.215, 0.375, 0.625, 0.785]) {
       const rx = size * rutNorm;
       const rw = size * 0.072;
       const rg = ctx.createLinearGradient(rx - rw, 0, rx + rw, 0);
-      rg.addColorStop(0, 'rgba(28,32,38,0)');
-      rg.addColorStop(0.5, `rgba(24,28,34,${rutAlpha})`);
-      rg.addColorStop(1, 'rgba(28,32,38,0)');
+      rg.addColorStop(0, 'rgba(54,60,70,0)');
+      rg.addColorStop(0.5, `rgba(48,54,64,${rutAlpha})`);
+      rg.addColorStop(1, 'rgba(54,60,70,0)');
       ctx.fillStyle = rg;
       ctx.fillRect(rx - rw, 0, rw * 2, size);
     }

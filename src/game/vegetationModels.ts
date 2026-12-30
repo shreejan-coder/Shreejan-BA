@@ -125,7 +125,9 @@ function attachVegetationFoliageShader(
         #ifdef USE_INSTANCING
           vegNorm = mat3(instanceMatrix) * vegNorm;
         #endif
-        vVegWorldNormal = normalize(mat3(modelMatrix) * vegNorm);
+        vec3 vegWorldN = mat3(modelMatrix) * vegNorm;
+        float vegNLen = length(vegWorldN);
+        vVegWorldNormal = vegNLen > 1e-4 ? vegWorldN / vegNLen : vec3(0.0, 1.0, 0.0);
         vec4 vegWp = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           vegWp = instanceMatrix * vegWp;
@@ -161,15 +163,20 @@ function attachVegetationFoliageShader(
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Subtle painterly backlighting on upper foliage crown only (trunks stay matte/grounded)
-        vec3 vegViewDir = normalize(cameraPosition - vVegWorldPos);
-        float sunHeight = clamp(uSunDir.y * 2.2 + 0.18, 0.0, 1.0);
-        float backLit = pow(clamp(dot(-vegViewDir, normalize(uSunDir)), 0.0, 1.0), 3.0);
+        `// Subtle painterly backlighting on upper foliage crown only (safe on mobile GLSL ES: no pow(0.0, x) or zero-length normalize)
+        vec3 _vegToCam = cameraPosition - vVegWorldPos;
+        float _vegCamLen = length(_vegToCam);
+        vec3 vegViewDir = _vegCamLen > 1e-4 ? _vegToCam / _vegCamLen : vec3(0.0, 0.0, 1.0);
+        float _vegSunLen = length(uSunDir);
+        vec3 _vegSunN = _vegSunLen > 1e-4 ? uSunDir / _vegSunLen : vec3(0.0, 1.0, 0.0);
+        float sunHeight = clamp(_vegSunN.y * 2.2 + 0.18, 0.0, 1.0);
+        float _bl = clamp(dot(-vegViewDir, _vegSunN), 0.0, 1.0);
+        float backLit = _bl * _bl * _bl;
         gl_FragColor.rgb += ${sssColor} * (backLit * 0.14 * vCanopyMask * sunHeight);
         #include <dithering_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => `${cacheKey}_snow`;
+  mat.customProgramCacheKey = () => `${cacheKey}_snow_v2`;
 }
 
 /**
@@ -261,17 +268,20 @@ function tuneGlbMaterial(
     map.needsUpdate = true;
   }
 
-  const baseColor = std?.color ? std.color.clone() : new THREE.Color(0xffffff);
+  const fallbackHex = kind === 'sakura' ? 0xf2b5c9 : kind === 'bush' ? 0x4f7a38 : 0x467032;
+  const baseColor = map
+    ? (std?.color ? std.color.clone() : new THREE.Color(0xffffff))
+    : new THREE.Color(fallbackHex);
   const mat = new THREE.MeshStandardMaterial({
     name: matName || `${cachePrefix}_mat`,
     map,
     color: baseColor,
     roughness: kind === 'sakura' ? 0.8 : 0.86,
     metalness: 0.0,
-    envMapIntensity: kind === 'sakura' ? 0.16 : 0.14,
+    envMapIntensity: kind === 'sakura' ? 0.14 : 0.12,
     side: THREE.DoubleSide,
     transparent: false,
-    alphaTest: hasAlphaCutout ? (kind === 'sakura' ? 0.36 : 0.42) : 0.0,
+    alphaTest: hasAlphaCutout ? (kind === 'sakura' ? 0.30 : 0.34) : 0.0,
     depthWrite: true,
   });
 

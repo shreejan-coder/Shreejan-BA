@@ -295,27 +295,37 @@ export class ChunkManager {
         normalScale: new THREE.Vector2(0.75, 0.75),
         color: 0xd9cbb6,
         roughness: 0.9,
+        metalness: 0.0,
+        envMapIntensity: 0.08,
         side: THREE.DoubleSide,
       }),
       ditchMat: new THREE.MeshStandardMaterial({
         map: textures.stoneWall,
         color: 0x9b8e7c,
         roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.06,
       }),
       culvertMat: new THREE.MeshStandardMaterial({
         color: 0xb7aa96,
         roughness: 0.9,
+        metalness: 0.0,
+        envMapIntensity: 0.06,
       }),
       bollardGeo: new THREE.BoxGeometry(0.32, 0.88, 0.32),
       bollardMat: new THREE.MeshStandardMaterial({
         map: textures.bollardStripe,
         roughness: 0.65,
+        metalness: 0.0,
+        envMapIntensity: 0.1,
       }),
       culvertGeo: new THREE.BoxGeometry(1.05, 0.22, 1.35),
       rockGeo: new THREE.DodecahedronGeometry(0.45, 0),
       rockMat: new THREE.MeshStandardMaterial({
         color: 0x8d8273,
         roughness: 0.94,
+        metalness: 0.0,
+        envMapIntensity: 0.08,
         flatShading: true,
       }),
       scrubGeo: new THREE.DodecahedronGeometry(0.95, 1),
@@ -338,6 +348,7 @@ export class ChunkManager {
           side: THREE.DoubleSide,
           roughness: 0.94,
           metalness: 0.0,
+          envMapIntensity: 0.08,
         });
         attachWindSwayShader(m, this.windUniform, 0.055, 'wind_grass_card', 0.0);
         return m;
@@ -350,6 +361,7 @@ export class ChunkManager {
           side: THREE.DoubleSide,
           roughness: 0.92,
           metalness: 0.0,
+          envMapIntensity: 0.08,
         });
         attachWindSwayShader(m, this.windUniform, 0.06, 'wind_fern_card', 0.0);
         return m;
@@ -362,6 +374,7 @@ export class ChunkManager {
           side: THREE.DoubleSide,
           roughness: 0.9,
           metalness: 0.0,
+          envMapIntensity: 0.08,
         });
         attachWindSwayShader(m, this.windUniform, 0.075, 'wind_flower_card', 0.0);
         return m;
@@ -370,12 +383,15 @@ export class ChunkManager {
       poleMat: new THREE.MeshStandardMaterial({
         color: 0x5c4738,
         roughness: 0.88,
+        metalness: 0.0,
+        envMapIntensity: 0.08,
       }),
       armGeo: new THREE.BoxGeometry(1.7, 0.12, 0.12),
       armMat: new THREE.MeshStandardMaterial({
         color: 0x94a3b8,
         roughness: 0.5,
-        metalness: 0.55,
+        metalness: 0.32,
+        envMapIntensity: 0.18,
       }),
       wireMat: new THREE.LineBasicMaterial({
         color: 0x1e293b,
@@ -383,8 +399,9 @@ export class ChunkManager {
       streetPostGeo: new THREE.CylinderGeometry(0.065, 0.105, 6.4, 6),
       streetPostMat: new THREE.MeshStandardMaterial({
         color: 0x334155,
-        roughness: 0.5,
-        metalness: 0.58,
+        roughness: 0.55,
+        metalness: 0.32,
+        envMapIntensity: 0.18,
       }),
       streetArmGeo: new THREE.BoxGeometry(1.45, 0.09, 0.1),
       streetHeadGeo: new THREE.BoxGeometry(0.58, 0.14, 0.34),
@@ -1636,8 +1653,8 @@ export class ChunkManager {
             westY: wY,
             scale: treeScale,
           });
-          // Embed every tree base strictly into the lowest hillside edge so flared roots never float in air
-          const embeddedY = minFootprintY - 0.34;
+          // Embed every tree base firmly into the lowest hillside edge so trunks/roots never float on steep slopes
+          const embeddedY = minFootprintY - 0.58;
           const kindRoll = (cIdx * 7 + m * 3) % 10;
           const sakuraInf = getSakuraInfluenceAt(wx, wz);
           const variantIdx = Math.abs(cIdx * 5 + m * 3 + cx * 7 + cz * 11);
@@ -1746,7 +1763,7 @@ export class ChunkManager {
                 );
                 bushPts.push({
                   x: bx,
-                  y: by - 0.14,
+                  y: by - 0.32,
                   z: bz,
                   s: 0.78 + ((cIdx + m) % 5) * 0.12,
                   trunkScaleY: 1,

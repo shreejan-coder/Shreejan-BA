@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { sanitizeGlbCarMetalness } from './gpuCapabilities';
 import { disposeObject3DResources } from './customCarStore';
 import {
   computeGlbModelPlacement,
@@ -251,11 +252,52 @@ export class GlbCarLibrary {
           : [child.material];
         for (const mat of mats) {
           if (mat instanceof THREE.MeshStandardMaterial) {
+            const matName = (mat.name || '').toLowerCase();
+            const isGlassOrChrome =
+              matName.includes('glass') ||
+              matName.includes('window') ||
+              matName.includes('chrome') ||
+              matName.includes('mirror');
+            const isEmissiveLamp =
+              matName.includes('bright') ||
+              matName.includes('tail') ||
+              matName.includes('brake') ||
+              matName.includes('lamp');
+
             if (mat.map) {
               mat.map.colorSpace = THREE.SRGBColorSpace;
               mat.map.needsUpdate = true;
             }
-            mat.envMapIntensity = Math.max(0.5, mat.envMapIntensity || 0.75);
+            if (mat.emissiveMap) {
+              mat.emissiveMap.colorSpace = THREE.SRGBColorSpace;
+              mat.emissiveMap.needsUpdate = true;
+            }
+            if (mat.normalMap) {
+              mat.normalMap.colorSpace = THREE.NoColorSpace;
+            }
+            if (mat.roughnessMap) {
+              mat.roughnessMap.colorSpace = THREE.NoColorSpace;
+            }
+            if (mat.metalnessMap) {
+              mat.metalnessMap.colorSpace = THREE.NoColorSpace;
+            }
+
+            if (!isEmissiveLamp) {
+              // Store sanitized raw factors so quality switching never restores glTF default metalness=1.0
+              const safeM = sanitizeGlbCarMetalness({
+                rawMetalness: mat.metalness,
+                hasMetalnessMap: Boolean(mat.metalnessMap),
+                isGlassOrChrome,
+                hasEnvMap: true,
+              });
+              mat.metalness = safeM;
+              mat.userData.baseMetalness = safeM;
+              mat.userData.baseRoughness = isGlassOrChrome
+                ? Math.max(0.08, Math.min(0.28, mat.roughness))
+                : Math.max(0.22, Math.min(0.75, mat.roughness));
+              mat.roughness = Number(mat.userData.baseRoughness);
+            }
+            mat.envMapIntensity = Math.max(0.35, mat.envMapIntensity || 0.72);
           }
         }
       }

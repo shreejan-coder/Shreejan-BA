@@ -240,6 +240,28 @@ export interface BotStandingsEntry {
 
 export type LocalWeatherPreview = 'clear' | 'rain' | 'mist' | 'snow' | 'random';
 
+export interface RenderingDiagnostics {
+  webglVersion: string;
+  gpuRenderer: string;
+  maxTextureSize: number;
+  maxTextureUnits: number;
+  floatBuffer: boolean;
+  halfFloatBuffer: boolean;
+  floatLinear: boolean;
+  halfFloatLinear: boolean;
+  postFxMode: string;
+  envMapActive: boolean;
+  contextLost: boolean;
+  textureCount: number;
+  geometryCount: number;
+  weather: string;
+  timePhase: string;
+  exposure: number;
+  vegErrors: number;
+  carErrors: number;
+  fallbacks: string[];
+}
+
 export interface PerfStats {
   fps: number;
   frameTimeMs: number;
@@ -248,6 +270,7 @@ export interface PerfStats {
   triangles: number;
   renderScale?: number;
   presetLabel?: string;
+  diag?: RenderingDiagnostics;
 }
 
 export interface HudSnapshot {

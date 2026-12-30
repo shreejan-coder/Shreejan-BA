@@ -30,6 +30,11 @@ import {
   type MergedTouchInputs,
 } from './inputMode';
 import { FoliageParticleSystem, getSakuraInfluenceAt } from './foliageParticles';
+import {
+  probeGpuCapabilities,
+  sanitizeGlbCarMetalness,
+  type GpuCapabilities,
+} from './gpuCapabilities';
 import { HdriEnvironmentCache } from './hdriEnvironment';
 import { EnhancedParticleSystem } from './particleSystem';
 import {
@@ -545,12 +550,50 @@ export class RallyEngine {
     triangles: 0,
   };
 
-  // Sky-matched HDRI PMREM cache, GPU-instanced FBM particles, and continuous ribbon skid decals
+  // Sky-matched HDRI PMREM cache, GPU capability probe, GPU-instanced FBM particles, and skid decals
+  private gpuCaps!: GpuCapabilities;
+  private contextLost = false;
   private hdriEnv: HdriEnvironmentCache;
   private enhancedParticles: EnhancedParticleSystem;
   private skidDecals: SkidDecalRibbonSystem;
   private lastAppliedRenderMetrics: AppliedRendererMetrics | null = null;
   private shadowTexelWorld = 84 / 2048;
+
+  private readonly handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    console.warn('[WebGL] Context lost — pausing frame rendering until restored.');
+  };
+
+  private readonly handleContextRestored = (): void => {
+    this.contextLost = false;
+    console.info('[WebGL] Context restored — rebuilding HDRI and post-processing targets.');
+    try {
+      this.gpuCaps = probeGpuCapabilities(
+        this.renderer.getContext(),
+        this.isMobilePerf,
+        this.isSoftwareGl
+      );
+      this.hdriEnv.rebuild(this.renderer, this.gpuCaps);
+      this.postProcessor.rebuild(
+        this.scene,
+        this.camera,
+        this.isSoftwareGl,
+        this.gpuCaps
+      );
+      this.hdriEnv.applyToScene(this.scene, this.lastFixedTimePhase);
+      this.applyVehicleMaterialQualityToRig(this.carRig);
+      const w = this.container.clientWidth || window.innerWidth;
+      const h = this.container.clientHeight || window.innerHeight;
+      if (w > 0 && h > 0) {
+        this.lastAppliedRenderMetrics = null;
+        this.applyRendererResolution(w, h);
+      }
+      this.renderSceneFrame();
+    } catch (err) {
+      console.error('[WebGL] Restore recovery error:', err);
+    }
+  };
 
   private resizeObserver: ResizeObserver;
 
@@ -622,20 +665,28 @@ export class RallyEngine {
       9600
     );
 
+    this.gpuCaps = probeGpuCapabilities(
+      this.renderer.getContext(),
+      this.isMobilePerf,
+      this.isSoftwareGl
+    );
+
     this.postProcessor = new CinematicPostProcessor(
       this.renderer,
       this.scene,
       this.camera,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.gpuCaps
     );
     this.applyRendererResolution(width, height);
 
     this.hdriEnv = new HdriEnvironmentCache(
       this.renderer,
-      this.isSoftwareGl || this.isMobilePerf
+      this.isSoftwareGl || this.isMobilePerf,
+      this.gpuCaps
     );
     this.hdriEnv.applyToScene(this.scene, this.lastFixedTimePhase);
-    this.scene.environmentIntensity = 0.48;
+    this.scene.environmentIntensity = this.scene.environment ? 0.48 : 0.0;
 
     this.textures = createProceduralTextures(
       this.renderer.capabilities.getMaxAnisotropy()
@@ -969,9 +1020,8 @@ export class RallyEngine {
     window.addEventListener('gamepaddisconnected', this.handleGamepadChange);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
-    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-    });
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.lastTimestamp = performance.now();
     this.updateWorkshopShowcaseCamera(0.016);
@@ -1386,7 +1436,9 @@ export class RallyEngine {
   private applyVehicleMaterialQualityToRig(rig: typeof this.carRig): void {
     if (!rig) return;
     const tier = this.graphicsSettings.vehicleMaterialQuality;
-    const envMult = getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
+    const rawEnvMult = getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
+    const hasEnvMap = Boolean(this.scene.environment) && rawEnvMult > 0.01;
+    const envMult = hasEnvMap ? rawEnvMult : 0.0;
     rig.bodyGroup.traverse((obj: THREE.Object3D) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -1398,20 +1450,44 @@ export class RallyEngine {
           m.userData.baseRoughness = m.roughness;
           m.userData.baseMetalness = m.metalness;
         }
+        const matName = (m.name || '').toLowerCase();
+        const isGlassOrChrome =
+          matName.includes('glass') ||
+          matName.includes('window') ||
+          matName.includes('chrome') ||
+          matName.includes('mirror');
         const baseR = Number(m.userData.baseRoughness);
         const baseM = Number(m.userData.baseMetalness);
-        if (tier === 'standard') {
-          m.roughness = Math.min(0.95, Math.max(baseR, 0.58));
-          m.metalness = Math.min(0.18, baseM * 0.4);
-          m.envMapIntensity = 0.28 * envMult;
+        if (tier === 'standard' || !hasEnvMap) {
+          // Ensure cars always show vivid real paint colors even when PMREM/reflections are off or disabled on mobile
+          m.roughness = isGlassOrChrome
+            ? Math.min(0.42, Math.max(baseR, 0.22))
+            : Math.min(0.88, Math.max(baseR, 0.48));
+          m.metalness = sanitizeGlbCarMetalness({
+            rawMetalness: baseM,
+            hasMetalnessMap: Boolean(m.metalnessMap),
+            isGlassOrChrome,
+            hasEnvMap,
+          });
+          m.envMapIntensity = hasEnvMap ? 0.28 * envMult : 0.0;
         } else if (tier === 'pbr') {
           m.roughness = baseR;
-          m.metalness = baseM;
+          m.metalness = sanitizeGlbCarMetalness({
+            rawMetalness: baseM,
+            hasMetalnessMap: Boolean(m.metalnessMap),
+            isGlassOrChrome,
+            hasEnvMap: true,
+          });
           m.envMapIntensity = 0.85 * envMult;
         } else {
           // High-gloss clearcoat sheen look for painted bodywork without expensive material reallocation
           m.roughness = Math.max(0.12, baseR * 0.55);
-          m.metalness = Math.min(0.82, Math.max(baseM, 0.32));
+          m.metalness = sanitizeGlbCarMetalness({
+            rawMetalness: Math.max(baseM, 0.28),
+            hasMetalnessMap: Boolean(m.metalnessMap),
+            isGlassOrChrome,
+            hasEnvMap: true,
+          });
           m.envMapIntensity = 1.35 * envMult;
         }
         m.needsUpdate = true;
@@ -1838,13 +1914,24 @@ export class RallyEngine {
       computeEffectiveExposure(preset.exposure, this.graphicsSettings.brightness) *
       (1 - this.weatherBlendRain * 0.08);
     // Smooth 12-bin HDRI reflection cycle in Auto mode eliminates abrupt reflection jumps
+    const hadEnv = Boolean(this.scene.environment);
     if (this.getActiveTimeKey() === 'auto') {
       this.hdriEnv.applyCycleProgressToScene(this.scene, preset.cycleProgress);
     } else {
       this.hdriEnv.applyToScene(this.scene, preset.activePhaseId);
     }
-    this.scene.environmentIntensity =
-      preset.envIntensity * getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality);
+    const envActive = Boolean(this.scene.environment);
+    if (envActive !== hadEnv) {
+      this.applyVehicleMaterialQualityToRig(this.carRig);
+    }
+    // When PMREM is unavailable on mobile/software GPUs, boost hemi & rim fill subtly so
+    // vehicles, foliage, walls, and snowy roads stay rich and evenly illuminated without IBL.
+    const noEnvLift = envActive ? 1.0 : 1.24;
+    this.hemiLight.intensity = preset.hemiIntensity * rainDim * noEnvLift;
+    this.rimLight.intensity = preset.rimIntensity * (1 - this.weatherBlendRain * 0.22) * noEnvLift;
+    this.scene.environmentIntensity = envActive
+      ? preset.envIntensity * getEnvIntensityMultiplier(this.graphicsSettings.reflectionQuality)
+      : 0.0;
     this.showroom?.updateAtmosphere(preset);
   }
 
@@ -3217,6 +3304,40 @@ export class RallyEngine {
       this.graphicsSettings.resolutionScale * this.adaptiveQualityScale * 100
     ) / 100;
     this.perfStats.presetLabel = this.graphicsSettings.preset;
+
+    const fallbackList: string[] = [];
+    const hdriFb = this.hdriEnv?.getActiveFallback();
+    if (hdriFb) fallbackList.push(hdriFb);
+    const postFb = this.postProcessor?.getActiveFallback();
+    if (postFb) fallbackList.push(postFb);
+    if (!this.scene.environment) fallbackList.push('car-metalness-clamp');
+
+    const vegErrors =
+      this.vegLibrary?.stats.filter((s) => s.status === 'error').length ?? 0;
+    const carErrors =
+      this.glbLibrary?.getStatusList().filter((s) => s.status === 'error').length ?? 0;
+
+    this.perfStats.diag = {
+      webglVersion: this.gpuCaps.isWebGL2 ? 'WebGL2' : 'WebGL1',
+      gpuRenderer: this.gpuCaps.rendererName.slice(0, 42),
+      maxTextureSize: this.gpuCaps.maxTextureSize,
+      maxTextureUnits: this.gpuCaps.maxTextureUnits,
+      floatBuffer: this.gpuCaps.extColorBufferFloat,
+      halfFloatBuffer: this.gpuCaps.extColorBufferHalfFloat,
+      floatLinear: this.gpuCaps.oesTexFloatLinear,
+      halfFloatLinear: this.gpuCaps.oesTexHalfFloatLinear,
+      postFxMode: this.postProcessor?.getActiveMode() ?? 'direct-render',
+      envMapActive: Boolean(this.scene.environment),
+      contextLost: this.contextLost,
+      textureCount: this.renderer.info.memory.textures,
+      geometryCount: this.renderer.info.memory.geometries,
+      weather: this.getEffectiveWeather(),
+      timePhase: this.lastFixedTimePhase,
+      exposure: Math.round(this.renderer.toneMappingExposure * 100) / 100,
+      vegErrors,
+      carErrors,
+      fallbacks: fallbackList,
+    };
 
     // Adaptive quality scaling with hysteresis (only when autoOptimize is enabled & hardware GPU)
     if (!this.isSoftwareGl && this.graphicsSettings.autoOptimize) {
@@ -4755,6 +4876,8 @@ export class RallyEngine {
     window.removeEventListener('gamepadconnected', this.handleGamepadChange);
     window.removeEventListener('gamepaddisconnected', this.handleGamepadChange);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.clearBotMeshes();
     this.clearRemoteRacers();

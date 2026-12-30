@@ -608,14 +608,16 @@ export class EnhancedParticleSystem {
     // 1. Drift Smoke, Surface Dust & Rain Tire Spray Rooster-Tail Emission
     const effectiveSmokeScale = Math.min(this.qualityScale, this.smokeQualityScale);
     const baseInterval = isDrifting
-      ? 0.026
+      ? 0.028
       : isBraking
-        ? 0.042
+        ? 0.044
         : isRainSpray
-          ? Math.max(0.028, 0.068 - Math.min(0.036, input.speed * 0.0012))
-          : isLaunching
-            ? 0.062
-            : 0.048;
+          ? Math.max(0.032, 0.072 - Math.min(0.036, input.speed * 0.0012))
+          : isSnow
+            ? 0.092
+            : isLaunching
+              ? 0.068
+              : 0.056;
     const emitInterval = baseInterval / Math.max(0.25, effectiveSmokeScale);
     this.smokeEmitTimer += dt;
 
@@ -635,7 +637,7 @@ export class EnhancedParticleSystem {
         this.tmpColor.setHex(0xe5eaef);
       }
 
-      const emitBoth = isDrifting || isRainSpray || (isGravel && input.speed > 13);
+      const emitBoth = isDrifting || isRainSpray || (isGravel && !isSnow && input.speed > 13);
       const sides: number[] = emitBoth
         ? [-0.81 + (Math.random() - 0.5) * 0.14, 0.81 + (Math.random() - 0.5) * 0.14]
         : [(this.sideToggle ? 0.79 : -0.79) + (Math.random() - 0.5) * 0.18];
@@ -643,38 +645,50 @@ export class EnhancedParticleSystem {
 
       const speedNorm = Math.min(1.0, input.speed / 30);
       const slipBoost = Math.min(1.0, absSlip * 1.45);
-      const peakOp = isGravel
-        ? 0.44
-        : isSnow
-          ? 0.38
+      const peakOp = isSnow
+        ? isDrifting
+          ? 0.24 + slipBoost * 0.12
+          : 0.14 + speedNorm * 0.05
+        : isGravel
+          ? 0.34
           : isRainSpray
-            ? 0.14 + speedNorm * 0.16 + slipBoost * 0.10
+            ? 0.14 + speedNorm * 0.14 + slipBoost * 0.08
             : isDrifting
-              ? 0.34 + slipBoost * 0.18
-              : 0.28;
+              ? 0.32 + slipBoost * 0.16
+              : 0.24;
 
       for (const side of sides) {
         const idx = this.smokeCursor;
         this.smokeCursor = (idx + 1) % SMOKE_CAPACITY;
         const p = this.smokePool[idx];
-        const backOffset = 1.24 + Math.random() * 0.28;
+        const backOffset = 1.28 + Math.random() * 0.28;
 
         p.active = true;
         p.age = 0;
-        p.maxAge = (isDrifting ? 0.82 : isRainSpray ? 0.42 : isGravel ? 0.78 : 0.58) + Math.random() * 0.22;
+        p.maxAge = (isDrifting ? 0.78 : isSnow ? 0.44 : isRainSpray ? 0.42 : isGravel ? 0.72 : 0.54) + Math.random() * 0.18;
         p.size =
-          (isGravel ? 1.55 : isRainSpray ? 0.78 + speedNorm * 0.72 : isDrifting ? 1.38 : 1.02) +
-          slipBoost * 0.92 +
-          Math.random() * 0.32;
+          (isSnow
+            ? isDrifting
+              ? 0.92
+              : 0.58 + speedNorm * 0.18
+            : isGravel
+              ? 1.32
+              : isRainSpray
+                ? 0.74 + speedNorm * 0.62
+                : isDrifting
+                  ? 1.28
+                  : 0.92) +
+          slipBoost * 0.76 +
+          Math.random() * 0.24;
         p.x = input.x + rightX * side - fwdX * backOffset;
-        p.y = input.y + (isRainSpray ? 0.18 : 0.28) + Math.random() * 0.12;
+        p.y = input.y + (isRainSpray || isSnow ? 0.16 : 0.26) + Math.random() * 0.10;
         p.z = input.z + rightZ * side - fwdZ * backOffset;
 
-        const spread = (Math.random() - 0.5) * (isDrifting ? 2.4 : isRainSpray ? 1.75 : 1.25);
+        const spread = (Math.random() - 0.5) * (isDrifting ? 2.2 : isRainSpray ? 1.65 : isSnow ? 1.05 : 1.2);
         // Gentle mountain crosswind + rear tire throw
-        p.vx = rightX * (spread + Math.sign(side) * (isRainSpray ? 1.1 * speedNorm : 0)) - fwdX * (1.2 + Math.random() * (isRainSpray ? 2.8 : 1.5)) + 0.85;
-        p.vy = (isRainSpray ? 0.78 + speedNorm * 0.82 : 0.65) + Math.random() * 0.72;
-        p.vz = rightZ * (spread + Math.sign(side) * (isRainSpray ? 1.1 * speedNorm : 0)) - fwdZ * (1.2 + Math.random() * (isRainSpray ? 2.8 : 1.5)) - 0.35;
+        p.vx = rightX * (spread + Math.sign(side) * (isRainSpray ? 1.1 * speedNorm : 0)) - fwdX * (1.2 + Math.random() * (isRainSpray ? 2.6 : 1.4)) + 0.85;
+        p.vy = (isRainSpray ? 0.74 + speedNorm * 0.78 : isSnow ? 0.46 : 0.62) + Math.random() * 0.58;
+        p.vz = rightZ * (spread + Math.sign(side) * (isRainSpray ? 1.1 * speedNorm : 0)) - fwdZ * (1.2 + Math.random() * (isRainSpray ? 2.6 : 1.4)) - 0.35;
         p.rot = Math.random() * Math.PI * 2;
         p.spin = (Math.random() - 0.5) * 1.25;
         p.peakOpacity = peakOp;

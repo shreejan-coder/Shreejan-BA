@@ -356,6 +356,41 @@ export function RaceHud({
                     <span className="text-right text-white">{Math.round(hud.perf.renderScale * 100)}%</span>
                   </>
                 )}
+                {hud.perf.diag && (
+                  <>
+                    <span>API / PostFX</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.webglVersion} · {hud.perf.diag.postFxMode}
+                    </span>
+                    <span>Env / Ctx</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.envMapActive ? 'PMREM' : 'Hemi'} · {hud.perf.diag.contextLost ? 'LOST' : 'OK'}
+                    </span>
+                    <span>Textures / Geo</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.textureCount} / {hud.perf.diag.geometryCount}
+                    </span>
+                    <span>MaxTex / Units</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.maxTextureSize} / {hud.perf.diag.maxTextureUnits}
+                    </span>
+                    <span>Weather / Exp</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.weather} ({hud.perf.diag.timePhase}) · {hud.perf.diag.exposure}
+                    </span>
+                    <span>GLB Err (V/C)</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.vegErrors} / {hud.perf.diag.carErrors}
+                    </span>
+                    {hud.perf.diag.fallbacks.length > 0 && (
+                      <>
+                        <span className="col-span-2 text-[10px] text-amber-300/90 mt-0.5 truncate" title={hud.perf.diag.fallbacks.join(', ')}>
+                          FB: {hud.perf.diag.fallbacks.join(', ')}
+                        </span>
+                      </>
+                    )}
+                  </>
+                )}
               </div>
             </div>
           )}
