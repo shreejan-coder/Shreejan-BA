@@ -66,6 +66,7 @@ export interface SkyAnimationOptions {
   sunGlow?: number;
   sunRays?: number;
   cloudOpacity?: number;
+  cloudCoverage?: number;
   cloudQuality?: number;
   fogCover?: number;
 }
@@ -193,9 +194,9 @@ export function buildHighlandsWorld(
         mat.normalMap = textures.wetPavementNormal;
         mat.normalScale.set(0.32, 0.32);
         mat.roughnessMap = textures.wetPavementRoughness;
-        mat.roughness = 0.84;
+        mat.roughness = 0.72;
         mat.metalness = 0.0;
-        mat.envMapIntensity = 0.10;
+        mat.envMapIntensity = 0.24;
       } else {
         mat.map = textures.dryPavement;
         mat.normalMap = textures.dryPavementNormal;
@@ -218,9 +219,9 @@ export function buildHighlandsWorld(
       } else if (weather === 'rain') {
         mat.map = textures.wetPavement;
         mat.normalScale.set(0.32, 0.32);
-        mat.roughness = 0.80;
+        mat.roughness = 0.68;
         mat.metalness = 0.0;
-        mat.envMapIntensity = 0.14;
+        mat.envMapIntensity = 0.28;
       } else {
         mat.map = textures.wetPavement;
         mat.normalScale.set(0.32, 0.32);
@@ -238,9 +239,9 @@ export function buildHighlandsWorld(
         mat.envMapIntensity = 0.03;
       } else if (weather === 'rain') {
         mat.map = textures.gravelRoad;
-        mat.color.setHex(isMustang ? 0xdfd3c2 : 0xe4dfd8);
-        mat.roughness = 0.88;
-        mat.envMapIntensity = 0.05;
+        mat.color.setHex(isMustang ? 0xb8b0a3 : 0xbab1a6);
+        mat.roughness = 0.72;
+        mat.envMapIntensity = 0.16;
       } else {
         mat.map = textures.gravelRoad;
         mat.color.setHex(isMustang ? 0xf4ece0 : 0xffffff);
@@ -1609,6 +1610,9 @@ export function buildHighlandsWorld(
     }
     if (typeof options?.cloudOpacity === 'number') {
       skyUniforms.uCloudOpacity.value = options.cloudOpacity;
+    }
+    if (typeof options?.cloudCoverage === 'number') {
+      skyUniforms.uCloudCoverage.value = options.cloudCoverage;
     }
     if (typeof options?.cloudQuality === 'number') {
       skyUniforms.uCloudQuality.value = options.cloudQuality;

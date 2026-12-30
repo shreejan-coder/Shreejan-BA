@@ -13,6 +13,7 @@ export interface SkyShaderUniforms {
   uCloudTime: THREE.IUniform<number>;
   uCloudColor: THREE.IUniform<THREE.Color>;
   uCloudOpacity: THREE.IUniform<number>;
+  uCloudCoverage: THREE.IUniform<number>;
   uCloudQuality: THREE.IUniform<number>; // 0=Low, 1=Medium, 2=High, 3=Ultra/Cinematic
 }
 
@@ -40,6 +41,7 @@ export function createAtmosphericSkyMaterial(
     uCloudTime: { value: 0.0 },
     uCloudColor: { value: new THREE.Color(0xffffff) },
     uCloudOpacity: { value: 0.92 },
+    uCloudCoverage: { value: 0.46 },
     uCloudQuality: { value: 2.0 },
   };
 
@@ -66,6 +68,7 @@ export function createAtmosphericSkyMaterial(
       uniform float uCloudTime;
       uniform vec3 uCloudColor;
       uniform float uCloudOpacity;
+      uniform float uCloudCoverage;
       uniform float uCloudQuality;
       varying vec3 vWorldDir;
 
@@ -248,8 +251,9 @@ export function createAtmosphericSkyMaterial(
           float brightMask = clamp(cloudLuma * 1.45, 0.0, 1.0);
           float sunTint = clamp(0.05 + pow(sunDot, 6.0) * 0.20 * uSunGlow, 0.0, 0.25) * brightMask;
           vec3 cloudLit = mix(uCloudColor, uSunColor, sunTint);
-          vec3 cloudMid = mix(uMidColor * 0.22 + uCloudColor * 0.78, uCloudColor * 0.84, 0.55);
-          vec3 cloudShade = mix(uCloudColor * 0.52, uMidColor * 0.26, 0.22 * brightMask);
+          vec3 cloudMid = mix(uMidColor * 0.22 + uCloudColor * 0.78, uCloudColor * 0.86, 0.55);
+          float shadeMul = mix(0.68, 0.52, brightMask);
+          vec3 cloudShade = mix(uCloudColor * shadeMul, uMidColor * 0.26, 0.22 * brightMask);
 
           // Soft atmospheric fade toward distant horizon so clouds slip naturally behind Himalayan peaks
           float distFade = smoothstep(0.02, 0.085, h);
@@ -270,38 +274,40 @@ export function createAtmosphericSkyMaterial(
             sky = mix(sky, cirrusCol, cirrusAlpha * globalAlpha * 0.28);
           }
 
-          // --- Layer 2 (Medium Altitude): Scattered secondary white cumulus wisps (Medium+) ---
+          // --- Layer 2 (Medium Altitude): Scattered secondary cumulus wisps (Medium+) ---
           if (q >= 0.9 && h > 0.05) {
             vec2 midP = projectToCloudShell(d, 1.38) * 1.05
               + windDir * (tWind * 0.020)
               + crossDir * (tWind * 0.005)
               + vec2(19.4, -12.8);
-            float midDens = sampleCumulusDensity(midP, 0.49, min(q, 1.2));
+            float midCov = clamp(uCloudCoverage + 0.03, 0.16, 0.65);
+            float midDens = sampleCumulusDensity(midP, midCov, min(q, 1.2));
             if (midDens > 0.008) {
-              float midLitDens = sampleCumulusDensity(midP + sunStep2D * 0.18, 0.49, 0.0);
+              float midLitDens = sampleCumulusDensity(midP + sunStep2D * 0.18, midCov, 0.0);
               float midLight = clamp((midDens - midLitDens) * 1.85 + 0.60 + h * 0.20, 0.0, 1.0);
               vec3 midCol = mix(cloudShade, cloudMid, smoothstep(0.14, 0.46, midLight));
               midCol = mix(midCol, cloudLit, smoothstep(0.50, 0.78, midLight));
-              float midFade = smoothstep(0.05, 0.12, h) * 0.80;
+              float midFade = smoothstep(0.05, 0.12, h) * 0.85;
               sky = mix(sky, midCol, midDens * globalAlpha * midFade);
             }
           }
 
-          // --- Layer 1 (Main): Natural fluffy multi-lobed white cumulus clouds ---
+          // --- Layer 1 (Main): Natural fluffy multi-lobed cumulus clouds ---
           vec2 heroP = projectToCloudShell(d, 0.92) * 0.92 + windDir * (tWind * 0.016) + vec2(3.7, 7.2);
-          float heroDens = sampleCumulusDensity(heroP, 0.46, q);
+          float heroCov = clamp(uCloudCoverage, 0.14, 0.62);
+          float heroDens = sampleCumulusDensity(heroP, heroCov, q);
           if (heroDens > 0.006) {
             // Directional light attenuation & self-shadowing gives true 3D puffy cloud volume
             float shadowAcc = 0.0;
             if (q >= 2.5) {
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.12, 0.46, 1.0) * 0.42;
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.28, 0.46, 1.0) * 0.34;
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.50, 0.46, 0.0) * 0.24;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.12, heroCov, 1.0) * 0.42;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.28, heroCov, 1.0) * 0.34;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.50, heroCov, 0.0) * 0.24;
             } else if (q >= 1.5) {
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.16, 0.46, 1.0) * 0.62;
-              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.36, 0.46, 0.0) * 0.38;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.16, heroCov, 1.0) * 0.62;
+              shadowAcc += sampleCumulusDensity(heroP + sunStep2D * 0.36, heroCov, 0.0) * 0.38;
             } else {
-              shadowAcc = sampleCumulusDensity(heroP + sunStep2D * 0.20, 0.46, 0.0);
+              shadowAcc = sampleCumulusDensity(heroP + sunStep2D * 0.20, heroCov, 0.0);
             }
 
             // Crisp bright white sunlit crests & soft shaded lower bellies

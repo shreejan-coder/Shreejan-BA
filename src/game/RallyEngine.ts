@@ -401,8 +401,8 @@ export class RallyEngine {
   private volumetricFogRig: VolumetricRoadFogRig;
   private weatherMaxRain = 2600;
   private weatherMaxSnow = 780;
-  private weatherOverride: LocalWeatherPreview | null = null;
-  private resolvedRandomWeather: ResolvedWeatherMode = 'snow';
+  private weatherOverride: LocalWeatherPreview | null = 'random';
+  private resolvedRandomWeather: ResolvedWeatherMode = pickRandomWeather();
   private randomWeatherTimerSec = 0;
   private activeWeatherApplied: ResolvedWeatherMode = 'clear';
   private weatherBlendRain = 0;
@@ -1799,11 +1799,11 @@ export class RallyEngine {
       );
       const baseDensity = 0.0003 * wr + 0.00062 * wn + 0.00033 * wm;
       let targetDensity = baseDensity * preset.fogDensityScale;
-      // Rain brings visible atmospheric storm haze across distant hills
+      // Rain brings visible atmospheric storm haze & misty mountain smoke across distant hills
       if (this.weatherBlendRain > 0.005) {
-        const rainTarget = 0.0021 * (0.7 + 0.3 * preset.nightWeight + 0.45 * (1 - preset.nightWeight));
+        const rainTarget = this.graphicsSettings.fogQuality === 'high' ? 0.0042 : 0.0034;
         targetDensity = Math.max(targetDensity, targetDensity + (rainTarget - targetDensity) * this.weatherBlendRain);
-        this.scene.fog.color.lerp(_skyTint.setHex(preset.nightWeight > 0.5 ? 0x1e2c42 : 0x9aaab9), this.weatherBlendRain * 0.55);
+        this.scene.fog.color.lerp(_skyTint.setHex(preset.nightWeight > 0.5 ? 0x151e2e : 0xb4c0cc), this.weatherBlendRain * 0.80);
       }
       // Actual dense Himalayan mountain fog in Fog weather mode (clean white day mist)
       if (this.weatherBlendMist > 0.005) {
@@ -1822,21 +1822,21 @@ export class RallyEngine {
       this.scene.fog.density = targetDensity;
     }
 
+    const rainDim = 1 - this.weatherBlendRain * 0.26;
     this.sunLight.color.setHex(preset.sunColor);
     const regionalSunScale = 1.0 * wr + 0.8 * wn + 1.04 * wm;
-    this.sunLight.intensity = preset.sunIntensity * regionalSunScale;
+    this.sunLight.intensity = preset.sunIntensity * regionalSunScale * (1 - this.weatherBlendRain * 0.22);
 
     this.hemiLight.color.setHex(preset.hemiSky);
     this.hemiLight.groundColor.setHex(preset.hemiGround);
-    this.hemiLight.intensity = preset.hemiIntensity;
+    this.hemiLight.intensity = preset.hemiIntensity * rainDim;
 
     this.rimLight.color.setHex(preset.rimColor);
-    this.rimLight.intensity = preset.rimIntensity;
+    this.rimLight.intensity = preset.rimIntensity * (1 - this.weatherBlendRain * 0.22);
 
-    this.renderer.toneMappingExposure = computeEffectiveExposure(
-      preset.exposure,
-      this.graphicsSettings.brightness
-    );
+    this.renderer.toneMappingExposure =
+      computeEffectiveExposure(preset.exposure, this.graphicsSettings.brightness) *
+      (1 - this.weatherBlendRain * 0.08);
     // Smooth 12-bin HDRI reflection cycle in Auto mode eliminates abrupt reflection jumps
     if (this.getActiveTimeKey() === 'auto') {
       this.hdriEnv.applyCycleProgressToScene(this.scene, preset.cycleProgress);
@@ -1942,12 +1942,12 @@ export class RallyEngine {
     _skyMidC.setHex(preset.skyMidColor);
     _skyHorizonC.setHex(preset.skyHorizonColor);
     if (this.weatherBlendRain > 0.005) {
-      // Stormy slate-gray sky with unmistakable light-black / dark-charcoal rain clouds
-      _skyTopC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x0f1522 : 0x5c6876), 0.78 * this.weatherBlendRain);
-      _skyMidC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x182131 : 0x73808f), 0.78 * this.weatherBlendRain);
-      _skyHorizonC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x202b3d : 0x8b96a3), 0.80 * this.weatherBlendRain);
-      _cloudDiff.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x141820 : 0x2b3038), 0.94 * this.weatherBlendRain);
-      _cloudEmiss.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x0e1218 : 0x1e222a), 0.92 * this.weatherBlendRain);
+      // Moody overcast stormy daytime sky with visible dark charcoal / light-black rain clouds (calibrated for linear + 0.70 desktop brightness)
+      _skyTopC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x0b101b : 0xa0aebc), 0.86 * this.weatherBlendRain);
+      _skyMidC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x121928 : 0xb0bcc9), 0.86 * this.weatherBlendRain);
+      _skyHorizonC.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x172030 : 0xc0cbd6), 0.88 * this.weatherBlendRain);
+      _cloudDiff.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x1c222b : 0x7d8590), 0.92 * this.weatherBlendRain);
+      _cloudEmiss.lerp(_cA.setHex(preset.nightWeight > 0.5 ? 0x10141b : 0x68707a), 0.90 * this.weatherBlendRain);
     }
     if (this.weatherBlendMist > 0.005) {
       // Clean white foggy sky (stays dark moody blue at night)
@@ -1971,17 +1971,19 @@ export class RallyEngine {
     }
 
     const overcastFade =
-      1 - Math.min(1, this.weatherBlendRain * 0.88 + this.weatherBlendMist * 0.94 + this.weatherBlendSnow * 0.82);
-    const rainCloudTarget = Math.min(0.96, preset.cloudOpacity + 0.34);
+      1 - Math.min(1, this.weatherBlendRain * 0.92 + this.weatherBlendMist * 0.94 + this.weatherBlendSnow * 0.82);
+    const rainCloudTarget = Math.min(0.92, preset.cloudOpacity + 0.34);
     let finalCloudOpacity =
       preset.cloudOpacity + (rainCloudTarget - preset.cloudOpacity) * this.weatherBlendRain;
     finalCloudOpacity *= 1 - this.weatherBlendMist * 0.84;
-    finalCloudOpacity = Math.max(0, Math.min(0.98, finalCloudOpacity));
+    finalCloudOpacity = Math.max(0, Math.min(0.99, finalCloudOpacity));
+    // Lower cloud threshold in rain so many dark clouds fill the sky while keeping stormy sky gaps
+    const cloudCoverage = 0.46 - this.weatherBlendRain * 0.16;
     return {
       skyTintColor: _skyTint,
       cloudDiffuseColor: _cloudDiff,
       cloudEmissiveColor: _cloudEmiss,
-      cloudEmissiveIntensity: preset.cloudEmissiveIntensity * (1 - this.weatherBlendRain * 0.72),
+      cloudEmissiveIntensity: preset.cloudEmissiveIntensity * (1 - this.weatherBlendRain * 0.78),
       sunDirection: _sunDirV3,
       sunCoreColor: _sunCore,
       sunHaloColor: _sunHalo,
@@ -1989,7 +1991,7 @@ export class RallyEngine {
       sunOpacity: preset.sunOpacity * overcastFade,
       moonDirection: _moonDirV3,
       moonOpacity: preset.moonOpacity * (1 - this.weatherBlendMist * 0.85),
-      starOpacity: preset.starOpacity * (1 - Math.min(1, this.weatherBlendRain * 0.88 + this.weatherBlendMist * 0.96 + this.weatherBlendSnow * 0.85)),
+      starOpacity: preset.starOpacity * (1 - Math.min(1, this.weatherBlendRain * 0.92 + this.weatherBlendMist * 0.96 + this.weatherBlendSnow * 0.85)),
       streetLightLevel: preset.streetLightLevel,
       skyTopColor: _skyTopC,
       skyMidColor: _skyMidC,
@@ -1998,6 +2000,7 @@ export class RallyEngine {
       sunRays:
         preset.sunRays * Math.max(0, 1 - this.weatherBlendRain - this.weatherBlendSnow - this.weatherBlendMist),
       cloudOpacity: finalCloudOpacity,
+      cloudCoverage,
       cloudQuality:
         this.isSoftwareGl || this.graphicsSettings.preset === 'low'
           ? 0.0
@@ -2008,7 +2011,7 @@ export class RallyEngine {
               : this.graphicsSettings.preset === 'high'
                 ? 2.0
                 : 3.0,
-      fogCover: Math.max(this.weatherBlendMist, this.weatherBlendSnow * 0.25),
+      fogCover: Math.max(this.weatherBlendMist, this.weatherBlendRain * 0.88, this.weatherBlendSnow * 0.25),
     };
   }
 

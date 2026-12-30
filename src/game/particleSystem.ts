@@ -51,6 +51,21 @@ interface SparkParticle {
   scale: number;
 }
 
+interface SplashParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  floorY: number;
+  age: number;
+  maxAge: number;
+  size: number;
+  peakAlpha: number;
+}
+
 export interface ParticleEmitInput {
   x: number;
   y: number;
@@ -75,6 +90,7 @@ const SMOKE_CAPACITY = 200;
 const PEBBLE_CAPACITY = 64;
 const SPARK_CAPACITY = 56;
 const MIST_CAPACITY = 22;
+const SPLASH_CAPACITY = 260;
 
 const BRIDGE_MIST_POS = new THREE.Vector3(240, 17.5, 1140);
 
@@ -91,6 +107,7 @@ export class EnhancedParticleSystem {
   public readonly pebbleMesh: THREE.InstancedMesh;
   public readonly sparkMesh: THREE.InstancedMesh;
   public readonly mistMesh: THREE.InstancedMesh;
+  public readonly splashPoints: THREE.Points;
 
   private smokeAlphaAttr: THREE.InstancedBufferAttribute;
   private smokeAgeAttr: THREE.InstancedBufferAttribute;
@@ -103,6 +120,12 @@ export class EnhancedParticleSystem {
   private mistAlphaAttr: THREE.InstancedBufferAttribute;
   private mistMat: THREE.ShaderMaterial;
 
+  private splashPosAttr: THREE.BufferAttribute;
+  private splashSizeAttr: THREE.BufferAttribute;
+  private splashAlphaAttr: THREE.BufferAttribute;
+  private splashColorAttr: THREE.BufferAttribute;
+  private splashMat: THREE.ShaderMaterial;
+
   private smokePool: SmokeParticle[] = [];
   private smokeCursor = 0;
   private smokeEmitTimer = 0;
@@ -111,6 +134,10 @@ export class EnhancedParticleSystem {
   private pebblePool: PebbleParticle[] = [];
   private pebbleCursor = 0;
   private pebbleEmitTimer = 0;
+
+  private splashPool: SplashParticle[] = [];
+  private splashCursor = 0;
+  private splashEmitTimer = 0;
 
   private sparkPool: SparkParticle[] = [];
   private sparkCursor = 0;
@@ -431,6 +458,92 @@ export class EnhancedParticleSystem {
     }
     this.group.add(this.mistMesh);
 
+    // --- 5. Fine Soft-Particle Rain Tire Water Splash Spray (no polygonal shapes!) ---
+    const splashGeo = new THREE.BufferGeometry();
+    const splashPos = new Float32Array(SPLASH_CAPACITY * 3);
+    const splashSizes = new Float32Array(SPLASH_CAPACITY);
+    const splashAlphas = new Float32Array(SPLASH_CAPACITY);
+    const splashColors = new Float32Array(SPLASH_CAPACITY * 3);
+    for (let i = 0; i < SPLASH_CAPACITY; i++) {
+      splashPos[i * 3 + 1] = -999;
+      splashSizes[i] = 0;
+      splashAlphas[i] = 0;
+      splashColors[i * 3] = 0.84;
+      splashColors[i * 3 + 1] = 0.91;
+      splashColors[i * 3 + 2] = 0.98;
+      this.splashPool.push({
+        active: false,
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        floorY: 0,
+        age: 0,
+        maxAge: 0.35,
+        size: 0.14,
+        peakAlpha: 0.45,
+      });
+    }
+    this.splashPosAttr = new THREE.BufferAttribute(splashPos, 3);
+    this.splashSizeAttr = new THREE.BufferAttribute(splashSizes, 1);
+    this.splashAlphaAttr = new THREE.BufferAttribute(splashAlphas, 1);
+    this.splashColorAttr = new THREE.BufferAttribute(splashColors, 3);
+    this.splashPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.splashSizeAttr.setUsage(THREE.DynamicDrawUsage);
+    this.splashAlphaAttr.setUsage(THREE.DynamicDrawUsage);
+    this.splashColorAttr.setUsage(THREE.DynamicDrawUsage);
+    splashGeo.setAttribute('position', this.splashPosAttr);
+    splashGeo.setAttribute('aSize', this.splashSizeAttr);
+    splashGeo.setAttribute('aAlpha', this.splashAlphaAttr);
+    splashGeo.setAttribute('aColor', this.splashColorAttr);
+
+    this.splashMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uScale: { value: 360.0 },
+      },
+      vertexShader: /* glsl */ `
+        uniform float uScale;
+        attribute float aSize;
+        attribute float aAlpha;
+        attribute vec3 aColor;
+        varying float vAlpha;
+        varying vec3 vColor;
+        void main() {
+          vAlpha = aAlpha;
+          vColor = aColor;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          float dist = max(1.0, -mv.z);
+          gl_PointSize = clamp(aSize * (uScale / dist), 0.0, 26.0);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying float vAlpha;
+        varying vec3 vColor;
+        void main() {
+          if (vAlpha <= 0.004) discard;
+          vec2 p = gl_PointCoord * 2.0 - 1.0;
+          float d = length(p);
+          if (d > 1.0) discard;
+          // Crisp tiny mist-ringed droplet fading smoothly to zero alpha (zero hard polygon edges)
+          float core = exp(-d * d * 5.2);
+          float halo = (1.0 - smoothstep(0.0, 1.0, d)) * 0.42;
+          float alpha = clamp((core * 0.85 + halo), 0.0, 1.0) * vAlpha;
+          if (alpha <= 0.004) discard;
+          gl_FragColor = vec4(vColor, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+    });
+
+    this.splashPoints = new THREE.Points(splashGeo, this.splashMat);
+    this.splashPoints.frustumCulled = false;
+    this.splashPoints.renderOrder = 5;
+    this.group.add(this.splashPoints);
+
     if (isMobileOrSoftware) {
       this.qualityScale = 0.6;
       this.smokeQualityScale = 0.6;
@@ -456,10 +569,13 @@ export class EnhancedParticleSystem {
     for (const p of this.smokePool) p.active = false;
     for (const p of this.pebblePool) p.active = false;
     for (const p of this.sparkPool) p.active = false;
+    for (const p of this.splashPool) p.active = false;
     (this.smokeAlphaAttr.array as Float32Array).fill(0);
     (this.sparkAlphaAttr.array as Float32Array).fill(0);
+    (this.splashAlphaAttr.array as Float32Array).fill(0);
     this.smokeAlphaAttr.needsUpdate = true;
     this.sparkAlphaAttr.needsUpdate = true;
+    this.splashAlphaAttr.needsUpdate = true;
   }
 
   public update(dt: number, camera: THREE.Camera, input: ParticleEmitInput): void {
@@ -473,22 +589,33 @@ export class EnhancedParticleSystem {
     const isSnow = input.isSnowWeather;
     const isOffRoadDust = isGravel || isSnow;
 
-    // On paved roads, smoke comes out only when braking, drifting, or launching
+    const isWet = input.isWetWeather;
+    const isRainSpray = isWet && input.grounded && input.speed > 3.2;
+
+    // On paved roads, smoke comes out when braking, drifting, launching, or rooster-tail spray in rain
     const isBraking = input.brake > 0.35 && input.speed > 3.2;
     const isDrifting = (absSlip > 0.18 || input.handbrake > 0.25) && input.speed > 3.8;
     const isLaunching = input.throttle > 0.35 && input.speed > 0.35 && input.speed < 8.5;
     const slipEmit =
       input.grounded &&
-      (isOffRoadDust ? input.speed > 3.4 : isBraking || isDrifting || isLaunching);
+      (isOffRoadDust || isRainSpray ? input.speed > 3.2 : isBraking || isDrifting || isLaunching);
 
     const rightX = Math.cos(input.yaw);
     const rightZ = -Math.sin(input.yaw);
     const fwdX = -Math.sin(input.yaw);
     const fwdZ = -Math.cos(input.yaw);
 
-    // 1. Drift Smoke & Surface Dust Emission
+    // 1. Drift Smoke, Surface Dust & Rain Tire Spray Rooster-Tail Emission
     const effectiveSmokeScale = Math.min(this.qualityScale, this.smokeQualityScale);
-    const baseInterval = isDrifting ? 0.026 : isBraking ? 0.042 : isLaunching ? 0.062 : 0.048;
+    const baseInterval = isDrifting
+      ? 0.026
+      : isBraking
+        ? 0.042
+        : isRainSpray
+          ? Math.max(0.028, 0.068 - Math.min(0.036, input.speed * 0.0012))
+          : isLaunching
+            ? 0.062
+            : 0.048;
     const emitInterval = baseInterval / Math.max(0.25, effectiveSmokeScale);
     this.smokeEmitTimer += dt;
 
@@ -497,28 +624,34 @@ export class EnhancedParticleSystem {
 
       if (isSnow) {
         this.tmpColor.setHex(0xe9f3fc);
+      } else if (isRainSpray && !isGravel) {
+        // Cool silvery-white translucent tire water mist/spray
+        this.tmpColor.setHex(0xcbdbe8);
       } else if (input.surface === 'mud') {
         this.tmpColor.setHex(0x8e6e4e);
       } else if (isGravel) {
-        this.tmpColor.setHex(0xcab08a);
+        this.tmpColor.setHex(isWet ? 0x7c6e5c : 0xcab08a);
       } else {
         this.tmpColor.setHex(0xe5eaef);
       }
 
-      const emitBoth = isDrifting || (isGravel && input.speed > 13);
+      const emitBoth = isDrifting || isRainSpray || (isGravel && input.speed > 13);
       const sides: number[] = emitBoth
         ? [-0.81 + (Math.random() - 0.5) * 0.14, 0.81 + (Math.random() - 0.5) * 0.14]
         : [(this.sideToggle ? 0.79 : -0.79) + (Math.random() - 0.5) * 0.18];
       this.sideToggle = !this.sideToggle;
 
+      const speedNorm = Math.min(1.0, input.speed / 30);
       const slipBoost = Math.min(1.0, absSlip * 1.45);
       const peakOp = isGravel
         ? 0.44
         : isSnow
           ? 0.38
-          : isDrifting
-            ? 0.34 + slipBoost * 0.18
-            : 0.28;
+          : isRainSpray
+            ? 0.14 + speedNorm * 0.16 + slipBoost * 0.10
+            : isDrifting
+              ? 0.34 + slipBoost * 0.18
+              : 0.28;
 
       for (const side of sides) {
         const idx = this.smokeCursor;
@@ -528,20 +661,20 @@ export class EnhancedParticleSystem {
 
         p.active = true;
         p.age = 0;
-        p.maxAge = (isDrifting ? 0.82 : isGravel ? 0.78 : 0.58) + Math.random() * 0.34;
+        p.maxAge = (isDrifting ? 0.82 : isRainSpray ? 0.42 : isGravel ? 0.78 : 0.58) + Math.random() * 0.22;
         p.size =
-          (isGravel ? 1.55 : isDrifting ? 1.38 : 1.02) +
-          slipBoost * 1.05 +
-          Math.random() * 0.42;
+          (isGravel ? 1.55 : isRainSpray ? 0.78 + speedNorm * 0.72 : isDrifting ? 1.38 : 1.02) +
+          slipBoost * 0.92 +
+          Math.random() * 0.32;
         p.x = input.x + rightX * side - fwdX * backOffset;
-        p.y = input.y + 0.28 + Math.random() * 0.14;
+        p.y = input.y + (isRainSpray ? 0.18 : 0.28) + Math.random() * 0.12;
         p.z = input.z + rightZ * side - fwdZ * backOffset;
 
-        const spread = (Math.random() - 0.5) * (isDrifting ? 2.4 : 1.25);
+        const spread = (Math.random() - 0.5) * (isDrifting ? 2.4 : isRainSpray ? 1.75 : 1.25);
         // Gentle mountain crosswind + rear tire throw
-        p.vx = rightX * spread - fwdX * (1.1 + Math.random() * 1.5) + 0.85;
-        p.vy = 0.65 + Math.random() * 0.85;
-        p.vz = rightZ * spread - fwdZ * (1.1 + Math.random() * 1.5) - 0.35;
+        p.vx = rightX * (spread + Math.sign(side) * (isRainSpray ? 1.1 * speedNorm : 0)) - fwdX * (1.2 + Math.random() * (isRainSpray ? 2.8 : 1.5)) + 0.85;
+        p.vy = (isRainSpray ? 0.78 + speedNorm * 0.82 : 0.65) + Math.random() * 0.72;
+        p.vz = rightZ * (spread + Math.sign(side) * (isRainSpray ? 1.1 * speedNorm : 0)) - fwdZ * (1.2 + Math.random() * (isRainSpray ? 2.8 : 1.5)) - 0.35;
         p.rot = Math.random() * Math.PI * 2;
         p.spin = (Math.random() - 0.5) * 1.25;
         p.peakOpacity = peakOp;
@@ -598,26 +731,33 @@ export class EnhancedParticleSystem {
       this.smokeAgeAttr.needsUpdate = true;
     }
 
-    // 2. Gravel / Dirt Pebble Chips
+    // 2. Gravel / Dirt Pebble Chips (never emit solid polygon rocks for rain water!)
     this.pebbleEmitTimer += dt;
     const pebbleInterval = 0.036 / Math.max(0.25, this.qualityScale);
-    if (input.grounded && isGravel && input.speed > 5.5 && this.pebbleEmitTimer >= pebbleInterval) {
+    if (
+      input.grounded &&
+      isGravel &&
+      !isRainSpray &&
+      input.speed > 5.5 &&
+      this.pebbleEmitTimer >= pebbleInterval
+    ) {
       this.pebbleEmitTimer = 0;
       const idx = this.pebbleCursor;
       this.pebbleCursor = (idx + 1) % PEBBLE_CAPACITY;
       const pb = this.pebblePool[idx];
-      const side = Math.random() < 0.5 ? -0.82 : 0.82;
+      const side = Math.random() < 0.5 ? -0.86 : 0.86;
       pb.active = true;
       pb.age = 0;
-      pb.maxAge = 0.42 + Math.random() * 0.34;
+      pb.maxAge = 0.42 + Math.random() * 0.24;
       pb.x = input.x + rightX * side - fwdX * 1.32;
-      pb.y = input.y + 0.18;
+      pb.y = input.y + 0.16;
       pb.z = input.z + rightZ * side - fwdZ * 1.32;
       pb.floorY = input.y + 0.04;
-      const eject = 3.2 + Math.min(8.5, input.speed * 0.24) + Math.random() * 2.5;
-      pb.vx = -fwdX * eject + rightX * (Math.random() - 0.5) * 3.4;
-      pb.vy = 1.9 + Math.random() * 2.8;
-      pb.vz = -fwdZ * eject + rightZ * (Math.random() - 0.5) * 3.4;
+      const eject = 3.2 + Math.min(9.5, input.speed * 0.26) + Math.random() * 2.4;
+      const sideKick = (Math.random() - 0.5) * 3.4;
+      pb.vx = -fwdX * eject + rightX * sideKick;
+      pb.vy = 1.9 + Math.random() * 2.2;
+      pb.vz = -fwdZ * eject + rightZ * sideKick;
       pb.scale = 0.65 + Math.random() * 0.85;
       pb.vrx = (Math.random() - 0.5) * 14;
       pb.vry = (Math.random() - 0.5) * 12;
@@ -661,6 +801,87 @@ export class EnhancedParticleSystem {
     }
     if (pebbleDirty) {
       this.pebbleMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // 2b. Soft-Sprite Rain Tire Water Splash Spray Particles (fine droplets & mist, zero polygon shapes)
+    this.splashEmitTimer += dt;
+    const speedFactor = Math.min(1.0, input.speed / 28);
+    const splashInterval = Math.max(0.008, 0.022 - speedFactor * 0.012) / Math.max(0.3, this.qualityScale);
+    if (isRainSpray && this.splashEmitTimer >= splashInterval) {
+      this.splashEmitTimer = 0;
+      const burst = Math.max(2, Math.round((2 + speedFactor * 5) * this.qualityScale));
+      const splashColors = this.splashColorAttr.array as Float32Array;
+      for (let b = 0; b < burst; b++) {
+        const idx = this.splashCursor;
+        this.splashCursor = (idx + 1) % SPLASH_CAPACITY;
+        const sp = this.splashPool[idx];
+        const side = Math.random() < 0.5 ? -0.84 : 0.84;
+        const isFront = Math.random() < 0.25;
+        const longOff = isFront ? 1.15 : -1.28;
+        sp.active = true;
+        sp.age = 0;
+        sp.maxAge = (isFront ? 0.22 : 0.28 + speedFactor * 0.16) + Math.random() * 0.16;
+        sp.x = input.x + rightX * (side + (Math.random() - 0.5) * 0.22) + fwdX * (longOff + (Math.random() - 0.5) * 0.25);
+        sp.y = input.y + 0.08 + Math.random() * 0.14;
+        sp.z = input.z + rightZ * (side + (Math.random() - 0.5) * 0.22) + fwdZ * (longOff + (Math.random() - 0.5) * 0.25);
+        sp.floorY = input.y + 0.03;
+        const backKick = (isFront ? 1.2 : 2.0 + speedFactor * 5.8) + Math.random() * 2.2;
+        const sideFan = Math.sign(side) * ((isFront ? 1.4 : 0.9 + speedFactor * 2.2) + Math.random() * 1.4);
+        sp.vx = -fwdX * backKick + rightX * sideFan;
+        sp.vy = (isFront ? 0.9 : 1.1 + speedFactor * 1.9) + Math.random() * 1.4;
+        sp.vz = -fwdZ * backKick + rightZ * sideFan;
+        const isFineMist = Math.random() < 0.45;
+        sp.size = isFineMist ? 0.34 + Math.random() * 0.42 : 0.14 + Math.random() * 0.16;
+        sp.peakAlpha = isFineMist
+          ? 0.22 + speedFactor * 0.14
+          : 0.46 + speedFactor * 0.22;
+        const shade = isFineMist ? 0.84 + Math.random() * 0.08 : 0.90 + Math.random() * 0.10;
+        splashColors[idx * 3] = shade * 0.90;
+        splashColors[idx * 3 + 1] = shade * 0.95;
+        splashColors[idx * 3 + 2] = Math.min(1.0, shade * 1.04);
+      }
+      this.splashColorAttr.needsUpdate = true;
+    }
+
+    const splashPos = this.splashPosAttr.array as Float32Array;
+    const splashSizes = this.splashSizeAttr.array as Float32Array;
+    const splashAlphas = this.splashAlphaAttr.array as Float32Array;
+    let splashDirty = false;
+    for (let i = 0; i < SPLASH_CAPACITY; i++) {
+      const sp = this.splashPool[i];
+      if (!sp.active) continue;
+      splashDirty = true;
+      sp.age += dt;
+      if (sp.age >= sp.maxAge) {
+        sp.active = false;
+        splashAlphas[i] = 0;
+        splashSizes[i] = 0;
+        splashPos[i * 3 + 1] = -999;
+        continue;
+      }
+      const drag = 1 - Math.min(1, dt * 2.2);
+      sp.vx *= drag;
+      sp.vz *= drag;
+      sp.vy -= 10.5 * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      sp.z += sp.vz * dt;
+      if (sp.y < sp.floorY) {
+        sp.y = sp.floorY;
+        sp.vy *= -0.15;
+      }
+      const t = sp.age / sp.maxAge;
+      const fade = Math.min(1, t / 0.12) * Math.pow(1 - t, 1.45);
+      splashPos[i * 3] = sp.x;
+      splashPos[i * 3 + 1] = sp.y;
+      splashPos[i * 3 + 2] = sp.z;
+      splashSizes[i] = sp.size * (0.7 + t * 1.6);
+      splashAlphas[i] = sp.peakAlpha * fade;
+    }
+    if (splashDirty) {
+      this.splashPosAttr.needsUpdate = true;
+      this.splashSizeAttr.needsUpdate = true;
+      this.splashAlphaAttr.needsUpdate = true;
     }
 
     // 3. Nitro Exhaust Cyan/Blue HDR Sparks
@@ -766,5 +987,7 @@ export class EnhancedParticleSystem {
     this.sparkMat.dispose();
     this.mistMesh.geometry.dispose();
     this.mistMat.dispose();
+    this.splashPoints.geometry.dispose();
+    this.splashMat.dispose();
   }
 }
