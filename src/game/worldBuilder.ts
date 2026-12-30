@@ -184,9 +184,9 @@ export function buildHighlandsWorld(
       if (weather === 'snow') {
         mat.map = textures.snowPavement;
         mat.normalMap = textures.dryPavementNormal;
-        mat.normalScale.set(0.24, 0.24);
+        mat.normalScale.set(0.18, 0.18);
         mat.roughnessMap = textures.dryPavementRoughness;
-        mat.roughness = 0.88;
+        mat.roughness = 0.92;
         mat.metalness = 0.0;
         mat.envMapIntensity = 0.0;
       } else if (weather === 'rain') {
@@ -206,31 +206,35 @@ export function buildHighlandsWorld(
         mat.metalness = 0.0;
         mat.envMapIntensity = 0.0;
       }
-      mat.color.setHex(weather === 'snow' ? 0xf6f9fc : 0xffffff);
+      mat.color.setHex(weather === 'snow' ? 0xfafcff : 0xffffff);
       mat.needsUpdate = true;
     } else if (key === 'wet_pavement') {
       if (weather === 'snow') {
         mat.map = textures.snowWetPavement;
         mat.normalMap = textures.wetPavementNormal;
-        mat.normalScale.set(0.24, 0.24);
+        mat.normalScale.set(0.18, 0.18);
         mat.roughnessMap = textures.wetPavementRoughness;
-        mat.roughness = 0.88;
+        mat.roughness = 0.92;
         mat.metalness = 0.0;
         mat.envMapIntensity = 0.0;
       } else if (weather === 'rain') {
         mat.map = textures.wetPavement;
+        mat.normalMap = textures.wetPavementNormal;
         mat.normalScale.set(0.32, 0.32);
+        mat.roughnessMap = textures.wetPavementRoughness;
         mat.roughness = 0.68;
         mat.metalness = 0.0;
         mat.envMapIntensity = 0.24;
       } else {
         mat.map = textures.wetPavement;
+        mat.normalMap = textures.wetPavementNormal;
         mat.normalScale.set(0.32, 0.32);
+        mat.roughnessMap = textures.wetPavementRoughness;
         mat.roughness = 1.0;
         mat.metalness = 0.0;
         mat.envMapIntensity = weather === 'mist' ? 0.04 : 0.0;
       }
-      mat.color.setHex(weather === 'snow' ? 0xf6f9fc : 0xffffff);
+      mat.color.setHex(weather === 'snow' ? 0xfafcff : 0xffffff);
       mat.needsUpdate = true;
     } else if (key === 'gravel' || key === 'mustang_gravel') {
       const isMustang = key === 'mustang_gravel';

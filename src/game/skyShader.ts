@@ -14,17 +14,16 @@ export interface SkyShaderUniforms {
   uCloudColor: THREE.IUniform<THREE.Color>;
   uCloudOpacity: THREE.IUniform<number>;
   uCloudCoverage: THREE.IUniform<number>;
-  uCloudQuality: THREE.IUniform<number>; // 0=Low, 1=Medium, 2=High, 3=Ultra/Cinematic
+  uCloudQuality: THREE.IUniform<number>; // 0=Low (still all 3 layers!), 1=Medium, 2=High, 3=Ultra/Cinematic
 }
 
 /**
- * Premium 3-layer anime atmospheric sky & cloud system:
+ * Unified 3-layer anime atmospheric sky & cloud system (PC + Mobile parity):
+ * - Explicit highp float precision + safePow()/safeNormalize() preventing Apple Metal / iOS Safari NaNs
  * - True curved spherical cloud-shell projection (eliminates horizon stretching & ribbons)
- * - Combined Worley (rounded billowing lobes) + multi-octave Value FBM (irregular silhouettes)
- * - Three altitude layers drifting smoothly via monotonic delta-time `uCloudTime` (no wrap pops)
- * - Volumetric sunlight absorption approximation, directional self-shadowing, and Mie silver lining
- * - Matches existing approved morning / afternoon / golden_hour / night palettes faithfully
- * - Scalable `uCloudQuality` (0..3) driven by existing graphics presets (zero extra UI sliders)
+ * - Combined billow + multi-octave Value FBM (organic irregular silhouettes)
+ * - All 3 cloud altitude layers render on every quality tier (quality scales octave & self-shadow taps only)
+ * - Smooth monotonic drift via `uCloudTime` with Mie silver lining & optional morning crepuscular rays
  */
 export function createAtmosphericSkyMaterial(
   cloudTexture: THREE.Texture
@@ -51,13 +50,16 @@ export function createAtmosphericSkyMaterial(
     depthWrite: false,
     fog: false,
     vertexShader: /* glsl */ `
+      precision highp float;
       varying vec3 vWorldDir;
       void main() {
-        vWorldDir = normalize(position);
+        float pLen = length(position);
+        vWorldDir = pLen > 1e-4 ? position / pLen : vec3(0.0, 1.0, 0.0);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
+      precision highp float;
       uniform vec3 uTopColor;
       uniform vec3 uMidColor;
       uniform vec3 uHorizonColor;
@@ -72,17 +74,26 @@ export function createAtmosphericSkyMaterial(
       uniform float uCloudQuality;
       varying vec3 vWorldDir;
 
+      // Mobile / Apple Metal GLSL ES guards: pow(0.0, y) and normalize(vec3(0.0)) are undefined (NaN)
+      float safePow(float x, float y) {
+        return pow(max(1e-4, x), y);
+      }
+
+      vec3 safeNorm3(vec3 v, vec3 fallback) {
+        float l = length(v);
+        return l > 1e-4 ? v / l : fallback;
+      }
+
+      vec2 safeNorm2(vec2 v, vec2 fallback) {
+        float l = length(v);
+        return l > 1e-4 ? v / l : fallback;
+      }
+
       // Fast deterministic hashes (zero trig banding across GPUs / iOS Safari)
       float hash21(vec2 p) {
         vec3 p3 = fract(vec3(p.xyx) * 0.1031);
         p3 += dot(p3, p3.yzx + 33.33);
         return fract((p3.x + p3.y) * p3.z);
-      }
-
-      vec2 hash22(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.xx + p3.yz) * p3.zy);
       }
 
       float valueNoise(vec2 p) {
@@ -94,22 +105,6 @@ export function createAtmosphericSkyMaterial(
         float c = hash21(i + vec2(0.0, 1.0));
         float d = hash21(i + vec2(1.0, 1.0));
         return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
-
-      // Inverted Worley cellular noise producing unmistakable rounded billowing anime cloud lobes
-      float worleyPuff(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        float minDist = 1.0;
-        for (int y = -1; y <= 1; y++) {
-          for (int x = -1; x <= 1; x++) {
-            vec2 nb = vec2(float(x), float(y));
-            vec2 pt = hash22(i + nb);
-            vec2 diff = nb + pt - f;
-            minDist = min(minDist, dot(diff, diff));
-          }
-        }
-        return clamp(1.0 - sqrt(minDist), 0.0, 1.0);
       }
 
       float fbm2(vec2 p) {
@@ -179,12 +174,12 @@ export function createAtmosphericSkyMaterial(
         vec2 p = uv + w1 * 1.15;
 
         // Large-scale cloud bank clusters with wide open sky gaps
-        float macro = fbm4(p * 0.46);
+        float macro = q >= 0.8 ? fbm4(p * 0.46) : fbm3(p * 0.46);
         // Multi-scale cumulus tufts (no circular Voronoi ovals!)
-        int bOct = q >= 1.5 ? 5 : 4;
+        int bOct = q >= 1.5 ? 5 : q >= 0.8 ? 4 : 3;
         float tufts = billowFbm(p * 0.92 + w1 * 0.55, bOct);
         // High-frequency cottony edge erosion carves authentic ragged cumulus silhouettes
-        float detail = fbm3(p * 2.65 + vec2(5.7, 13.2));
+        float detail = q >= 0.8 ? fbm3(p * 2.65 + vec2(5.7, 13.2)) : fbm2(p * 2.5 + vec2(5.7, 13.2));
 
         float shape = macro * 0.58 + tufts * 0.42;
         // Subtract high-frequency erosion strongest near cloud borders so interiors stay full & edges stay wispy
@@ -199,8 +194,8 @@ export function createAtmosphericSkyMaterial(
       }
 
       void main() {
-        vec3 d = normalize(vWorldDir);
-        vec3 sunDir = normalize(uSunDir);
+        vec3 d = safeNorm3(vWorldDir, vec3(0.0, 1.0, 0.0));
+        vec3 sunDir = safeNorm3(uSunDir, vec3(0.55, 0.72, 0.41));
         float h = clamp(d.y, -0.15, 1.0);
         float q = clamp(uCloudQuality, 0.0, 3.0);
 
@@ -210,25 +205,27 @@ export function createAtmosphericSkyMaterial(
         vec3 sky = mix(uHorizonColor, uMidColor, horizonToMid);
         sky = mix(sky, uTopColor, midToZenith);
 
-        // 2. Controlled Mie forward-scattering solar glow (never washed-out or oversized)
+        // 2. Controlled Mie forward-scattering solar glow (never NaN on pow(0.0, y))
         float sunDot = max(dot(d, sunDir), 0.0);
-        float broadMie = pow(sunDot, 5.0) * 0.18 * uSunGlow;
-        float coreMie = pow(sunDot, 52.0) * 0.42 * uSunGlow;
+        float broadMie = safePow(sunDot, 5.0) * 0.18 * uSunGlow;
+        float coreMie = safePow(sunDot, 52.0) * 0.42 * uSunGlow;
         float lowScatter = 1.0 - smoothstep(0.0, 0.56, max(h, 0.0)) * 0.50;
         sky += uSunColor * (broadMie * lowScatter + coreMie);
 
         // 2b. Soft anime crepuscular morning sun rays fanning out across the vivid blue sky
         if (uSunRays > 0.01 && sunDot > 0.08 && h > -0.02) {
           vec3 refUp = abs(sunDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
-          vec3 sunRight = normalize(cross(refUp, sunDir));
+          vec3 sunRight = safeNorm3(cross(refUp, sunDir), vec3(1.0, 0.0, 0.0));
           vec3 sunUp = cross(sunDir, sunRight);
           vec3 ortho = d - sunDir * sunDot;
-          float ang = atan(dot(ortho, sunUp), dot(ortho, sunRight));
+          float oUp = dot(ortho, sunUp);
+          float oRight = dot(ortho, sunRight);
+          float ang = (abs(oUp) + abs(oRight) > 1e-5) ? atan(oUp, oRight) : 0.0;
           float rayDrift = uCloudTime * 0.032;
 
-          float r1 = pow(max(0.0, sin(ang * 10.0 + rayDrift) * 0.5 + 0.5), 4.2);
-          float r2 = pow(max(0.0, sin(ang * 16.0 - rayDrift * 0.6 + 1.2) * 0.5 + 0.5), 4.8);
-          float r3 = pow(max(0.0, sin(ang * 24.0 + rayDrift * 0.35 + 2.7) * 0.5 + 0.5), 3.8);
+          float r1 = safePow(max(0.0, sin(ang * 10.0 + rayDrift) * 0.5 + 0.5), 4.2);
+          float r2 = safePow(max(0.0, sin(ang * 16.0 - rayDrift * 0.6 + 1.2) * 0.5 + 0.5), 4.8);
+          float r3 = safePow(max(0.0, sin(ang * 24.0 + rayDrift * 0.35 + 2.7) * 0.5 + 0.5), 3.8);
           float modNoise = valueNoise(vec2(ang * 2.8 + rayDrift * 0.7, 1.7));
           float beamPattern = (r1 * 0.62 + r2 * 0.45 + r3 * 0.25) * (0.55 + 0.60 * modNoise);
 
@@ -237,19 +234,19 @@ export function createAtmosphericSkyMaterial(
           float rayStrength = beamPattern * radialMask * horizonFade * uSunRays;
 
           vec3 rayColor = mix(uSunColor, vec3(1.0, 0.95, 0.78), 0.45);
-          sky += rayColor * (rayStrength * 0.26 + pow(sunDot, 18.0) * horizonFade * uSunRays * 0.06);
+          sky += rayColor * (rayStrength * 0.26 + safePow(sunDot, 18.0) * horizonFade * uSunRays * 0.06);
         }
 
-        // 3. Multi-layer realistic billowing white anime clouds (monotonic wind drift, zero oval cells)
+        // 3. Multi-layer realistic billowing white anime clouds (ALL 3 layers active across PC & Mobile!)
         if (uCloudOpacity > 0.01 && h > 0.025) {
           float tWind = uCloudTime;
-          vec2 windDir = normalize(vec2(0.86, 0.51));
+          vec2 windDir = vec2(0.8601, 0.5101);
           vec2 crossDir = vec2(-windDir.y, windDir.x);
 
           // Derive mid & shadow tones from uCloudColor so sunny clouds stay crisp white while rain clouds turn light-black/charcoal
           float cloudLuma = dot(uCloudColor, vec3(0.333));
           float brightMask = clamp(cloudLuma * 1.45, 0.0, 1.0);
-          float sunTint = clamp(0.05 + pow(sunDot, 6.0) * 0.20 * uSunGlow, 0.0, 0.25) * brightMask;
+          float sunTint = clamp(0.05 + safePow(sunDot, 6.0) * 0.20 * uSunGlow, 0.0, 0.25) * brightMask;
           vec3 cloudLit = mix(uCloudColor, uSunColor, sunTint);
           vec3 cloudMid = mix(uMidColor * 0.22 + uCloudColor * 0.78, uCloudColor * 0.86, 0.55);
           float shadeMul = mix(0.68, 0.52, brightMask);
@@ -258,15 +255,17 @@ export function createAtmosphericSkyMaterial(
           // Soft atmospheric fade toward distant horizon so clouds slip naturally behind Himalayan peaks
           float distFade = smoothstep(0.02, 0.085, h);
           float globalAlpha = clamp(uCloudOpacity, 0.0, 1.0) * distFade;
-          vec2 sunStep2D = normalize(sunDir.xz + vec2(1e-4));
-          float silverMask = pow(sunDot, 8.0) * uSunGlow * brightMask;
+          vec2 sunStep2D = safeNorm2(sunDir.xz, vec2(0.7071, 0.7071));
+          float silverMask = safePow(sunDot, 8.0) * uSunGlow * brightMask;
 
-          // --- Layer 3 (Highest): Delicate wispy cirrus streaks (Medium+) ---
-          if (q >= 0.9 && h > 0.12) {
+          // --- Layer 3 (Highest): Delicate wispy cirrus streaks (ALL tiers for PC/mobile parity) ---
+          if (h > 0.12) {
             vec2 cirrusP = projectToCloudShell(d, 2.35) * 0.36 + windDir * (tWind * 0.010);
             vec2 streakUv = vec2(dot(cirrusP, windDir) * 0.68, dot(cirrusP, crossDir) * 1.90);
             float warpC = valueNoise(streakUv * 0.95 + vec2(4.1, 1.9));
-            float wisp = fbm3(streakUv * 2.1 + vec2(warpC * 0.80, -warpC * 0.32));
+            float wisp = q >= 0.8
+              ? fbm3(streakUv * 2.1 + vec2(warpC * 0.80, -warpC * 0.32))
+              : fbm2(streakUv * 2.1 + vec2(warpC * 0.80, -warpC * 0.32));
             float cirrusAlpha = smoothstep(0.60, 0.82, wisp)
               * smoothstep(0.12, 0.28, h)
               * (1.0 - smoothstep(0.75, 0.98, h) * 0.35);
@@ -274,8 +273,8 @@ export function createAtmosphericSkyMaterial(
             sky = mix(sky, cirrusCol, cirrusAlpha * globalAlpha * 0.28);
           }
 
-          // --- Layer 2 (Medium Altitude): Scattered secondary cumulus wisps (Medium+) ---
-          if (q >= 0.9 && h > 0.05) {
+          // --- Layer 2 (Medium Altitude): Scattered secondary cumulus wisps (ALL tiers for PC/mobile parity) ---
+          if (h > 0.05) {
             vec2 midP = projectToCloudShell(d, 1.38) * 1.05
               + windDir * (tWind * 0.020)
               + crossDir * (tWind * 0.005)
@@ -330,9 +329,9 @@ export function createAtmosphericSkyMaterial(
 
         // 4. Clean subtle horizon brightness seam blending sky seamlessly behind Himalayan peaks
         float hGlow = exp(-abs(h - 0.008) * 14.0) * 0.18;
-        sky = mix(sky, uHorizonColor + uSunColor * (0.09 * uSunGlow * pow(sunDot, 2.0)), hGlow);
+        sky = mix(sky, uHorizonColor + uSunColor * (0.09 * uSunGlow * safePow(sunDot, 2.0)), hGlow);
 
-        gl_FragColor = vec4(sky, 1.0);
+        gl_FragColor = vec4(max(sky, vec3(0.0)), 1.0);
       }
     `,
   });

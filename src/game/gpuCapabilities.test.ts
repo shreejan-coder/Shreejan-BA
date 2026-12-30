@@ -25,7 +25,7 @@ test('desktop WebGL2 with float/half-float uses full pipeline', () => {
   assert.equal(caps.activeFallbacks.length, 0);
 });
 
-test('mobile without half-float linear disables PMREM and half-float composer', () => {
+test('mobile without half-float linear disables PMREM but preserves WebGL2 SDR color grading', () => {
   const caps = evaluateGpuCapabilities({
     isWebGL2: true,
     rendererName: 'Mali-G68 MC4',
@@ -41,8 +41,28 @@ test('mobile without half-float linear disables PMREM and half-float composer', 
   });
   assert.equal(caps.canUseFloatDataTextures, false);
   assert.equal(caps.canUsePmremEnv, false);
-  assert.equal(caps.recommendedPostFxMode, 'direct-render');
+  assert.equal(caps.recommendedPostFxMode, 'sdr-unsigned-byte');
   assert.ok(caps.activeFallbacks.includes('pmrem:disabled-hemi-lighting'));
+});
+
+test('desktopGlOverride runs full desktop pipeline on mobile hardware for parity testing', () => {
+  const caps = evaluateGpuCapabilities({
+    isWebGL2: true,
+    rendererName: 'Apple GPU',
+    vendorName: 'Apple',
+    maxTextureSize: 8192,
+    maxTextureUnits: 16,
+    extColorBufferFloat: true,
+    extColorBufferHalfFloat: true,
+    oesTexFloatLinear: true,
+    oesTexHalfFloatLinear: true,
+    isMobilePerf: true,
+    isSoftwareGl: false,
+    desktopGlOverride: true,
+  });
+  assert.equal(caps.canUsePmremEnv, true);
+  assert.equal(caps.recommendedPostFxMode, 'full-half-float');
+  assert.equal(caps.activeFallbacks.length, 0);
 });
 
 test('mobile with capable WebGL2 half-float uses SDR HDRI & SDR postFX safely', () => {

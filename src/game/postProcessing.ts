@@ -441,11 +441,15 @@ export class CinematicPostProcessor {
         }
         this.composer.render();
         this.checkedFirstRender = true;
-        if (gl.getError() !== gl.NO_ERROR) {
+        const fboStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+        if (gl.getError() !== gl.NO_ERROR || fboStatus !== gl.FRAMEBUFFER_COMPLETE) {
           this.available = false;
           this.active = false;
           this.mode = 'direct-render';
-          this.fallbackReason = 'postfx-gl-error-direct-fallback';
+          this.fallbackReason =
+            fboStatus !== gl.FRAMEBUFFER_COMPLETE
+              ? 'postfx-fbo-incomplete-direct-fallback'
+              : 'postfx-gl-error-direct-fallback';
           this.renderer.render(scene, camera);
         }
       } else {

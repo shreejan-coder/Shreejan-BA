@@ -240,7 +240,15 @@ export interface BotStandingsEntry {
 
 export type LocalWeatherPreview = 'clear' | 'rain' | 'mist' | 'snow' | 'random';
 
+export type DiagShaderView = 'final' | 'base' | 'normals' | 'direct' | 'env';
+
 export interface RenderingDiagnostics {
+  buildRev?: string;
+  preset?: string;
+  mobileProfile?: boolean;
+  desktopGlMode?: boolean;
+  diagView?: DiagShaderView;
+  glError?: string;
   webglVersion: string;
   gpuRenderer: string;
   maxTextureSize: number;

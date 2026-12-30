@@ -295,12 +295,18 @@ export function probeHardwareCapabilities(isSoftwareGlOverride?: boolean): Hardw
   if (isSoftwareGl) {
     recommendedPreset = 'medium';
   } else if (isMobileViewport) {
-    if ((deviceMemoryGb !== null && deviceMemoryGb <= 4) || maxTextureSize < 4096) {
+    // Keep unified PC/mobile visual features (PBR vehicles, reflections, color grading, full sky)
+    // on capable WebGL2 phones instead of forcing 'low' (which breaks Safari where deviceMemory is omitted).
+    if (!isWebGL2 || maxTextureSize < 4096 || (deviceMemoryGb !== null && deviceMemoryGb <= 2)) {
       recommendedPreset = 'low';
-    } else if (hardwareConcurrency !== null && hardwareConcurrency >= 8 && maxTextureSize >= 8192) {
-      recommendedPreset = 'medium';
+    } else if (
+      deviceMemoryGb !== null &&
+      deviceMemoryGb <= 3 &&
+      (hardwareConcurrency === null || hardwareConcurrency < 6)
+    ) {
+      recommendedPreset = 'low';
     } else {
-      recommendedPreset = 'low';
+      recommendedPreset = 'medium';
     }
   } else {
     const integratedGpu = /Intel.*(HD|UHD|Iris)|Mali-G5|Adreno\s*5|SwiftShader/i.test(gpuRenderer);

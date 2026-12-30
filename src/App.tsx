@@ -3337,6 +3337,11 @@ export default function App() {
               carName={activeCarSpec.label}
               hud={hud}
               showPerf={showPerf || graphicsSettings.showPerfOverlay}
+              diagControlsEnabled={
+                typeof window !== 'undefined' &&
+                new URLSearchParams(window.location.search).get('diag') === '1'
+              }
+              onSetDiagView={(v) => engineRef.current?.setDiagShaderView(v)}
               touchControlsVisible={touchHudActive}
               multiplayerConnectionState={null}
               onPause={() => engineRef.current?.pause()}

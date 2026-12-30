@@ -1,3 +1,5 @@
+export const RENDER_BUILD_REV = 'mobile-unify-v1';
+
 export type PostFxMode = 'full-half-float' | 'sdr-unsigned-byte' | 'direct-render';
 
 export interface RawGpuProbe {
@@ -12,6 +14,7 @@ export interface RawGpuProbe {
   oesTexHalfFloatLinear: boolean;
   isMobilePerf: boolean;
   isSoftwareGl: boolean;
+  desktopGlOverride?: boolean;
 }
 
 export interface GpuCapabilities extends RawGpuProbe {
@@ -25,21 +28,24 @@ export interface GpuCapabilities extends RawGpuProbe {
 
 /**
  * Pure capability evaluator so fallback decisions are deterministic and unit-testable.
- * Note: THREE.PMREMGenerator always allocates an internal HalfFloatType cube render target,
- * and many mobile GPUs (Android Adreno/Mali/PowerVR, older iOS Safari) silently produce
- * black/NaN cubemaps without throwing JS errors when float/half-float extensions are missing.
+ * Note: THREE.PMREMGenerator always allocates an internal HalfFloatType cube render target.
+ * On WebGL2, HALF_FLOAT linear filtering is core-mandated, and HdriEnvironmentCache verifies
+ * real `gl.getError()` after baking so genuinely broken drivers still fall back cleanly.
  */
 export function evaluateGpuCapabilities(probe: RawGpuProbe): GpuCapabilities {
   const activeFallbacks: string[] = [];
+  const effectiveMobile = probe.desktopGlOverride ? false : probe.isMobilePerf;
 
-  const isLowEndMobileRenderer = /mali-[4gt]\d|adreno.*(3\d\d|4\d\d|50\d)|powervr|apple a([7-9]|1[0-1])\b/i.test(
-    probe.rendererName
-  );
+  const isLowEndMobileRenderer =
+    !probe.desktopGlOverride &&
+    /mali-(4\d\d|t\d\d\d|g3\d|g5[12])|adreno.*(3\d\d|4\d\d|50\d)|powervr|apple a([7-9]|1[0-1])\b/i.test(
+      probe.rendererName
+    );
   const canUseFloatDataTextures =
     probe.isWebGL2 &&
     probe.extColorBufferFloat &&
     probe.oesTexFloatLinear &&
-    !probe.isMobilePerf &&
+    !effectiveMobile &&
     !probe.isSoftwareGl;
 
   const canUseHalfFloatRenderTarget =
@@ -49,10 +55,9 @@ export function evaluateGpuCapabilities(probe: RawGpuProbe): GpuCapabilities {
     !isLowEndMobileRenderer &&
     !probe.isSoftwareGl;
 
-  // On mobile, only enable PMREM when WebGL2 half-float render target + linear filtering
-  // are genuinely supported AND the GPU is not a known legacy mobile chipset.
-  // On desktop WebGL2, allow PMREM whenever half-float/float color buffers exist.
-  const canUsePmremEnv = probe.isMobilePerf
+  // Enable PMREM on WebGL2 whenever half-float/float color buffers exist (except known legacy GPUs).
+  // HdriEnvironmentCache validates GL errors at bake time and degrades safely to hemi lighting if needed.
+  const canUsePmremEnv = effectiveMobile
     ? canUseHalfFloatRenderTarget
     : probe.isWebGL2 &&
       (probe.extColorBufferHalfFloat || probe.extColorBufferFloat) &&
@@ -68,19 +73,20 @@ export function evaluateGpuCapabilities(probe: RawGpuProbe): GpuCapabilities {
   if (probe.isSoftwareGl || probe.maxTextureSize < 2048 || isLowEndMobileRenderer) {
     recommendedPostFxMode = 'direct-render';
     activeFallbacks.push('postfx:direct-render');
-  } else if (canUseHalfFloatRenderTarget && !probe.isMobilePerf) {
+  } else if (canUseHalfFloatRenderTarget && !effectiveMobile) {
     recommendedPostFxMode = 'full-half-float';
-  } else if (probe.isMobilePerf) {
-    // Mobile browsers avoid HalfFloat EffectComposer white/black framebuffers altogether.
-    recommendedPostFxMode = canUseHalfFloatRenderTarget ? 'sdr-unsigned-byte' : 'direct-render';
+  } else if (effectiveMobile) {
+    // Keep unified color grading & vignette on mobile via SDR UnsignedByteType FBO when supported.
+    recommendedPostFxMode =
+      probe.isWebGL2 && probe.maxTextureSize >= 2048 ? 'sdr-unsigned-byte' : 'direct-render';
     activeFallbacks.push(`postfx:${recommendedPostFxMode}`);
   } else {
     recommendedPostFxMode = 'sdr-unsigned-byte';
     activeFallbacks.push('postfx:sdr-unsigned-byte');
   }
 
-  const recommendedTextureMaxSize = probe.isMobilePerf
-    ? Math.min(1024, Math.max(512, probe.maxTextureSize))
+  const recommendedTextureMaxSize = effectiveMobile
+    ? Math.min(2048, Math.max(512, probe.maxTextureSize))
     : Math.min(4096, Math.max(1024, probe.maxTextureSize));
 
   return {
@@ -100,7 +106,8 @@ export function evaluateGpuCapabilities(probe: RawGpuProbe): GpuCapabilities {
 export function probeGpuCapabilities(
   gl: WebGLRenderingContext | WebGL2RenderingContext,
   isMobilePerf: boolean,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  desktopGlOverride = false
 ): GpuCapabilities {
   const isWebGL2 =
     typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
@@ -139,19 +146,14 @@ export function probeGpuCapabilities(
   };
 
   // In WebGL2, EXT_color_buffer_float implies half-float renderability on spec-compliant drivers,
-  // while EXT_color_buffer_half_float specifically exposes half-float color buffers on WebGL2/1.
+  // and linear filtering for HALF_FLOAT textures is core-mandated in the WebGL2 specification.
   const extColorBufferFloat = hasExt('EXT_color_buffer_float');
   const extColorBufferHalfFloat =
     hasExt('EXT_color_buffer_half_float') || (isWebGL2 && extColorBufferFloat);
   const oesTexFloatLinear = hasExt('OES_texture_float_linear');
   const oesTexHalfFloatLinear = isWebGL2
-    ? true // WebGL2 core mandates linear filtering for HALF_FLOAT textures (OES_texture_half_float_linear optional/always on)
+    ? true
     : hasExt('OES_texture_half_float_linear');
-
-  // If the driver explicitly returns false on WebGL2 getExtension for a non-core float linear check, keep safe.
-  const verifiedHalfFloatLinear = isWebGL2
-    ? hasExt('OES_texture_half_float_linear') || (!isSoftwareGl && !isMobilePerf)
-    : oesTexHalfFloatLinear;
 
   return evaluateGpuCapabilities({
     isWebGL2,
@@ -162,9 +164,10 @@ export function probeGpuCapabilities(
     extColorBufferFloat,
     extColorBufferHalfFloat,
     oesTexFloatLinear,
-    oesTexHalfFloatLinear: verifiedHalfFloatLinear,
+    oesTexHalfFloatLinear,
     isMobilePerf,
     isSoftwareGl,
+    desktopGlOverride,
   });
 }
 

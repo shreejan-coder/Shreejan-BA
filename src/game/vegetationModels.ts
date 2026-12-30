@@ -272,6 +272,9 @@ function tuneGlbMaterial(
   const baseColor = map
     ? (std?.color ? std.color.clone() : new THREE.Color(0xffffff))
     : new THREE.Color(fallbackHex);
+  if (map && baseColor.r + baseColor.g + baseColor.b < 0.08) {
+    baseColor.setHex(0xffffff);
+  }
   const mat = new THREE.MeshStandardMaterial({
     name: matName || `${cachePrefix}_mat`,
     map,

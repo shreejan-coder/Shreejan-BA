@@ -246,7 +246,7 @@ export class ChunkManager {
           flatShading: false,
           side: THREE.DoubleSide,
         });
-        if (!isSoftwareGl && !isMobilePerf) {
+        if (!isSoftwareGl) {
           const uWind = this.windUniform;
           m.onBeforeCompile = (shader) => {
             shader.uniforms.uCloudShadowTime = uWind;
@@ -1201,7 +1201,7 @@ export class ChunkManager {
         const wallMesh = new THREE.Mesh(wGeo, this.assets.wallMat);
         wallMesh.name = `Retaining_Wall_${cx}_${cz}`;
         wallMesh.userData.exportCategory = 'walls_and_gates';
-        wallMesh.castShadow = !this.isSoftwareGl && !this.isMobilePerf;
+        wallMesh.castShadow = !this.isSoftwareGl && !this.lowQualityMode;
         wallMesh.receiveShadow = true;
         group.add(wallMesh);
       }
@@ -1257,7 +1257,7 @@ export class ChunkManager {
         });
         bInst.instanceMatrix.needsUpdate = true;
         bInst.computeBoundingSphere();
-        bInst.castShadow = !this.isSoftwareGl && !this.isMobilePerf;
+        bInst.castShadow = !this.isSoftwareGl && !this.lowQualityMode;
         group.add(bInst);
       }
 
@@ -2003,7 +2003,7 @@ export class ChunkManager {
 
       this.chunkTreeFootprints.set(`${cx},${cz}`, chunkAcceptedTrees);
 
-      const castOrganicShadow = !this.isSoftwareGl && !this.isMobilePerf;
+      const castOrganicShadow = !this.isSoftwareGl && !this.lowQualityMode;
       const col = new THREE.Color();
 
       const addGlbVariantInstances = (
@@ -2390,7 +2390,7 @@ export class ChunkManager {
         const chTree = new THREE.Group();
         chTree.name = `Chautara_Glb_Tree_${b.id}`;
         chTree.userData.exportCategory = 'vegetation';
-        const castChShadow = !this.isSoftwareGl && !this.isMobilePerf;
+        const castChShadow = !this.isSoftwareGl && !this.lowQualityMode;
         for (const part of chVariant.parts) {
           const m = new THREE.Mesh(part.geometry, part.material);
           m.castShadow = castChShadow;
@@ -2420,7 +2420,7 @@ export class ChunkManager {
       const hpGroup = new THREE.Group();
       hpGroup.name = 'Landmark_Hairpin_Sakura_Tree';
       hpGroup.userData.exportCategory = 'vegetation';
-      const castLandmarkShadow = !this.isSoftwareGl && !this.isMobilePerf;
+      const castLandmarkShadow = !this.isSoftwareGl && !this.lowQualityMode;
       for (const part of sakuraVariant.parts) {
         const m = new THREE.Mesh(part.geometry, part.material);
         m.castShadow = castLandmarkShadow;

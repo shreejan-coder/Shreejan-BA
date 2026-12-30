@@ -2,7 +2,7 @@ import { Camera, Gamepad2, Pause, Play, RefreshCw, WifiOff } from 'lucide-react'
 import { EVENTS_META, formatRallyTime } from '../game/career';
 import type { MultiplayerConnectionState } from '../game/multiplayerTypes';
 import { NITRO_TIERS } from '../game/nitro';
-import type { EventId, HudSnapshot } from '../game/types';
+import type { DiagShaderView, EventId, HudSnapshot } from '../game/types';
 import { UpcomingRoadMap } from './UpcomingRoadMap';
 
 interface RaceHudProps {
@@ -10,6 +10,8 @@ interface RaceHudProps {
   carName: string;
   hud: HudSnapshot;
   showPerf: boolean;
+  diagControlsEnabled?: boolean;
+  onSetDiagView?: (view: DiagShaderView) => void;
   touchControlsVisible?: boolean;
   multiplayerConnectionState?: MultiplayerConnectionState | null;
   onReconnectMultiplayer?: () => void;
@@ -25,6 +27,8 @@ export function RaceHud({
   eventId,
   hud,
   showPerf,
+  diagControlsEnabled = false,
+  onSetDiagView,
   touchControlsVisible = false,
   multiplayerConnectionState = null,
   onReconnectMultiplayer,
@@ -334,7 +338,7 @@ export function RaceHud({
           {showPerf && (
             <div
               data-testid="perf-overlay"
-              className="rounded-md border border-zinc-700/80 px-3 py-2 text-[11px] font-mono-tabular text-zinc-200 min-w-[208px]"
+              className="rounded-md border border-zinc-700/80 px-2.5 py-1.5 text-[10px] leading-tight font-mono-tabular text-zinc-200 min-w-[208px] max-w-[250px] max-h-[82vh] overflow-y-auto pointer-events-auto"
               style={{ backgroundColor: 'rgba(16, 18, 24, 0.92)' }}
             >
               <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-amber-400 font-bold mb-1">
@@ -358,13 +362,25 @@ export function RaceHud({
                 )}
                 {hud.perf.diag && (
                   <>
+                    {hud.perf.diag.buildRev && (
+                      <>
+                        <span>Build / Preset</span>
+                        <span className="text-right text-amber-300">
+                          {hud.perf.diag.buildRev} · {hud.perf.diag.preset ?? '-'}
+                        </span>
+                      </>
+                    )}
                     <span>API / PostFX</span>
                     <span className="text-right text-white">
                       {hud.perf.diag.webglVersion} · {hud.perf.diag.postFxMode}
                     </span>
-                    <span>Env / Ctx</span>
+                    <span>Env / Ctx / GL</span>
                     <span className="text-right text-white">
-                      {hud.perf.diag.envMapActive ? 'PMREM' : 'Hemi'} · {hud.perf.diag.contextLost ? 'LOST' : 'OK'}
+                      {hud.perf.diag.envMapActive ? 'PMREM' : 'Hemi'} · {hud.perf.diag.contextLost ? 'LOST' : 'OK'} · {hud.perf.diag.glError ?? 'OK'}
+                    </span>
+                    <span>Mode</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.desktopGlMode ? 'DesktopGL' : hud.perf.diag.mobileProfile ? 'Mobile' : 'Desktop'}
                     </span>
                     <span>Textures / Geo</span>
                     <span className="text-right text-white">
@@ -388,6 +404,24 @@ export function RaceHud({
                           FB: {hud.perf.diag.fallbacks.join(', ')}
                         </span>
                       </>
+                    )}
+                    {diagControlsEnabled && onSetDiagView && (
+                      <div className="col-span-2 mt-1.5 pt-1.5 border-t border-zinc-700/80 pointer-events-auto flex flex-wrap gap-1">
+                        {(['final', 'base', 'normals', 'direct', 'env'] as DiagShaderView[]).map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => onSetDiagView(v)}
+                            className={`px-1.5 py-0.5 rounded text-[9px] uppercase font-bold tracking-wider border ${
+                              (hud.perf.diag?.diagView ?? 'final') === v
+                                ? 'bg-amber-400 text-zinc-950 border-amber-300'
+                                : 'bg-zinc-900/90 text-zinc-200 border-zinc-700 hover:border-amber-400/60'
+                            }`}
+                          >
+                            {v}
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </>
                 )}

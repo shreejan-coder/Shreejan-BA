@@ -32,6 +32,7 @@ import {
 import { FoliageParticleSystem, getSakuraInfluenceAt } from './foliageParticles';
 import {
   probeGpuCapabilities,
+  RENDER_BUILD_REV,
   sanitizeGlbCarMetalness,
   type GpuCapabilities,
 } from './gpuCapabilities';
@@ -553,6 +554,10 @@ export class RallyEngine {
   // Sky-matched HDRI PMREM cache, GPU capability probe, GPU-instanced FBM particles, and skid decals
   private gpuCaps!: GpuCapabilities;
   private contextLost = false;
+  private desktopGlOverride = false;
+  private diagShaderView: 'final' | 'base' | 'normals' | 'direct' | 'env' = 'final';
+  private diagOrigMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+  private diagTempMaterials: THREE.Material[] = [];
   private hdriEnv: HdriEnvironmentCache;
   private enhancedParticles: EnhancedParticleSystem;
   private skidDecals: SkidDecalRibbonSystem;
@@ -572,7 +577,8 @@ export class RallyEngine {
       this.gpuCaps = probeGpuCapabilities(
         this.renderer.getContext(),
         this.isMobilePerf,
-        this.isSoftwareGl
+        this.isSoftwareGl,
+        this.desktopGlOverride
       );
       this.hdriEnv.rebuild(this.renderer, this.gpuCaps);
       this.postProcessor.rebuild(
@@ -627,10 +633,16 @@ export class RallyEngine {
     this.audio.setVolume(initialCareer.effectsVolume);
     this.audio.setCarModel(initialCareer.selectedGlbCar);
 
+    const urlParams =
+      typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+    this.desktopGlOverride = urlParams?.get('desktopgl') === '1';
     this.isSoftwareGl = detectSoftwareGl();
-    this.isMobilePerf = shouldUseMobilePerformanceProfile(detectDeviceCapabilities());
+    this.isMobilePerf = this.desktopGlOverride
+      ? false
+      : shouldUseMobilePerformanceProfile(detectDeviceCapabilities());
+    const hwReport = probeHardwareCapabilities(this.isSoftwareGl);
     this.graphicsSettings = loadGraphicsSettings(
-      probeHardwareCapabilities(this.isSoftwareGl)
+      this.desktopGlOverride ? { ...hwReport, isMobileViewport: false } : hwReport
     );
 
     const width = container.clientWidth || window.innerWidth;
@@ -639,8 +651,7 @@ export class RallyEngine {
     this.renderer = new THREE.WebGLRenderer({
       antialias:
         !this.isSoftwareGl &&
-        !this.isMobilePerf &&
-        this.graphicsSettings.antialias,
+        (this.desktopGlOverride || this.graphicsSettings.antialias),
       powerPreference: 'high-performance',
       preserveDrawingBuffer: this.isSoftwareGl,
     });
@@ -668,7 +679,8 @@ export class RallyEngine {
     this.gpuCaps = probeGpuCapabilities(
       this.renderer.getContext(),
       this.isMobilePerf,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.desktopGlOverride
     );
 
     this.postProcessor = new CinematicPostProcessor(
@@ -682,7 +694,7 @@ export class RallyEngine {
 
     this.hdriEnv = new HdriEnvironmentCache(
       this.renderer,
-      this.isSoftwareGl || this.isMobilePerf,
+      this.isSoftwareGl || (this.isMobilePerf && this.graphicsSettings.preset === 'low'),
       this.gpuCaps
     );
     this.hdriEnv.applyToScene(this.scene, this.lastFixedTimePhase);
@@ -1773,6 +1785,103 @@ export class RallyEngine {
     };
   }
 
+  public getDiagShaderView(): 'final' | 'base' | 'normals' | 'direct' | 'env' {
+    return this.diagShaderView;
+  }
+
+  private restoreDiagMaterials(): void {
+    this.diagOrigMaterials.forEach((orig, mesh) => {
+      mesh.material = orig;
+    });
+    this.diagOrigMaterials.clear();
+    for (const m of this.diagTempMaterials) {
+      m.dispose();
+    }
+    this.diagTempMaterials = [];
+  }
+
+  public setDiagShaderView(view: 'final' | 'base' | 'normals' | 'direct' | 'env'): void {
+    this.restoreDiagMaterials();
+    this.diagShaderView = view;
+    if (view === 'final') {
+      this.renderSceneFrame();
+      return;
+    }
+
+    const cached = new Map<THREE.Material, THREE.Material>();
+    const mapMat = (src: THREE.Material): THREE.Material => {
+      const hit = cached.get(src);
+      if (hit) return hit;
+
+      const std = src instanceof THREE.MeshStandardMaterial ? src : null;
+      const lam = src instanceof THREE.MeshLambertMaterial ? src : null;
+      let next: THREE.Material;
+
+      if (view === 'normals') {
+        next = new THREE.MeshNormalMaterial({
+          side: src.side,
+        });
+      } else if (view === 'base') {
+        const srcMap = std?.map ?? lam?.map ?? (src as THREE.MeshBasicMaterial).map ?? null;
+        const srcColor = std?.color ?? lam?.color ?? (src as THREE.MeshBasicMaterial).color;
+        next = new THREE.MeshBasicMaterial({
+          map: srcMap,
+          color: srcColor ? srcColor.clone() : new THREE.Color(0xffffff),
+          vertexColors: src.vertexColors,
+          side: src.side,
+          alphaTest: src.alphaTest,
+          transparent: src.transparent,
+          opacity: src.opacity,
+          toneMapped: false,
+        });
+      } else if (view === 'direct') {
+        const srcMap = std?.map ?? lam?.map ?? null;
+        const srcColor = std?.color ?? lam?.color;
+        next = new THREE.MeshLambertMaterial({
+          map: srcMap,
+          color: srcColor ? srcColor.clone() : new THREE.Color(0xffffff),
+          vertexColors: src.vertexColors,
+          side: src.side,
+          alphaTest: src.alphaTest,
+          transparent: src.transparent,
+          opacity: src.opacity,
+        });
+      } else {
+        // 'env' view: pure chrome mirror reveals live PMREM cubemap reflections across the scene
+        next = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          metalness: 1.0,
+          roughness: 0.14,
+          envMapIntensity: 1.0,
+          side: src.side,
+        });
+      }
+
+      cached.set(src, next);
+      this.diagTempMaterials.push(next);
+      return next;
+    };
+
+    this.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (
+        obj.name === 'Dynamic_SkyDome' ||
+        obj.name === 'Dynamic_SunGroup' ||
+        obj.parent?.name === 'Dynamic_SunGroup' ||
+        obj.userData.diagSkip
+      ) {
+        return;
+      }
+      if (!this.diagOrigMaterials.has(obj)) {
+        this.diagOrigMaterials.set(obj, obj.material);
+      }
+      obj.material = Array.isArray(obj.material)
+        ? obj.material.map(mapMat)
+        : mapMat(obj.material);
+    });
+    this.renderSceneFrame();
+  }
+
   private renderSceneFrame(lighting?: EvaluatedTimeLighting): void {
     const l = lighting ?? this.getLighting();
     const speedFrac = Math.min(1, this.car.speed / RALLY_TUNING.maxForwardSpeed);
@@ -2088,16 +2197,14 @@ export class RallyEngine {
         preset.sunRays * Math.max(0, 1 - this.weatherBlendRain - this.weatherBlendSnow - this.weatherBlendMist),
       cloudOpacity: finalCloudOpacity,
       cloudCoverage,
-      cloudQuality:
-        this.isSoftwareGl || this.graphicsSettings.preset === 'low'
-          ? 0.0
-          : this.isMobilePerf
-            ? 1.0
-            : this.graphicsSettings.preset === 'medium'
-              ? 1.0
-              : this.graphicsSettings.preset === 'high'
-                ? 2.0
-                : 3.0,
+      cloudQuality: this.isSoftwareGl
+        ? 0.0
+        : this.graphicsSettings.preset === 'ultra' ||
+            this.graphicsSettings.preset === 'cinematic'
+          ? 3.0
+          : this.graphicsSettings.preset === 'high'
+            ? 2.0
+            : 1.0,
       fogCover: Math.max(this.weatherBlendMist, this.weatherBlendRain * 0.88, this.weatherBlendSnow * 0.25),
     };
   }
@@ -3317,7 +3424,22 @@ export class RallyEngine {
     const carErrors =
       this.glbLibrary?.getStatusList().filter((s) => s.status === 'error').length ?? 0;
 
+    let glErrCode = 'OK';
+    try {
+      const gl = this.renderer.getContext();
+      const err = gl.getError();
+      if (err !== gl.NO_ERROR) glErrCode = `0x${err.toString(16)}`;
+    } catch {
+      glErrCode = 'ERR';
+    }
+
     this.perfStats.diag = {
+      buildRev: RENDER_BUILD_REV,
+      preset: this.graphicsSettings.preset,
+      mobileProfile: this.isMobilePerf,
+      desktopGlMode: this.desktopGlOverride,
+      diagView: this.diagShaderView,
+      glError: glErrCode,
       webglVersion: this.gpuCaps.isWebGL2 ? 'WebGL2' : 'WebGL1',
       gpuRenderer: this.gpuCaps.rendererName.slice(0, 42),
       maxTextureSize: this.gpuCaps.maxTextureSize,
@@ -4921,6 +5043,7 @@ export class RallyEngine {
     this.hdriEnv?.dispose();
     this.enhancedParticles?.dispose();
     this.skidDecals?.dispose();
+    this.restoreDiagMaterials();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
