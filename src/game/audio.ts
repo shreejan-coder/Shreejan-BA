@@ -813,6 +813,34 @@ export class RallyAudio {
     }
   }
 
+  public playAttackPickup(): void {
+    this.playTone(523.25, 0.08, 'triangle', 0.14);
+    setTimeout(() => this.playTone(783.99, 0.11, 'sine', 0.15), 55);
+  }
+
+  public playAttackUseItem(): void {
+    this.playTone(392.0, 0.07, 'triangle', 0.13);
+    setTimeout(() => this.playTone(587.33, 0.1, 'triangle', 0.12), 45);
+  }
+
+  public playAttackDiscard(): void {
+    this.playTone(260, 0.1, 'sine', 0.11);
+  }
+
+  public playAttackMissileWarning(): void {
+    this.playTone(980, 0.09, 'square', 0.09);
+  }
+
+  public playAttackShieldShatter(): void {
+    this.playTone(1320, 0.08, 'sawtooth', 0.11);
+    setTimeout(() => this.playTone(660, 0.14, 'triangle', 0.12), 50);
+  }
+
+  public playAttackHit(): void {
+    this.playTone(145, 0.16, 'sawtooth', 0.18);
+    setTimeout(() => this.playTone(92, 0.14, 'triangle', 0.15), 60);
+  }
+
   public silence(): void {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;

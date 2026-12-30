@@ -312,3 +312,112 @@ test('multiplayer synchronized loading requires all connected players ready and 
   assert.equal(allDone.allReady, true);
 });
 
+test('sanitizeRoomSettings supports attack mode, katunje_ridge, ghost contact enforcement, and old room compatibility', () => {
+  // Old room without attackFormat / attackRulesVersion still sanitizes cleanly
+  const legacy = sanitizeRoomSettings(
+    { gameMode: 'free_roam', mapId: 'ridge_road', collisionsEnabled: true },
+    'Host'
+  );
+  assert.equal(legacy.gameMode, 'free_roam');
+  assert.equal(legacy.mapId, 'ridge_road');
+  assert.equal(legacy.collisionsEnabled, true);
+
+  // Attack defaults format to race and always forces ghost contact (collisionsEnabled = false)
+  const attackRace = sanitizeRoomSettings(
+    { gameMode: 'attack', mapId: 'katunje_ridge', collisionsEnabled: true },
+    'Host'
+  );
+  assert.equal(attackRace.gameMode, 'attack');
+  assert.equal(attackRace.attackFormat, 'race');
+  assert.equal(attackRace.mapId, 'katunje_ridge');
+  assert.equal(attackRace.collisionsEnabled, false);
+  assert.equal(attackRace.trafficEnabled, false);
+
+  const attackFree = sanitizeRoomSettings(
+    { gameMode: 'attack', attackFormat: 'free_roam', mapId: 'katunje_ridge', collisionsEnabled: true },
+    'Host'
+  );
+  assert.equal(attackFree.attackFormat, 'free_roam');
+  assert.equal(attackFree.collisionsEnabled, false);
+
+  const pkt = parseVehicleStatePacket(
+    {
+      seq: 1,
+      clientTimeMs: 1000,
+      x: 3560,
+      y: 38,
+      z: 2515,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      yaw: 0,
+      speed: 0,
+      segmentId: 'katunje_ridge',
+    },
+    'p1',
+    1000
+  );
+  assert.ok(pkt);
+  assert.equal(pkt.segmentId, 'katunje_ridge');
+});
+
+test('RoomManager quickPlay filters by attackFormat and enforces ready gate in Attack Race vs drop-in in Attack Free Roam', () => {
+  const rm = new RoomManager();
+  const raceRoom = rm.createRoom({
+    hostId: 'h1',
+    hostName: 'Racer',
+    pingMs: 15,
+    payload: {
+      settings: {
+        roomName: 'Attack Race',
+        gameMode: 'attack',
+        attackFormat: 'race',
+        mapId: 'katunje_ridge',
+        isPublic: true,
+      },
+    },
+  });
+  assert.equal(raceRoom.ok, true);
+  if (!raceRoom.ok) return;
+
+  // Joining guest in Attack Race must ready up before start
+  const gJoin = rm.joinRoom({
+    playerId: 'g1',
+    displayName: 'Guest',
+    pingMs: 20,
+    payload: { roomCode: raceRoom.room.roomCode },
+  });
+  assert.equal(gJoin.ok, true);
+  assert.equal(rm.startSession('h1', () => {}).ok, false);
+  rm.setPlayerReady('g1', true);
+  assert.equal(rm.startSession('h1', () => {}).ok, true);
+
+  // Attack Free Roam room supports drop-in without matching Attack Race quickPlay
+  const freeRoom = rm.createRoom({
+    hostId: 'h2',
+    hostName: 'Roamer',
+    pingMs: 18,
+    payload: {
+      settings: {
+        roomName: 'Attack Roam',
+        gameMode: 'attack',
+        attackFormat: 'free_roam',
+        mapId: 'katunje_ridge',
+        isPublic: true,
+      },
+    },
+  });
+  assert.equal(freeRoom.ok, true);
+  if (!freeRoom.ok) return;
+  assert.equal(rm.startSession('h2', () => {}).ok, true);
+
+  const lateJoin = rm.joinRoom({
+    playerId: 'g2',
+    displayName: 'DropIn',
+    pingMs: 22,
+    payload: { roomCode: freeRoom.room.roomCode },
+  });
+  assert.equal(lateJoin.ok, true);
+  rm.shutdown();
+});
+

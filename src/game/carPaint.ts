@@ -26,14 +26,47 @@ function isExcludedPaintMaterial(matName: string, meshName: string): boolean {
 }
 
 /**
+ * Centralized, reversible flag to disable custom car paint recoloring on mobile
+ * devices ONLY. When true:
+ * - Mobile UI hides all paint/color pickers with no empty space left behind.
+ * - Mobile rendering bypasses all `onBeforeCompile` repaint shader hooks and
+ *   uses original embedded GLB / factory materials for local, preview, and
+ *   remote vehicles.
+ * - Saved player colors in localStorage / Firebase are NEVER deleted or overwritten.
+ * - Desktop / PC retains 100% full color customization.
+ */
+export const DISABLE_CAR_COLOR_CUSTOMIZATION_ON_MOBILE = true;
+
+export function shouldBypassCarColorCustomization(isMobile: boolean): boolean {
+  return DISABLE_CAR_COLOR_CUSTOMIZATION_ON_MOBILE && isMobile;
+}
+
+export function getEffectiveCarColorId(
+  colorId: CarColorId,
+  isMobile: boolean
+): CarColorId {
+  return shouldBypassCarColorCustomization(isMobile) ? 'crimson' : colorId;
+}
+
+export interface TintGlbCarPaintOptions {
+  isMobile?: boolean;
+}
+
+/**
  * Applies a live vehicle paint color tint to a GLB car mesh hierarchy while
  * preserving glass, tires, wheels, rims, chrome, grilles, lights, and plates.
  * `'crimson'` preserves the car's original baked factory paint color.
+ * On mobile when `DISABLE_CAR_COLOR_CUSTOMIZATION_ON_MOBILE` is enabled, this
+ * function returns immediately without cloning materials or attaching shaders.
  */
 export function tintGlbCarPaint(
   root: THREE.Object3D,
-  colorId: CarColorId
+  colorId: CarColorId,
+  options?: TintGlbCarPaintOptions
 ): THREE.Material[] {
+  if (shouldBypassCarColorCustomization(Boolean(options?.isMobile))) {
+    return [];
+  }
   const colorOption = CAR_COLOR_OPTIONS.find((c) => c.id === colorId);
   if (!colorOption || colorId === 'crimson') return [];
 

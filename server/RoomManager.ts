@@ -2,7 +2,11 @@ import crypto from 'node:crypto';
 import {
   computeRaceStandings,
   generateMpRoomCode,
+  isDropInMode,
+  isRaceStyleMode,
   normalizeMpRoomCode,
+  sanitizeAttackAbility,
+  sanitizeAttackFormat,
   sanitizeCustomization,
   sanitizeDisplayName,
   sanitizeRoomSettings,
@@ -158,8 +162,8 @@ export class RoomManager {
     const list: PublicRoomSummary[] = [];
     for (const room of this.rooms.values()) {
       if (!room.settings.isPublic || room.phase === 'closed') continue;
-      // Allow browsing lobby rooms and active Free Roam rooms
-      if (room.phase !== 'lobby' && room.settings.gameMode !== 'free_roam') continue;
+      // Allow browsing lobby rooms and active Free Roam / Attack Free Roam rooms
+      if (room.phase !== 'lobby' && !isDropInMode(room.settings)) continue;
       const connectedCount = Array.from(room.players.values()).filter((p) => p.connected).length;
       if (connectedCount === 0) continue;
       const host = room.players.get(room.hostId);
@@ -168,6 +172,8 @@ export class RoomManager {
         roomName: room.settings.roomName,
         hostName: host?.displayName ?? 'Host',
         gameMode: room.settings.gameMode,
+        ...(room.settings.attackFormat ? { attackFormat: room.settings.attackFormat } : {}),
+        ...(room.settings.attackRulesVersion ? { attackRulesVersion: room.settings.attackRulesVersion } : {}),
         mapId: room.settings.mapId,
         playerCount: connectedCount,
         maxPlayers: room.settings.maxPlayers,
@@ -231,6 +237,7 @@ export class RoomManager {
       joinedAt: nowMs,
       raceStatus: 'grid',
       finishTimeSec: null,
+      selectedAbility: sanitizeAttackAbility(params.payload.selectedAbility),
       customization: sanitizeCustomization(params.payload.customization, 0),
     };
 
@@ -316,9 +323,9 @@ export class RoomManager {
 
     const canJoinMidSession =
       room.phase === 'lobby' ||
-      (room.phase === 'active' && room.settings.gameMode === 'free_roam');
+      (room.phase === 'active' && isDropInMode(room.settings));
     if (!canJoinMidSession) {
-      return { ok: false, error: 'Stage race is already in progress.' };
+      return { ok: false, error: 'Race is already in progress.' };
     }
 
     const slotIndex = this.findFreeSlot(room);
@@ -337,13 +344,14 @@ export class RoomManager {
       playerId: params.playerId,
       displayName: playerName,
       isHost: false,
-      isReady: room.settings.gameMode === 'free_roam',
+      isReady: isDropInMode(room.settings),
       connected: true,
       slotIndex,
       pingMs: params.pingMs,
       joinedAt: nowMs,
       raceStatus: room.phase === 'active' ? 'racing' : 'grid',
       finishTimeSec: null,
+      selectedAbility: sanitizeAttackAbility(params.payload.selectedAbility),
       customization: sanitizeCustomization(params.payload.customization, slotIndex),
     };
 
@@ -395,17 +403,25 @@ export class RoomManager {
   } {
     const nowMs = params.nowMs ?? Date.now();
     const desiredMode = params.payload.gameMode;
+    const desiredAttackFormat =
+      desiredMode === 'attack'
+        ? sanitizeAttackFormat(params.payload.attackFormat, 'race')
+        : undefined;
     const desiredMap = params.payload.mapId;
 
-    // Look for an open, unpassworded public room matching mode & optional map
+    // Look for an open, unpassworded public room matching mode, format & optional map
     for (const room of this.rooms.values()) {
       if (!room.settings.isPublic || room.passwordHash || room.phase === 'closed') continue;
       if (room.kickedPlayerIds.has(params.playerId)) continue;
       if (room.settings.gameMode !== desiredMode) continue;
+      if (desiredMode === 'attack') {
+        const roomFormat = sanitizeAttackFormat(room.settings.attackFormat, 'race');
+        if (roomFormat !== desiredAttackFormat) continue;
+      }
       if (desiredMap && room.settings.mapId !== desiredMap) continue;
       const canEnter =
         room.phase === 'lobby' ||
-        (room.phase === 'active' && room.settings.gameMode === 'free_roam');
+        (room.phase === 'active' && isDropInMode(room.settings));
       if (!canEnter) continue;
       if (this.findFreeSlot(room) === null) continue;
 
@@ -417,6 +433,7 @@ export class RoomManager {
           roomCode: room.roomCode,
           customization: params.payload.customization,
           displayName: params.payload.displayName,
+          selectedAbility: params.payload.selectedAbility,
         },
         nowMs,
       });
@@ -440,10 +457,12 @@ export class RoomManager {
       payload: {
         displayName: params.displayName,
         customization: params.payload.customization,
+        selectedAbility: params.payload.selectedAbility,
         settings: {
           isPublic: true,
           gameMode: desiredMode,
-          mapId: desiredMap ?? 'ridge_road',
+          ...(desiredAttackFormat ? { attackFormat: desiredAttackFormat } : {}),
+          mapId: desiredMap ?? (desiredMode === 'attack' ? 'katunje_ridge' : 'ridge_road'),
         },
       },
       nowMs,
@@ -591,9 +610,19 @@ export class RoomManager {
       return { ok: false, error: 'Settings can only be edited before launching.' };
     }
     const hostName = room.players.get(actorId)?.displayName ?? 'Host';
+    const prev = room.settings;
     const next = sanitizeRoomSettings(patch, hostName, room.settings);
     if (next.maxPlayers < room.players.size) {
       next.maxPlayers = Math.max(room.players.size, next.maxPlayers);
+    }
+    const modeOrMapChanged =
+      prev.gameMode !== next.gameMode ||
+      prev.attackFormat !== next.attackFormat ||
+      prev.mapId !== next.mapId;
+    if (modeOrMapChanged) {
+      for (const p of room.players.values()) {
+        p.isReady = p.isHost || isDropInMode(next);
+      }
     }
     room.settings = next;
     room.updatedAtMs = nowMs;
@@ -660,7 +689,8 @@ export class RoomManager {
     }
 
     const connected = Array.from(room.players.values()).filter((p) => p.connected);
-    if (room.settings.gameMode === 'stage_race') {
+    const raceStyle = isRaceStyleMode(room.settings);
+    if (raceStyle) {
       const unreadyNonHost = connected.filter((p) => !p.isHost && !p.isReady);
       if (unreadyNonHost.length > 0) {
         return {
@@ -688,7 +718,7 @@ export class RoomManager {
 
     for (const p of room.players.values()) {
       p.finishTimeSec = null;
-      p.raceStatus = room.settings.gameMode === 'free_roam' ? 'racing' : 'grid';
+      p.raceStatus = isDropInMode(room.settings) ? 'racing' : 'grid';
       const sp = spawns[p.playerId] ?? this.spawnManager.getSpawnForSlot(
         room.settings.mapId,
         room.settings.gameMode,
@@ -703,7 +733,7 @@ export class RoomManager {
     room.spawnProtectionUntilMs = nowMs + MP_SPAWN_PROTECTION_MS;
     room.updatedAtMs = nowMs;
 
-    if (room.settings.gameMode === 'free_roam') {
+    if (isDropInMode(room.settings)) {
       room.phase = 'active';
       room.countdownStartAtMs = null;
       room.raceStartAtMs = nowMs;
@@ -750,7 +780,7 @@ export class RoomManager {
     room.states.clear();
     this.physicsValidator.clearRoom(Array.from(room.players.keys()));
     for (const p of room.players.values()) {
-      p.isReady = p.isHost || room.settings.gameMode === 'free_roam';
+      p.isReady = p.isHost || isDropInMode(room.settings);
       p.raceStatus = 'grid';
       p.finishTimeSec = null;
     }
@@ -813,7 +843,7 @@ export class RoomManager {
       serverNowMs: nowMs,
     });
 
-    if (outcome.allConnectedFinished && room.settings.gameMode === 'stage_race') {
+    if (outcome.allConnectedFinished && isRaceStyleMode(room.settings)) {
       room.phase = 'results';
     }
     room.updatedAtMs = nowMs;

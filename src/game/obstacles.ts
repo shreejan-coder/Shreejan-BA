@@ -25,6 +25,8 @@ export const INHABITED_UTILITY_RUNS: {
   { segmentId: 'after_the_rain', startS: 1740, endS: 2040, spacing: 40 },
   { segmentId: 'wind_valley', startS: 10, endS: 215, spacing: 40 },
   { segmentId: 'wind_valley', startS: 2100, endS: 2400, spacing: 42 },
+  { segmentId: 'katunje_ridge', startS: 16, endS: 210, spacing: 36 },
+  { segmentId: 'katunje_ridge', startS: 1460, endS: 1580, spacing: 36 },
 ];
 
 export type StaticObstacleKind =
@@ -175,6 +177,7 @@ function buildStaticObstacles(): StaticObstacle[] {
     { segId: 'ridge_road', s: 22 },
     { segId: 'after_the_rain', s: 14 },
     { segId: 'wind_valley', s: 14 },
+    { segId: 'katunje_ridge', s: 14 },
   ];
   for (const gp of gantryPlacements) {
     const seg = getSegmentData(gp.segId);
@@ -193,7 +196,7 @@ function buildStaticObstacles(): StaticObstacle[] {
   }
 
   // 6. Championship Finish Arch Towers (only active when matching stage gates are active)
-  const stageIds: EventId[] = ['ridge_road', 'after_the_rain', 'wind_valley'];
+  const stageIds: EventId[] = ['ridge_road', 'after_the_rain', 'wind_valley', 'katunje_ridge'];
   for (const evId of stageIds) {
     const seg = getSegmentData(evId);
     const finishCp = seg.checkpoints[seg.checkpoints.length - 1];

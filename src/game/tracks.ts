@@ -79,11 +79,12 @@ function buildTrackFromNodes(params: {
   paceNotes: PaceNoteTrigger[];
   bridgeRange?: { startS: number; endS: number };
   riverY?: number;
+  isLoop?: boolean;
   isConnector?: boolean;
   connectsFrom?: { segmentId: SegmentId; atEnd: boolean };
   connectsTo?: { segmentId: SegmentId; atEnd: boolean };
 }): TrackData {
-  const { nodes } = params;
+  const { nodes, isLoop = false } = params;
   const rawSamples: {
     point: Vec3;
     width: number;
@@ -94,25 +95,31 @@ function buildTrackFromNodes(params: {
     wallSide: -1 | 1 | 0;
   }[] = [];
 
-  for (let i = 0; i < nodes.length - 1; i++) {
-    const n0 = nodes[Math.max(0, i - 1)];
+  const segCount = isLoop ? nodes.length : nodes.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const n0 = isLoop
+      ? nodes[(i - 1 + nodes.length) % nodes.length]
+      : nodes[Math.max(0, i - 1)];
     const n1 = nodes[i];
-    const n2 = nodes[i + 1];
-    const n3 = nodes[Math.min(nodes.length - 1, i + 2)];
+    const n2 = isLoop ? nodes[(i + 1) % nodes.length] : nodes[i + 1];
+    const n3 = isLoop
+      ? nodes[(i + 2) % nodes.length]
+      : nodes[Math.min(nodes.length - 1, i + 2)];
 
     const chordDist = Math.hypot(n2.x - n1.x, n2.y - n1.y, n2.z - n1.z);
     const stepsPerSeg = Math.max(18, Math.min(80, Math.ceil(chordDist / 2.0)));
 
-    const limit = i === nodes.length - 2 ? stepsPerSeg : stepsPerSeg - 1;
-    // Extrapolate phantom end control points cleanly so endpoints never degenerate
+    const limit =
+      !isLoop && i === nodes.length - 2 ? stepsPerSeg : stepsPerSeg - 1;
+    // Extrapolate phantom end control points cleanly for open tracks; wrap seamlessly for loops
     const p0: Vec3 =
-      i === 0
+      !isLoop && i === 0
         ? { x: n1.x * 2 - n2.x, y: n1.y * 2 - n2.y, z: n1.z * 2 - n2.z }
         : { x: n0.x, y: n0.y, z: n0.z };
     const p1: Vec3 = { x: n1.x, y: n1.y, z: n1.z };
     const p2: Vec3 = { x: n2.x, y: n2.y, z: n2.z };
     const p3: Vec3 =
-      i === nodes.length - 2
+      !isLoop && i === nodes.length - 2
         ? { x: n2.x * 2 - n1.x, y: n2.y * 2 - n1.y, z: n2.z * 2 - n1.z }
         : { x: n3.x, y: n3.y, z: n3.z };
 
@@ -142,6 +149,15 @@ function buildTrackFromNodes(params: {
     }
   }
 
+  // For closed loops, close the ring by appending an exact copy of sample[0]
+  if (isLoop && rawSamples.length > 0) {
+    const first = rawSamples[0];
+    rawSamples.push({
+      ...first,
+      point: { ...first.point },
+    });
+  }
+
   // Smooth road vertical profile & banking gently so transitions and crests have zero sharp pitch snaps
   if (rawSamples.length > 6) {
     const tmpY = new Float64Array(rawSamples.length);
@@ -151,18 +167,39 @@ function buildTrackFromNodes(params: {
         tmpY[i] = rawSamples[i].point.y;
         tmpB[i] = rawSamples[i].banking;
       }
-      for (let i = 2; i < rawSamples.length - 2; i++) {
-        if (
-          rawSamples[i - 1].surface === 'bridge' ||
-          rawSamples[i].surface === 'bridge' ||
-          rawSamples[i + 1].surface === 'bridge'
-        ) {
-          continue;
+      if (isLoop) {
+        const ringLen = rawSamples.length - 1;
+        for (let i = 0; i < ringLen; i++) {
+          const pIdx = (i - 1 + ringLen) % ringLen;
+          const nIdx = (i + 1) % ringLen;
+          if (
+            rawSamples[pIdx].surface === 'bridge' ||
+            rawSamples[i].surface === 'bridge' ||
+            rawSamples[nIdx].surface === 'bridge'
+          ) {
+            continue;
+          }
+          const avgY = (tmpY[pIdx] + tmpY[nIdx]) * 0.5;
+          rawSamples[i].point.y = tmpY[i] + (avgY - tmpY[i]) * 0.44;
+          const avgB = (tmpB[pIdx] + tmpB[nIdx]) * 0.5;
+          rawSamples[i].banking = tmpB[i] + (avgB - tmpB[i]) * 0.35;
         }
-        const avgY = (tmpY[i - 1] + tmpY[i + 1]) * 0.5;
-        rawSamples[i].point.y = tmpY[i] + (avgY - tmpY[i]) * 0.44;
-        const avgB = (tmpB[i - 1] + tmpB[i + 1]) * 0.5;
-        rawSamples[i].banking = tmpB[i] + (avgB - tmpB[i]) * 0.35;
+        rawSamples[ringLen].point.y = rawSamples[0].point.y;
+        rawSamples[ringLen].banking = rawSamples[0].banking;
+      } else {
+        for (let i = 2; i < rawSamples.length - 2; i++) {
+          if (
+            rawSamples[i - 1].surface === 'bridge' ||
+            rawSamples[i].surface === 'bridge' ||
+            rawSamples[i + 1].surface === 'bridge'
+          ) {
+            continue;
+          }
+          const avgY = (tmpY[i - 1] + tmpY[i + 1]) * 0.5;
+          rawSamples[i].point.y = tmpY[i] + (avgY - tmpY[i]) * 0.44;
+          const avgB = (tmpB[i - 1] + tmpB[i + 1]) * 0.5;
+          rawSamples[i].banking = tmpB[i] + (avgB - tmpB[i]) * 0.35;
+        }
       }
     }
   }
@@ -238,9 +275,14 @@ function buildTrackFromNodes(params: {
   }
 
   // Compute tangents, horizontal right vector, slope, and signed curvature
+  const lastIdx = samples.length - 1;
   for (let i = 0; i < samples.length; i++) {
-    const prev = samples[Math.max(0, i - 1)];
-    const next = samples[Math.min(samples.length - 1, i + 1)];
+    const prev = isLoop
+      ? samples[(i - 1 + lastIdx) % lastIdx]
+      : samples[Math.max(0, i - 1)];
+    const next = isLoop
+      ? samples[(i + 1) % lastIdx]
+      : samples[Math.min(lastIdx, i + 1)];
     const tangent = normalize3({
       x: next.point.x - prev.point.x,
       y: next.point.y - prev.point.y,
@@ -255,6 +297,15 @@ function buildTrackFromNodes(params: {
     samples[i].tangent = tangent;
     samples[i].right = right;
     samples[i].slope = tangent.y;
+  }
+  if (isLoop && samples.length > 1) {
+    // Guarantee exact start/finish seam continuity in position, tangent, right, slope, width, banking
+    samples[lastIdx].point = { ...samples[0].point };
+    samples[lastIdx].tangent = { ...samples[0].tangent };
+    samples[lastIdx].right = { ...samples[0].right };
+    samples[lastIdx].slope = samples[0].slope;
+    samples[lastIdx].width = samples[0].width;
+    samples[lastIdx].banking = samples[0].banking;
   }
 
   return {
@@ -272,6 +323,7 @@ function buildTrackFromNodes(params: {
     riverY: params.riverY,
     routeColor: params.routeColor,
     theme: params.theme,
+    isLoop: isLoop || undefined,
     isConnector: params.isConnector,
     connectsFrom: params.connectsFrom,
     connectsTo: params.connectsTo,
@@ -654,10 +706,88 @@ function buildConnectorNorthTrack(): TrackData {
   });
 }
 
+/**
+ * Katunje Ridge Circuit — Closed ~1.6 km wide drift-friendly loop for Attack,
+ * Free Roam, and Stage Race. Placed in its own clean world quadrant so it never
+ * overlaps existing Nepal campaign roads.
+ */
+function buildKatunjeRidgeTrack(): TrackData {
+  // Exact ~1.60 km closed loop centered around (3800, 2400) with 18.4-20.0 m width
+  const rawNodes: TrackNode[] = [
+    // 0–220 m: Katunje Bazaar straight (paved, 20 m wide, first box group near 110 m)
+    { x: 3560, y: 38.0, z: 2515, width: 20.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 3560, y: 38.0, z: 2405, width: 20.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    { x: 3560, y: 39.0, z: 2295, width: 19.6, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    // 220–500 m: Terraced fields + sweeping uphill right + hilltop temple
+    { x: 3600, y: 43.5, z: 2185, width: 19.2, surface: 'dry_pavement', shoulderSurface: 'gravel', banking: -0.028, ditchSide: -1, wallSide: 0 },
+    { x: 3705, y: 50.0, z: 2105, width: 19.0, surface: 'dry_pavement', shoulderSurface: 'gravel', banking: -0.032, ditchSide: -1, wallSide: 0 },
+    { x: 3840, y: 55.0, z: 2095, width: 18.8, surface: 'dry_pavement', shoulderSurface: 'gravel', banking: -0.022, ditchSide: 0, wallSide: 0 },
+    // 500–790 m: Red-earth hillside + gravel section
+    { x: 3975, y: 53.5, z: 2145, width: 19.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: -1, wallSide: 0 },
+    { x: 4075, y: 49.5, z: 2250, width: 19.0, surface: 'gravel', shoulderSurface: 'gravel', banking: -0.02, ditchSide: 0, wallSide: 0 },
+    { x: 4105, y: 47.0, z: 2380, width: 18.8, surface: 'gravel', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+    // 790–1060 m: Wide steel bridge beside waterfall (guardrails, flat elevation)
+    { x: 4085, y: 47.0, z: 2510, width: 18.4, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
+    { x: 4025, y: 47.0, z: 2635, width: 18.4, surface: 'bridge', shoulderSurface: 'bridge', ditchSide: 0, wallSide: 0 },
+    // 1060–1380 m: Pine forest S-bends + cherry blossom section
+    { x: 3920, y: 45.0, z: 2705, width: 19.2, surface: 'dry_pavement', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 0, wallSide: 0 },
+    { x: 3795, y: 43.0, z: 2665, width: 19.4, surface: 'dry_pavement', shoulderSurface: 'gravel', banking: -0.025, ditchSide: 0, wallSide: 0 },
+    { x: 3695, y: 41.5, z: 2705, width: 19.4, surface: 'dry_pavement', shoulderSurface: 'gravel', banking: 0.02, ditchSide: 0, wallSide: 0 },
+    // 1380–1600 m: Downhill sweep returning to Katunje bazaar (last box near 1430 m, final 100 m clear)
+    { x: 3595, y: 39.8, z: 2645, width: 19.8, surface: 'dry_pavement', shoulderSurface: 'gravel', banking: -0.015, ditchSide: 0, wallSide: 0 },
+    { x: 3560, y: 38.4, z: 2580, width: 20.0, surface: 'dry_pavement', shoulderSurface: 'gravel', ditchSide: 0, wallSide: 0 },
+  ];
+  const scale = 1600 / 1936.2;
+  const cx = 3800;
+  const cz = 2400;
+  const nodes: TrackNode[] = rawNodes.map((n) => ({
+    ...n,
+    x: cx + (n.x - cx) * scale,
+    z: cz + (n.z - cz) * scale,
+  }));
+
+  const track = buildTrackFromNodes({
+    id: 'katunje_ridge',
+    name: 'Katunje Ridge Circuit',
+    subtitle: 'Bazaar, Temple Terraces & Waterfall Bridge Loop',
+    locationLabel: 'Katunje Ridge',
+    storyNote:
+      'Wide closed-loop circuit starting through Katunje bazaar, climbing past hilltop prayer flags onto red-earth gravel, crossing the steel waterfall bridge, and sweeping through pine S-bends back home.',
+    targetTimeSec: 44,
+    routeColor: '#38bdf8',
+    theme: 'morning_hills',
+    nodes,
+    isLoop: true,
+    checkpoints: [
+      { index: 0, s: 260, label: 'Terrace Climb' },
+      { index: 1, s: 560, label: 'Red-Earth Gravel' },
+      { index: 2, s: 860, label: 'Waterfall Bridge' },
+      { index: 3, s: 1200, label: 'Pine S-Bends' },
+      { index: 4, s: 1580, label: 'Katunje Finish' },
+    ],
+    paceNotes: [
+      { id: 'kr_1', s: 180, text: 'Sweeping uphill right · Temple crest', sign: 'sweeper_right', durationSec: 3.0 },
+      { id: 'kr_2', s: 470, text: 'Gravel transition · Red-earth hillside', sign: 'sweeper_right', durationSec: 3.0 },
+      { id: 'kr_3', s: 760, text: 'Wide steel bridge · Waterfall right', sign: 'bridge', durationSec: 3.2 },
+      { id: 'kr_4', s: 1080, text: 'Pine forest S-bends ahead', sign: 'tightens_left', durationSec: 3.2 },
+      { id: 'kr_5', s: 1360, text: 'Downhill sweep to Katunje bazaar', sign: 'sweeper_right', durationSec: 2.8 },
+    ],
+    bridgeRange: { startS: 790, endS: 1060 },
+    riverY: 28,
+  });
+
+  // Snap finish checkpoint accurately to the loop end seam
+  if (track.checkpoints.length > 0) {
+    track.checkpoints[track.checkpoints.length - 1].s = Math.max(100, track.totalLength - 4);
+  }
+  return track;
+}
+
 export const ALL_SEGMENT_IDS: SegmentId[] = [
   'ridge_road',
   'after_the_rain',
   'wind_valley',
+  'katunje_ridge',
   'connector_south',
   'connector_north',
 ];
@@ -666,6 +796,7 @@ export const STAGE_EVENT_IDS: EventId[] = [
   'ridge_road',
   'after_the_rain',
   'wind_valley',
+  'katunje_ridge',
 ];
 
 const SEGMENT_CACHE: Partial<Record<SegmentId, TrackData>> = {};
@@ -675,6 +806,7 @@ export function getSegmentData(id: SegmentId): TrackData {
     if (id === 'ridge_road') SEGMENT_CACHE[id] = buildRidgeRoadTrack();
     else if (id === 'after_the_rain') SEGMENT_CACHE[id] = buildAfterTheRainTrack();
     else if (id === 'wind_valley') SEGMENT_CACHE[id] = buildWindValleyTrack();
+    else if (id === 'katunje_ridge') SEGMENT_CACHE[id] = buildKatunjeRidgeTrack();
     else if (id === 'connector_south') SEGMENT_CACHE[id] = buildConnectorSouthTrack();
     else SEGMENT_CACHE[id] = buildConnectorNorthTrack();
   }
@@ -691,8 +823,14 @@ export function getAllSegments(): TrackData[] {
 
 export function getSampleAtS(track: TrackData, s: number): TrackSample {
   const samples = track.samples;
-  if (s <= 0) return samples[0];
-  if (s >= track.totalLength) return samples[samples.length - 1];
+  if (track.isLoop && track.totalLength > 0) {
+    let wrapped = s % track.totalLength;
+    if (wrapped < 0) wrapped += track.totalLength;
+    s = wrapped;
+  } else {
+    if (s <= 0) return samples[0];
+    if (s >= track.totalLength) return samples[samples.length - 1];
+  }
 
   // Binary search on monotonic s (handles curvature-adaptive variable spacing cleanly)
   let lo = 0;
@@ -804,7 +942,12 @@ export function sampleTrackAtWorld(
   const horizTangentZ = centerSample.tangent.z;
   const horizLen = Math.hypot(horizTangentX, horizTangentZ) || 1;
   const along = (dx * horizTangentX + dz * horizTangentZ) / horizLen;
-  const refinedS = Math.max(0, Math.min(track.totalLength, centerSample.s + along));
+  let refinedS = centerSample.s + along;
+  if (track.isLoop && track.totalLength > 0) {
+    refinedS = ((refinedS % track.totalLength) + track.totalLength) % track.totalLength;
+  } else {
+    refinedS = Math.max(0, Math.min(track.totalLength, refinedS));
+  }
   const refined = getSampleAtS(track, refinedS);
 
   const rx = x - refined.point.x;
@@ -835,6 +978,7 @@ const CONNECTED_NEIGHBORS: Record<
   wind_valley: [
     { atEnd: true, targetSegmentId: 'connector_north', targetS: 0 },
   ],
+  katunje_ridge: [],
   connector_south: [
     { atEnd: false, targetSegmentId: 'ridge_road', targetS: Infinity },
     { atEnd: true, targetSegmentId: 'after_the_rain', targetS: Infinity },

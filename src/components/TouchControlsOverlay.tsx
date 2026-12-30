@@ -24,12 +24,26 @@ import {
   type MobileControlsConfig,
 } from '../game/mobileControls';
 
+export interface AttackTouchControlsProps {
+  enabled: boolean;
+  heldItemLabel: string | null;
+  heldItemColor?: string;
+  abilityLabel: string;
+  abilityColor?: string;
+  abilityCooldownSec: number;
+  discardProgress?: number;
+  onItemDown: () => void;
+  onItemUp: () => void;
+  onAbilityTap: () => void;
+}
+
 interface TouchControlsOverlayProps {
   visible: boolean;
   editMode?: boolean;
   config: MobileControlsConfig;
   nitroPct: number;
   nitroActive: boolean;
+  attackControls?: AttackTouchControlsProps | null;
   onChangeInputs: (inputs: MergedTouchInputs) => void;
   onPause?: () => void;
   onCycleCamera?: () => void;
@@ -73,6 +87,7 @@ export function TouchControlsOverlay({
   config,
   nitroPct,
   nitroActive,
+  attackControls = null,
   onChangeInputs,
   onPause,
   onCycleCamera,
@@ -80,6 +95,9 @@ export function TouchControlsOverlay({
   onCancelEdit,
 }: TouchControlsOverlayProps) {
   const trackerRef = useRef<MultiTouchInputState>(new MultiTouchInputState());
+  const itemPointerRef = useRef<number | null>(null);
+  const [itemPressed, setItemPressed] = useState(false);
+  const [abilityPressed, setAbilityPressed] = useState(false);
   const [activeButtons, setActiveButtons] = useState({
     left: false,
     right: false,
@@ -155,13 +173,18 @@ export function TouchControlsOverlay({
 
   const releaseAll = useCallback(
     (forceFlush = false) => {
+      if (itemPointerRef.current !== null) {
+        itemPointerRef.current = null;
+        setItemPressed(false);
+        attackControls?.onItemUp();
+      }
       const hadActive = trackerRef.current.getActiveCount() > 0;
       trackerRef.current.releaseAll();
       if (hadActive || forceFlush) {
         flushInputs();
       }
     },
-    [flushInputs]
+    [flushInputs, attackControls]
   );
 
   useEffect(() => {
@@ -530,6 +553,126 @@ export function TouchControlsOverlay({
           </button>
         );
       })}
+
+      {/* Attack-only right-thumb Item & Ability controls (never shown outside Attack mode) */}
+      {!editMode && attackControls?.enabled && (
+        <div
+          data-testid="attack-touch-controls"
+          className="fixed z-20 pointer-events-none flex items-center gap-2.5"
+          style={{
+            right: 'calc(env(safe-area-inset-right) + 18px)',
+            bottom: 'calc(env(safe-area-inset-bottom) + 178px)',
+          }}
+        >
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="touch-btn-attack-ability"
+            aria-label={`Use ability ${attackControls.abilityLabel}`}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              triggerHaptic();
+              setAbilityPressed(true);
+              attackControls.onAbilityTap();
+              window.setTimeout(() => setAbilityPressed(false), 120);
+            }}
+            onPointerCancel={() => setAbilityPressed(false)}
+            onContextMenu={(e) => e.preventDefault()}
+            className="pointer-events-auto flex flex-col items-center justify-center rounded-xl border-2 px-2 py-1 text-center font-bold shadow-lg cursor-pointer"
+            style={{
+              ...CONTROL_BUTTON_STYLE,
+              width: 62,
+              height: 54,
+              backgroundColor: 'rgba(12, 18, 26, 0.84)',
+              borderColor:
+                attackControls.abilityCooldownSec <= 0.05
+                  ? attackControls.abilityColor ?? '#f59e0b'
+                  : 'rgba(100, 116, 139, 0.6)',
+              color:
+                attackControls.abilityCooldownSec <= 0.05
+                  ? attackControls.abilityColor ?? '#fbbf24'
+                  : '#94a3b8',
+              transform: `scale(${abilityPressed ? 0.92 : 1})`,
+              transition: 'transform 70ms ease-out',
+            }}
+          >
+            <span className="text-[8px] uppercase tracking-wider text-zinc-400">ABIL</span>
+            <span className="text-[10px] leading-tight font-extrabold font-mono-tabular">
+              {attackControls.abilityCooldownSec > 0.05
+                ? `${Math.ceil(attackControls.abilityCooldownSec)}s`
+                : attackControls.abilityLabel}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="touch-btn-attack-item"
+            aria-label={`Use item ${attackControls.heldItemLabel ?? 'Empty'}`}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              if (itemPointerRef.current !== null) return;
+              itemPointerRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore
+              }
+              triggerHaptic();
+              setItemPressed(true);
+              attackControls.onItemDown();
+            }}
+            onPointerUp={(e) => {
+              if (itemPointerRef.current === e.pointerId) {
+                itemPointerRef.current = null;
+                setItemPressed(false);
+                attackControls.onItemUp();
+              }
+            }}
+            onPointerCancel={(e) => {
+              if (itemPointerRef.current === e.pointerId) {
+                itemPointerRef.current = null;
+                setItemPressed(false);
+                attackControls.onItemUp();
+              }
+            }}
+            onLostPointerCapture={(e) => {
+              if (itemPointerRef.current === e.pointerId) {
+                itemPointerRef.current = null;
+                setItemPressed(false);
+                attackControls.onItemUp();
+              }
+            }}
+            onContextMenu={(e) => e.preventDefault()}
+            className="pointer-events-auto relative overflow-hidden flex flex-col items-center justify-center rounded-xl border-2 px-2 py-1 text-center font-bold shadow-lg cursor-pointer"
+            style={{
+              ...CONTROL_BUTTON_STYLE,
+              width: 68,
+              height: 58,
+              backgroundColor: 'rgba(12, 18, 26, 0.86)',
+              borderColor: attackControls.heldItemLabel
+                ? attackControls.heldItemColor ?? '#22d3ee'
+                : 'rgba(100, 116, 139, 0.6)',
+              color: attackControls.heldItemLabel
+                ? attackControls.heldItemColor ?? '#67e8f9'
+                : '#71717a',
+              transform: `scale(${itemPressed ? 0.92 : 1})`,
+              transition: 'transform 70ms ease-out',
+            }}
+          >
+            <span className="text-[8px] uppercase tracking-wider text-zinc-400">ITEM</span>
+            <span className="text-[10px] leading-tight font-extrabold">
+              {attackControls.heldItemLabel ?? '—'}
+            </span>
+            {(attackControls.discardProgress ?? 0) > 0.02 && (
+              <div
+                className="absolute bottom-0 left-0 h-1 bg-amber-400"
+                style={{ width: `${Math.min(100, Math.round((attackControls.discardProgress ?? 0) * 100))}%` }}
+              />
+            )}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

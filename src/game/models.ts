@@ -641,6 +641,24 @@ export function createGlbRallyCar(
   group.add(bodyGroup);
 
   const cloned = template.clone(true);
+  // Ensure every car instance owns independent material instances (textures stay shared)
+  // so lighting/roughness adjustments or tinting on one car never mutate another car or template.
+  const clonedMaterials = new Map<THREE.Material, THREE.Material>();
+  const cloneUniqueMaterial = (mat: THREE.Material): THREE.Material => {
+    const existing = clonedMaterials.get(mat);
+    if (existing) return existing;
+    const copy = mat.clone();
+    clonedMaterials.set(mat, copy);
+    return copy;
+  };
+  cloned.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.material) return;
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map(cloneUniqueMaterial);
+    } else {
+      obj.material = cloneUniqueMaterial(obj.material);
+    }
+  });
   bodyGroup.add(cloned);
 
   const resolvedAnchors =

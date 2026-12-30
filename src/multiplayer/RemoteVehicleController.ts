@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { tintGlbCarPaint } from '../game/carPaint';
+import { getEffectiveCarColorId, tintGlbCarPaint } from '../game/carPaint';
 import type { GlbCarLibrary } from '../game/glbCarLoader';
 import { createGlbRallyCar, createRallyCar, type RallyCarRig } from '../game/models';
 import {
@@ -50,7 +50,8 @@ export class RemoteVehicleController {
     private scene: THREE.Scene,
     private textures: ProceduralTextureSet,
     private glbLibrary: GlbCarLibrary,
-    private maxAnisotropy: number
+    private maxAnisotropy: number,
+    private isMobile = false
   ) {}
 
   private buildNameSprite(params: {
@@ -141,13 +142,15 @@ export class RemoteVehicleController {
         glbEntry.plateAnchors,
         platePair
       );
-      const tintedMaterials = tintGlbCarPaint(rig.bodyGroup, colorId);
+      const tintedMaterials = tintGlbCarPaint(rig.bodyGroup, colorId, {
+        isMobile: this.isMobile,
+      });
       return { rig, platePair, tintedMaterials };
     }
     const rig = createRallyCar(
       this.textures,
       null,
-      colorId,
+      getEffectiveCarColorId(colorId, this.isMobile),
       'hatchback',
       platePair
     );

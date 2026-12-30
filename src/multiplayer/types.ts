@@ -1,3 +1,4 @@
+import type { AttackAbilityId, AttackFormatId } from '../game/attackConfig';
 import type { PlayerRaceStatus } from '../game/multiplayerTypes';
 import type {
   CarColorId,
@@ -17,7 +18,7 @@ export const MP_COUNTDOWN_SEC = 3;
 export const MP_RECONNECT_GRACE_MS = 30_000;
 export const MP_SPAWN_PROTECTION_MS = 4_000;
 
-export type GameModeId = 'free_roam' | 'stage_race';
+export type GameModeId = 'free_roam' | 'stage_race' | 'attack';
 export type WeatherModeId = 'clear' | 'mist' | 'rain' | 'snow' | 'random';
 export type RoomPhase = 'lobby' | 'loading' | 'countdown' | 'active' | 'results' | 'closed';
 export type PlayerLoadState = 'idle' | 'loading' | 'ready' | 'error';
@@ -41,6 +42,8 @@ export interface RoomSettings {
   isPublic: boolean;
   maxPlayers: number;
   gameMode: GameModeId;
+  attackFormat?: AttackFormatId;
+  attackRulesVersion?: number;
   mapId: EventId;
   timeOfDay: TimeOfDayId;
   weather: WeatherModeId;
@@ -61,6 +64,7 @@ export interface RoomPlayerSnapshot {
   finishTimeSec: number | null;
   loadState?: PlayerLoadState;
   loadPct?: number;
+  selectedAbility?: AttackAbilityId;
   customization: VehicleCustomization;
 }
 
@@ -70,6 +74,7 @@ export interface RoomStateSnapshot {
   runId: string;
   phase: RoomPhase;
   hostId: string;
+  hostGeneration?: number;
   hasPassword: boolean;
   settings: RoomSettings;
   players: RoomPlayerSnapshot[];
@@ -85,6 +90,8 @@ export interface PublicRoomSummary {
   roomName: string;
   hostName: string;
   gameMode: GameModeId;
+  attackFormat?: AttackFormatId;
+  attackRulesVersion?: number;
   mapId: EventId;
   playerCount: number;
   maxPlayers: number;
@@ -159,6 +166,8 @@ export interface RaceStandingsItem {
   raceStatus: PlayerRaceStatus;
   connected: boolean;
   speedKmh: number;
+  hitsLanded?: number;
+  blocks?: number;
 }
 
 export interface CreateRoomPayload {
@@ -166,6 +175,7 @@ export interface CreateRoomPayload {
   password?: string;
   customization?: Partial<VehicleCustomization>;
   displayName?: string;
+  selectedAbility?: AttackAbilityId;
 }
 
 export interface JoinRoomPayload {
@@ -173,13 +183,16 @@ export interface JoinRoomPayload {
   password?: string;
   customization?: Partial<VehicleCustomization>;
   displayName?: string;
+  selectedAbility?: AttackAbilityId;
 }
 
 export interface QuickPlayPayload {
   gameMode: GameModeId;
+  attackFormat?: AttackFormatId;
   mapId?: EventId;
   customization?: Partial<VehicleCustomization>;
   displayName?: string;
+  selectedAbility?: AttackAbilityId;
 }
 
 export interface AckResult<T = Record<string, unknown>> {

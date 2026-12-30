@@ -1,4 +1,4 @@
-export type EventId = 'ridge_road' | 'after_the_rain' | 'wind_valley';
+export type EventId = 'ridge_road' | 'after_the_rain' | 'wind_valley' | 'katunje_ridge';
 
 export type SegmentId =
   | EventId
@@ -116,6 +116,7 @@ export interface TrackData {
   riverY?: number;
   routeColor: string;
   theme: 'morning_hills' | 'rain_hills' | 'mustang_valley';
+  isLoop?: boolean;
   isConnector?: boolean;
   connectsFrom?: { segmentId: SegmentId; atEnd: boolean };
   connectsTo?: { segmentId: SegmentId; atEnd: boolean };

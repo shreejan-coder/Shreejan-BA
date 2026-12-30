@@ -7,4 +7,5 @@ export const STAGE_THUMBNAIL_BY_EVENT: Record<EventId, string> = {
   ridge_road: ridgeRoadImg,
   after_the_rain: afterTheRainImg,
   wind_valley: windValleyImg,
+  katunje_ridge: ridgeRoadImg,
 };

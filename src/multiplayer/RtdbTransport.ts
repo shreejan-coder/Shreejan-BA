@@ -22,6 +22,15 @@ import {
   normalizeAuthError,
   signInAnonymouslyIfNeeded,
 } from '../firebase/client';
+import {
+  ATTACK_RULES_VERSION,
+  type AttackAbilityId,
+  type AttackFormatId,
+} from '../game/attackConfig';
+import type {
+  AttackActionRequest,
+  AttackCompactSnapshot,
+} from '../game/attackEngine';
 import type { PlayerRaceStatus } from '../game/multiplayerTypes';
 import type {
   BotDifficulty,
@@ -37,7 +46,11 @@ import type { NetworkInterpolationBuffer } from './NetworkInterpolation';
 import {
   computeRaceStandings,
   generateMpRoomCode,
+  isDropInMode,
+  isRaceStyleMode,
   normalizeMpRoomCode,
+  sanitizeAttackAbility,
+  sanitizeAttackFormat,
   sanitizeCustomization,
   sanitizeDisplayName,
   sanitizePlateCode,
@@ -80,7 +93,10 @@ interface RtdbRoomMetaRecord {
   roomName?: string;
   isPublic?: boolean;
   hostUid: string;
+  hostGeneration?: number;
   gameMode?: GameModeId;
+  attackFormat?: AttackFormatId;
+  attackRulesVersion?: number;
   eventId: EventId;
   difficulty: BotDifficulty;
   timeOfDay?: TimeOfDayId;
@@ -104,6 +120,7 @@ interface RtdbRoomPlayerRecord {
   carId: GlbCarId;
   colorId?: CarColorId;
   plateCode?: string;
+  selectedAbility?: AttackAbilityId;
   slotIndex: number;
   ready: boolean;
   connected: boolean;
@@ -157,6 +174,8 @@ interface RtdbPublicRoomRecord {
   hostUid: string;
   hostName: string;
   gameMode: GameModeId;
+  attackFormat?: AttackFormatId;
+  attackRulesVersion?: number;
   mapId: EventId;
   playerCount: number;
   maxPlayers: number;
@@ -185,6 +204,8 @@ export interface RtdbTransportCallbacks {
   onRemoteHeadlights?: (playerId: string, on: boolean) => void;
   onStandingsUpdate?: (standings: RaceStandingsItem[]) => void;
   onRaceFinished?: (standings: RaceStandingsItem[]) => void;
+  onAttackStateUpdate?: (snapshot: AttackCompactSnapshot) => void;
+  onAttackAction?: (action: AttackActionRequest) => void;
 }
 
 function createSessionId(): string {
@@ -320,6 +341,9 @@ export class RtdbTransport {
   private unsubOffset: (() => void) | null = null;
   private unsubPublicRooms: (() => void) | null = null;
   private roomUnsubs: (() => void)[] = [];
+  private attackUnsubs: (() => void)[] = [];
+  private attackSubsRoomCode: string | null = null;
+  private latestAttackSnapshot: AttackCompactSnapshot | null = null;
 
   private telemetrySeq = 0;
   private lastTelemetrySentMs = 0;
@@ -559,6 +583,7 @@ export class RtdbTransport {
         finishTimeSec: p.finishTimeSec ?? null,
         loadState: p.loadState ?? 'idle',
         loadPct: typeof p.loadPct === 'number' && Number.isFinite(p.loadPct) ? p.loadPct : 0,
+        selectedAbility: sanitizeAttackAbility(p.selectedAbility),
         customization: {
           carId: p.carId,
           colorId: p.colorId ?? 'crimson',
@@ -566,22 +591,38 @@ export class RtdbTransport {
         },
       }));
 
+    const gameMode: GameModeId =
+      m.gameMode === 'stage_race'
+        ? 'stage_race'
+        : m.gameMode === 'attack'
+          ? 'attack'
+          : 'free_roam';
+    const attackFormat =
+      gameMode === 'attack'
+        ? sanitizeAttackFormat(m.attackFormat, 'race')
+        : undefined;
+
     return {
       protocolVersion: PROTOCOL_VERSION,
       roomCode: m.roomCode,
       runId: m.runId,
       phase: mapRtdbStatusToPhase(m.status),
       hostId: m.hostUid,
+      hostGeneration: m.hostGeneration ?? 1,
       hasPassword: Boolean(m.hasPassword),
       settings: {
         roomName: sanitizeRoomName(m.roomName, `${m.roomCode} Room`),
         isPublic: m.isPublic !== false,
         maxPlayers: Math.max(MP_MIN_PLAYERS, Math.min(MP_MAX_PLAYERS, m.maxPlayers || MP_DEFAULT_MAX_PLAYERS)),
-        gameMode: m.gameMode === 'stage_race' ? 'stage_race' : 'free_roam',
+        gameMode,
+        ...(attackFormat ? { attackFormat } : {}),
+        ...(gameMode === 'attack'
+          ? { attackRulesVersion: m.attackRulesVersion ?? ATTACK_RULES_VERSION }
+          : {}),
         mapId: m.eventId,
         timeOfDay: m.timeOfDay ?? 'morning',
         weather: m.weather ?? 'random',
-        collisionsEnabled: Boolean(m.collisionsEnabled),
+        collisionsEnabled: gameMode === 'attack' ? false : Boolean(m.collisionsEnabled),
         trafficEnabled: false,
       },
       players,
@@ -613,6 +654,8 @@ export class RtdbTransport {
       hostUid: snapshot.hostId,
       hostName: hostPlayer?.displayName ?? 'Driver',
       gameMode: snapshot.settings.gameMode,
+      ...(snapshot.settings.attackFormat ? { attackFormat: snapshot.settings.attackFormat } : {}),
+      ...(snapshot.settings.attackRulesVersion ? { attackRulesVersion: snapshot.settings.attackRulesVersion } : {}),
       mapId: snapshot.settings.mapId,
       playerCount: snapshot.players.filter((p) => p.connected).length,
       maxPlayers: snapshot.settings.maxPlayers,
@@ -675,7 +718,11 @@ export class RtdbTransport {
       if (uid && snapshot.hostId === uid) {
         const connected = snapshot.players.filter((p) => p.connected);
         if (connected.length > 0 && connected.every((p) => p.loadState === 'ready')) {
-          void this.tryBeginSynchronizedCountdown(snapshot.roomCode, snapshot.runId, snapshot.settings.gameMode === 'stage_race');
+          void this.tryBeginSynchronizedCountdown(
+            snapshot.roomCode,
+            snapshot.runId,
+            isRaceStyleMode(snapshot.settings)
+          );
         }
       }
     } else if (
@@ -685,6 +732,7 @@ export class RtdbTransport {
       this.launchedRunId = snapshot.runId;
       this.interpolation.clear();
       this.remoteStates.clear();
+      this.latestAttackSnapshot = null;
       this.spawnProtectionUntilMs = Date.now() + MP_SPAWN_PROTECTION_MS;
       this.callbacks.onSessionLaunch?.({
         room: snapshot,
@@ -696,18 +744,108 @@ export class RtdbTransport {
       this.launchedRunId = null;
       this.remoteStates.clear();
       this.interpolation.clear();
+      this.latestAttackSnapshot = null;
     }
 
+    // Conditionally attach/detach Attack combat RTDB listeners ONLY for Attack mode
+    this.syncAttackSubscriptions(snapshot);
+
     if (
-      snapshot.settings.gameMode === 'stage_race' &&
+      isRaceStyleMode(snapshot.settings) &&
       (snapshot.phase === 'active' || snapshot.phase === 'results')
     ) {
-      const standings = computeRaceStandings(snapshot.players, this.remoteStates);
+      const standings = this.enrichStandingsWithAttackStats(
+        computeRaceStandings(snapshot.players, this.remoteStates)
+      );
       this.callbacks.onStandingsUpdate?.(standings);
       if (snapshot.phase === 'results') {
         this.callbacks.onRaceFinished?.(standings);
       }
     }
+  }
+
+  private enrichStandingsWithAttackStats(
+    standings: RaceStandingsItem[]
+  ): RaceStandingsItem[] {
+    const snap = this.latestAttackSnapshot;
+    if (!snap || this.currentRoom?.settings.gameMode !== 'attack') {
+      return standings;
+    }
+    return standings.map((row) => {
+      const st = snap.players[row.playerId];
+      if (!st) return row;
+      return {
+        ...row,
+        hitsLanded: st.hits,
+        blocks: st.blk,
+      };
+    });
+  }
+
+  private cleanupAttackSubscriptions(): void {
+    for (const unsub of this.attackUnsubs) {
+      unsub();
+    }
+    this.attackUnsubs = [];
+    this.attackSubsRoomCode = null;
+    this.latestAttackSnapshot = null;
+  }
+
+  private syncAttackSubscriptions(snapshot: RoomStateSnapshot): void {
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    const wantsAttack =
+      Boolean(rtdb && uid) &&
+      snapshot.settings.gameMode === 'attack' &&
+      (snapshot.phase === 'countdown' || snapshot.phase === 'active' || snapshot.phase === 'results');
+
+    if (!wantsAttack) {
+      if (this.attackUnsubs.length > 0) {
+        this.cleanupAttackSubscriptions();
+      }
+      return;
+    }
+
+    if (this.attackSubsRoomCode === snapshot.roomCode && this.attackUnsubs.length > 0) {
+      return;
+    }
+
+    this.cleanupAttackSubscriptions();
+    this.attackSubsRoomCode = snapshot.roomCode;
+
+    const stateRef = ref(rtdb!, `lobbies/${snapshot.roomCode}/attackState`);
+    this.attackUnsubs.push(
+      onValue(
+        stateRef,
+        (snap) => {
+          const val = snap.val() as AttackCompactSnapshot | null;
+          if (!val || !this.rawMeta || val.runId !== this.rawMeta.runId) return;
+          this.latestAttackSnapshot = val;
+          this.callbacks.onAttackStateUpdate?.(val);
+        },
+        () => {}
+      )
+    );
+
+    const actionsRef = ref(rtdb!, `lobbies/${snapshot.roomCode}/attackActions`);
+    const ingestPlayerActions = (playerId: string | null, mapVal: Record<string, AttackActionRequest> | null) => {
+      if (!playerId || !mapVal || !this.rawMeta) return;
+      if (this.rawMeta.hostUid !== this.getLocalPlayerId()) return;
+      for (const act of Object.values(mapVal)) {
+        if (!act || act.runId !== this.rawMeta.runId) continue;
+        this.callbacks.onAttackAction?.(act);
+      }
+    };
+    this.attackUnsubs.push(
+      onChildAdded(actionsRef, (snap) =>
+        ingestPlayerActions(snap.key, snap.val() as Record<string, AttackActionRequest> | null)
+      )
+    );
+    this.attackUnsubs.push(
+      onChildChanged(actionsRef, (snap) =>
+        ingestPlayerActions(snap.key, snap.val() as Record<string, AttackActionRequest> | null)
+      )
+    );
   }
 
   private async registerPresence(roomCode: string, uid: string): Promise<void> {
@@ -903,6 +1041,7 @@ export class RtdbTransport {
   }
 
   private cleanupRoomSubscriptions(): void {
+    this.cleanupAttackSubscriptions();
     for (const unsub of this.roomUnsubs) {
       unsub();
     }
@@ -935,6 +1074,8 @@ export class RtdbTransport {
       roomName: item.roomName,
       hostName: item.hostName,
       gameMode: item.gameMode,
+      ...(item.attackFormat ? { attackFormat: item.attackFormat } : {}),
+      ...(item.attackRulesVersion ? { attackRulesVersion: item.attackRulesVersion } : {}),
       mapId: item.mapId,
       playerCount: Math.max(1, item.playerCount),
       maxPlayers: item.maxPlayers,
@@ -1011,12 +1152,24 @@ export class RtdbTransport {
         Math.min(MP_MAX_PLAYERS, payload.settings?.maxPlayers ?? MP_DEFAULT_MAX_PLAYERS)
       );
       const gameMode: GameModeId =
-        payload.settings?.gameMode === 'stage_race' ? 'stage_race' : 'free_roam';
+        payload.settings?.gameMode === 'stage_race'
+          ? 'stage_race'
+          : payload.settings?.gameMode === 'attack'
+            ? 'attack'
+            : 'free_roam';
+      const attackFormat: AttackFormatId | undefined =
+        gameMode === 'attack'
+          ? sanitizeAttackFormat(payload.settings?.attackFormat, 'race')
+          : undefined;
       const eventId: EventId =
         payload.settings?.mapId === 'after_the_rain' ||
-        payload.settings?.mapId === 'wind_valley'
+        payload.settings?.mapId === 'wind_valley' ||
+        payload.settings?.mapId === 'katunje_ridge'
           ? payload.settings.mapId
-          : 'ridge_road';
+          : gameMode === 'attack'
+            ? 'katunje_ridge'
+            : 'ridge_road';
+      const selectedAbility = sanitizeAttackAbility(payload.selectedAbility);
       const timeOfDay: TimeOfDayId = payload.settings?.timeOfDay ?? 'morning';
       const weather: WeatherModeId = payload.settings?.weather ?? 'random';
       const isPublic = payload.settings?.isPublic !== false;
@@ -1045,7 +1198,9 @@ export class RtdbTransport {
           roomName,
           isPublic,
           hostUid: uid,
+          hostGeneration: 1,
           gameMode,
+          ...(attackFormat ? { attackFormat, attackRulesVersion: ATTACK_RULES_VERSION } : {}),
           eventId,
           difficulty: 'medium',
           timeOfDay,
@@ -1067,6 +1222,7 @@ export class RtdbTransport {
           carId: custom.carId,
           colorId: custom.colorId,
           plateCode: custom.plateCode,
+          selectedAbility,
           slotIndex: 0,
           ready: true,
           connected: true,
@@ -1090,6 +1246,7 @@ export class RtdbTransport {
             hostUid: uid,
             hostName: displayName,
             gameMode,
+            ...(attackFormat ? { attackFormat, attackRulesVersion: ATTACK_RULES_VERSION } : {}),
             mapId: eventId,
             playerCount: 1,
             maxPlayers,
@@ -1210,12 +1367,16 @@ export class RtdbTransport {
           lastSeen: serverTimestamp(),
         });
       } else {
-        const canDropInFreeRoam =
-          meta.status === 'racing' && meta.gameMode === 'free_roam';
-        if (meta.status !== 'waiting' && !canDropInFreeRoam) {
+        const canDropIn =
+          meta.status === 'racing' &&
+          isDropInMode({
+            gameMode: meta.gameMode ?? 'free_roam',
+            attackFormat: meta.attackFormat,
+          });
+        if (meta.status !== 'waiting' && !canDropIn) {
           return {
             ok: false,
-            error: 'This Stage Race has already started. Try another room or Free Roam.',
+            error: 'This race has already started. Try another room or Free Roam.',
           };
         }
 
@@ -1247,6 +1408,7 @@ export class RtdbTransport {
           carId: custom.carId,
           colorId: custom.colorId,
           plateCode: custom.plateCode,
+          selectedAbility: sanitizeAttackAbility(payload.selectedAbility),
           slotIndex: claimedSlot,
           ready: false,
           connected: true,
@@ -1304,19 +1466,30 @@ export class RtdbTransport {
     payload: QuickPlayPayload
   ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
     const rooms = await this.refreshRooms();
+    const desiredFormat =
+      payload.gameMode === 'attack'
+        ? sanitizeAttackFormat(payload.attackFormat, 'race')
+        : undefined;
+    const isDesiredDropIn =
+      payload.gameMode === 'free_roam' ||
+      (payload.gameMode === 'attack' && desiredFormat === 'free_roam');
+
     const candidate = rooms.find(
       (r) =>
         !r.hasPassword &&
         r.playerCount < r.maxPlayers &&
         r.gameMode === payload.gameMode &&
-        (r.phase === 'lobby' ||
-          (payload.gameMode === 'free_roam' && r.phase === 'active'))
+        (payload.gameMode !== 'attack' ||
+          sanitizeAttackFormat(r.attackFormat, 'race') === desiredFormat) &&
+        (!payload.mapId || r.mapId === payload.mapId) &&
+        (r.phase === 'lobby' || (isDesiredDropIn && r.phase === 'active'))
     );
     if (candidate) {
       const joined = await this.joinRoom({
         roomCode: candidate.roomCode,
         displayName: payload.displayName,
         customization: payload.customization,
+        selectedAbility: payload.selectedAbility,
       });
       if (joined.ok && joined.data) {
         return { ok: true, data: { room: joined.data.room } };
@@ -1325,9 +1498,11 @@ export class RtdbTransport {
     return this.createRoom({
       displayName: payload.displayName,
       customization: payload.customization,
+      selectedAbility: payload.selectedAbility,
       settings: {
         gameMode: payload.gameMode,
-        mapId: payload.mapId ?? 'ridge_road',
+        ...(desiredFormat ? { attackFormat: desiredFormat } : {}),
+        mapId: payload.mapId ?? (payload.gameMode === 'attack' ? 'katunje_ridge' : 'ridge_road'),
         isPublic: true,
         collisionsEnabled: false,
       },
@@ -1381,6 +1556,7 @@ export class RtdbTransport {
         const nextHost = remaining.sort((a, b) => a.slotIndex - b.slotIndex)[0];
         await update(ref(rtdb, `lobbies/${roomCode}/meta`), {
           hostUid: nextHost.uid,
+          hostGeneration: (meta.hostGeneration ?? 1) + 1,
           updatedAt: this.getEstimatedServerNow(),
         }).catch(() => {});
       }
@@ -1388,6 +1564,7 @@ export class RtdbTransport {
       if (me) {
         await remove(ref(rtdb, `lobbies/${roomCode}/telemetry/${uid}`)).catch(() => {});
         await remove(ref(rtdb, `lobbies/${roomCode}/horns/${uid}`)).catch(() => {});
+        await remove(ref(rtdb, `lobbies/${roomCode}/attackActions/${uid}`)).catch(() => {});
         await remove(ref(rtdb, `lobbies/${roomCode}/players/${uid}`)).catch(() => {});
         await remove(ref(rtdb, `lobbies/${roomCode}/slots/${me.slotIndex}`)).catch(
           () => {}
@@ -1436,12 +1613,38 @@ export class RtdbTransport {
       const patch: Record<string, unknown> = {
         updatedAt: this.getEstimatedServerNow(),
       };
+      const prevMode = this.rawMeta.gameMode ?? 'free_roam';
+      const prevFormat = this.rawMeta.attackFormat;
+      const prevMap = this.rawMeta.eventId;
+
       if (settings.roomName !== undefined) {
         patch.roomName = sanitizeRoomName(settings.roomName, this.rawMeta.roomName ?? 'Drift Room');
       }
       if (settings.isPublic !== undefined) patch.isPublic = Boolean(settings.isPublic);
       if (settings.gameMode !== undefined) {
-        patch.gameMode = settings.gameMode === 'stage_race' ? 'stage_race' : 'free_roam';
+        const nextMode: GameModeId =
+          settings.gameMode === 'stage_race'
+            ? 'stage_race'
+            : settings.gameMode === 'attack'
+              ? 'attack'
+              : 'free_roam';
+        patch.gameMode = nextMode;
+        if (nextMode === 'attack') {
+          patch.attackFormat = sanitizeAttackFormat(
+            settings.attackFormat ?? this.rawMeta.attackFormat,
+            'race'
+          );
+          patch.attackRulesVersion = ATTACK_RULES_VERSION;
+          patch.collisionsEnabled = false;
+        } else {
+          patch.attackFormat = null;
+          patch.attackRulesVersion = null;
+        }
+      } else if (
+        settings.attackFormat !== undefined &&
+        (this.rawMeta.gameMode ?? 'free_roam') === 'attack'
+      ) {
+        patch.attackFormat = sanitizeAttackFormat(settings.attackFormat, 'race');
       }
       if (settings.mapId !== undefined) patch.eventId = settings.mapId;
       if (settings.timeOfDay !== undefined) patch.timeOfDay = settings.timeOfDay;
@@ -1449,18 +1652,66 @@ export class RtdbTransport {
       if (settings.maxPlayers !== undefined) {
         patch.maxPlayers = Math.max(MP_MIN_PLAYERS, Math.min(MP_MAX_PLAYERS, settings.maxPlayers));
       }
-      // Keep RTDB free of authoritative collision disputes; preserve explicit setting if requested
-      if (settings.collisionsEnabled !== undefined) {
+      if (
+        settings.collisionsEnabled !== undefined &&
+        (patch.gameMode ?? this.rawMeta.gameMode) !== 'attack'
+      ) {
         patch.collisionsEnabled = Boolean(settings.collisionsEnabled);
       }
 
-      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/meta`), patch);
+      const modeChanged = patch.gameMode !== undefined && patch.gameMode !== prevMode;
+      const formatChanged =
+        patch.attackFormat !== undefined && patch.attackFormat !== prevFormat;
+      const mapChanged = patch.eventId !== undefined && patch.eventId !== prevMap;
+
+      if (modeChanged || formatChanged || mapChanged) {
+        const rootUpdates: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(patch)) {
+          rootUpdates[`lobbies/${this.activeRoomCode}/meta/${k}`] = v;
+        }
+        for (const p of Object.values(this.rawPlayers)) {
+          if (p.uid !== uid) {
+            rootUpdates[`lobbies/${this.activeRoomCode}/players/${p.uid}/ready`] = false;
+          }
+        }
+        await update(ref(rtdb), rootUpdates);
+      } else {
+        await update(ref(rtdb, `lobbies/${this.activeRoomCode}/meta`), patch);
+      }
+
       this.rawMeta = { ...this.rawMeta, ...(patch as Partial<RtdbRoomMetaRecord>) };
       const nextSnap = this.buildRoomSnapshot();
       if (nextSnap) {
         this.currentRoom = nextSnap;
         await this.syncPublicDirectoryEntry(nextSnap);
       }
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async updateSelectedAbility(
+    abilityId: AttackAbilityId
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !this.rawMeta || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      const isRace = isRaceStyleMode({
+        gameMode: this.rawMeta.gameMode ?? 'free_roam',
+        attackFormat: this.rawMeta.attackFormat,
+      });
+      if (isRace && this.rawMeta.status !== 'waiting') {
+        return { ok: false, error: 'Ability is locked once an Attack Race starts.' };
+      }
+      const clean = sanitizeAttackAbility(abilityId);
+      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+        selectedAbility: clean,
+        lastSeen: serverTimestamp(),
+      });
       return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
     } catch (err) {
       return { ok: false, error: normalizeRtdbError(err) };
@@ -1538,8 +1789,11 @@ export class RtdbTransport {
       if (this.rawMeta.hostUid !== uid) {
         return { ok: false, error: 'Only the room host can launch the session.' };
       }
-      const isStageRace = this.rawMeta.gameMode === 'stage_race';
-      if (isStageRace) {
+      const raceStyle = isRaceStyleMode({
+        gameMode: this.rawMeta.gameMode ?? 'free_roam',
+        attackFormat: this.rawMeta.attackFormat,
+      });
+      if (raceStyle) {
         const unready = Object.values(this.rawPlayers).filter(
           (p) => p.connected && p.uid !== uid && !p.ready
         );
@@ -1557,7 +1811,7 @@ export class RtdbTransport {
       const connectedCount = Object.values(this.rawPlayers).filter((p) => p.connected).length;
 
       // For multi-player sessions, enter synchronized 'loading' barrier first so all clients load before countdown.
-      const useSyncLoad = connectedCount >= 2 || isStageRace;
+      const useSyncLoad = connectedCount >= 2 || raceStyle;
       const updates: Record<string, unknown> = {
         [`lobbies/${roomCode}/meta/status`]: useSyncLoad
           ? 'loading'
@@ -1567,6 +1821,8 @@ export class RtdbTransport {
         [`lobbies/${roomCode}/meta/countdownStartAt`]: null,
         [`lobbies/${roomCode}/meta/raceStartAt`]: useSyncLoad ? null : now,
         [`lobbies/${roomCode}/meta/updatedAt`]: now,
+        [`lobbies/${roomCode}/attackActions`]: null,
+        [`lobbies/${roomCode}/attackState`]: null,
       };
       for (const p of Object.values(this.rawPlayers)) {
         updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = useSyncLoad
@@ -1689,6 +1945,8 @@ export class RtdbTransport {
         [`lobbies/${roomCode}/meta/countdownStartAt`]: null,
         [`lobbies/${roomCode}/meta/raceStartAt`]: null,
         [`lobbies/${roomCode}/meta/updatedAt`]: now,
+        [`lobbies/${roomCode}/attackActions`]: null,
+        [`lobbies/${roomCode}/attackState`]: null,
       };
       for (const p of Object.values(this.rawPlayers)) {
         updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = 'grid';
@@ -1860,11 +2118,51 @@ export class RtdbTransport {
       }
 
       const standings = this.currentRoom
-        ? computeRaceStandings(this.currentRoom.players, this.remoteStates)
+        ? this.enrichStandingsWithAttackStats(
+            computeRaceStandings(this.currentRoom.players, this.remoteStates)
+          )
         : [];
       return { ok: true, data: { standings } };
     } catch (err) {
       return { ok: false, error: normalizeRtdbError(err) };
     }
+  }
+
+  public submitAttackAction(action: AttackActionRequest): void {
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    if (!rtdb || !this.rtdbConnected || !this.activeRoomCode || !this.rawMeta || !uid) return;
+    if (this.rawMeta.gameMode !== 'attack' || action.runId !== this.rawMeta.runId) return;
+    const payload = {
+      actionId: action.actionId,
+      runId: action.runId,
+      playerId: uid,
+      kind: action.kind,
+      ...(action.boxId ? { boxId: action.boxId } : {}),
+      ...(action.selectedAbility ? { selectedAbility: action.selectedAbility } : {}),
+      createdAt: this.getEstimatedServerNow(),
+    };
+    void set(
+      ref(rtdb, `lobbies/${this.activeRoomCode}/attackActions/${uid}/${action.actionId}`),
+      payload
+    ).catch(() => {});
+  }
+
+  public publishAttackState(snapshot: AttackCompactSnapshot): void {
+    const rtdb = getFirebaseRtdb();
+    const uid = this.getLocalPlayerId();
+    if (!rtdb || !this.rtdbConnected || !this.activeRoomCode || !this.rawMeta || !uid) return;
+    if (this.rawMeta.gameMode !== 'attack' || this.rawMeta.hostUid !== uid) return;
+    if (snapshot.runId !== this.rawMeta.runId) return;
+    this.latestAttackSnapshot = snapshot;
+    const payload = {
+      ...snapshot,
+      hostGeneration: this.rawMeta.hostGeneration ?? 1,
+    };
+    void set(ref(rtdb, `lobbies/${this.activeRoomCode}/attackState`), payload).catch(() => {});
+  }
+
+  public getLatestAttackSnapshot(): AttackCompactSnapshot | null {
+    return this.latestAttackSnapshot;
   }
 }

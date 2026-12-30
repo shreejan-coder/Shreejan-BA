@@ -454,6 +454,27 @@ function buildRawSpecs(): RawSpec[] {
   pushSeg('connector_north', 'stone_cottage', connNorth.totalLength * 0.78, -12.0, Math.PI / 2, 0.1);
   pushSeg('connector_north', 'chautara', connNorth.totalLength * 0.81, 12.2, -Math.PI / 2, 0.06);
 
+  // E. Katunje Ridge Circuit (bazaar straight, hilltop temple, chautara)
+  const katunjeBazaar: { s: number; lat: number; rot: number; kind: BuildingKind; v?: number }[] = [
+    { s: 32, lat: -16.5, rot: Math.PI / 2, kind: 'roadside_pasal', v: 0 },
+    { s: 64, lat: 16.8, rot: -Math.PI / 2, kind: 'two_storey_home', v: 1 },
+    { s: 96, lat: -16.8, rot: Math.PI / 2, kind: 'stone_cottage', v: 0 },
+    { s: 132, lat: 17.0, rot: -Math.PI / 2, kind: 'roadside_pasal', v: 2 },
+    { s: 168, lat: -16.5, rot: Math.PI / 2, kind: 'two_storey_home', v: 0 },
+    { s: 204, lat: 16.5, rot: -Math.PI / 2, kind: 'ochre_farmhouse', v: 0 },
+    // Hilltop temple & chorten overlooking terraced climb
+    { s: 440, lat: -19.0, rot: Math.PI / 2, kind: 'pagoda_temple', v: 0 },
+    { s: 468, lat: -16.2, rot: Math.PI / 2, kind: 'stupa_chorten', v: 1 },
+    { s: 492, lat: 16.6, rot: -Math.PI / 2, kind: 'chautara', v: 0 },
+    // Return approach into Katunje bazaar
+    { s: 1475, lat: -17.0, rot: Math.PI / 2, kind: 'stone_cottage', v: 1 },
+    { s: 1515, lat: 16.8, rot: -Math.PI / 2, kind: 'roadside_pasal', v: 1 },
+    { s: 1555, lat: -16.5, rot: Math.PI / 2, kind: 'two_storey_home', v: 2 },
+  ];
+  for (const kb of katunjeBazaar) {
+    pushSeg('katunje_ridge', kb.kind, kb.s, kb.lat, kb.rot, 0.08, { variant: kb.v ?? 0 });
+  }
+
   return specs;
 }
 

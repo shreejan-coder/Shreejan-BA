@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { RallyAudio } from './audio';
 import { CAR_COLOR_OPTIONS } from './career';
-import { tintGlbCarPaint } from './carPaint';
+import {
+  getEffectiveCarColorId,
+  shouldBypassCarColorCustomization,
+  tintGlbCarPaint,
+} from './carPaint';
 import { disposeObject3DResources } from './customCarStore';
 import { DEFAULT_CUSTOM_CAR_ADJUSTMENTS } from './customCarTransform';
 import {
@@ -63,6 +67,34 @@ import type {
   RoomPlayerSnapshot,
   WeatherModeId,
 } from '../multiplayer/types';
+import {
+  ATTACK_CONSTANTS,
+  ATTACK_DEFAULT_ABILITY,
+  ATTACK_ITEM_DEFS,
+  ATTACK_RULES_VERSION,
+  type AttackAbilityId,
+  type AttackFormatId,
+  type AttackItemId,
+} from './attackConfig';
+import {
+  applyAttackAction,
+  applySpeedLossWithFloor,
+  computeCombinedSpeedBonusFrac,
+  computeIncomingMissileWarning,
+  createAttackRunState,
+  findValidLockTarget,
+  generateItemBoxGroups,
+  isWithinVerticalTolerance,
+  stepAttackState,
+  toCompactAttackSnapshot,
+  type AttackActionRequest,
+  type AttackBoxGroupDef,
+  type AttackCarStateInput,
+  type AttackCompactSnapshot,
+  type AttackRunState,
+} from './attackEngine';
+import { AttackVisualsManager } from './attackVisuals';
+import type { AttackHudDisplayState } from '../components/MultiplayerHudOverlay';
 import {
   createCustomRallyCar,
   createGlbRallyCar,
@@ -141,6 +173,7 @@ import {
   getSampleAtS,
   getSegmentData,
   getTrackData,
+  sampleTrackAtWorld,
 } from './tracks';
 import { RALLY_TUNING } from './tuning';
 import type {
@@ -232,6 +265,9 @@ export interface RallyEngineCallbacks {
   ) => void;
   onMultiplayerHorn?: (active: boolean) => void;
   onMultiplayerHeadlights?: (on: boolean) => void;
+  onAttackAction?: (action: AttackActionRequest) => void;
+  onAttackSnapshotPublish?: (snapshot: AttackCompactSnapshot) => void;
+  onAttackHudUpdate?: (hud: AttackHudDisplayState | null) => void;
   sampleRemotePlayer?: (playerId: string) => InterpolatedVehicleSample | null;
   onScreenChange: (screen: GameScreenState) => void;
   onCameraModeChange?: (mode: CameraViewId) => void;
@@ -451,6 +487,29 @@ export class RallyEngine {
   private mpCollisionsEnabled = false;
   private mpSpawnProtectionUntilMs = 0;
   private mpSessionIdActive = false;
+  private mpAttackActive = false;
+  private mpAttackFormat: AttackFormatId = 'race';
+  private mpAttackIsHost = false;
+  private mpAttackLocalAbility: AttackAbilityId = ATTACK_DEFAULT_ABILITY;
+  private attackVisuals: AttackVisualsManager | null = null;
+  private attackRunState: AttackRunState | null = null;
+  private attackRemoteSnapshot: AttackCompactSnapshot | null = null;
+  private attackBoxGroups: AttackBoxGroupDef[] = [];
+  private attackLocalClaimedGroupIds = new Set<string>();
+  private attackLocalClaimedBoxIds = new Set<string>();
+  private attackSeenEventIds = new Set<string>();
+  private attackPrevCarPos = new Map<string, { x: number; y: number; z: number }>();
+  private attackActionSeq = 0;
+  private attackPublishTimer = 0;
+  private attackPublishDirty = false;
+  private attackHudTimer = 0;
+  private attackClaimCooldownSec = 0;
+  private attackWarningBeepCooldownSec = 0;
+  private attackNoLockHintUntilMs = 0;
+  private attackItemHeldDown = false;
+  private attackItemHoldSec = 0;
+  private attackDiscardFired = false;
+  private attackLastKnownItem: AttackItemId | null = null;
   private localHeadlightsManual: boolean | null = null;
   private driftAccumulatedScore = 0;
   private previewGlbCarId: GlbCarId | null = null;
@@ -991,7 +1050,8 @@ export class RallyEngine {
       this.scene,
       this.textures,
       this.glbLibrary,
-      this.renderer.capabilities.getMaxAnisotropy()
+      this.renderer.capabilities.getMaxAnisotropy(),
+      this.isMobilePerf
     );
     this.callbacks.onCarModelsStatusChange?.(this.glbLibrary.getStatusList());
     this.reassignBotModels();
@@ -1109,7 +1169,7 @@ export class RallyEngine {
     return createRallyCar(
       this.textures,
       this.career.selectedUpgrade,
-      this.career.selectedColor,
+      getEffectiveCarColorId(this.career.selectedColor, this.isMobilePerf),
       this.career.selectedCarModel,
       platePair
     );
@@ -1136,7 +1196,7 @@ export class RallyEngine {
     return createRallyCar(
       this.textures,
       this.career.selectedUpgrade,
-      this.getBotColor(botIndex),
+      getEffectiveCarColorId(this.getBotColor(botIndex), this.isMobilePerf),
       this.career.selectedCarModel,
       platePair
     );
@@ -1432,10 +1492,15 @@ export class RallyEngine {
     }
     this.playerTintedMaterials = [];
     this.carRig = this.createPlayerCarRig();
-    if (!this.activeCustomCarTemplate && !this.previewCustomCarTemplate) {
+    if (
+      !this.activeCustomCarTemplate &&
+      !this.previewCustomCarTemplate &&
+      !shouldBypassCarColorCustomization(this.isMobilePerf)
+    ) {
       this.playerTintedMaterials = tintGlbCarPaint(
         this.carRig.bodyGroup,
-        this.career.selectedColor
+        this.career.selectedColor,
+        { isMobile: this.isMobilePerf }
       );
     }
     this.attachNitroFlamesToRig(this.carRig);
@@ -2330,7 +2395,9 @@ export class RallyEngine {
 
   public updateCareer(career: CareerState): void {
     const upgradeChanged = career.selectedUpgrade !== this.career.selectedUpgrade;
-    const colorChanged = career.selectedColor !== this.career.selectedColor;
+    const colorChanged =
+      !shouldBypassCarColorCustomization(this.isMobilePerf) &&
+      career.selectedColor !== this.career.selectedColor;
     const modelChanged = career.selectedCarModel !== this.career.selectedCarModel;
     const glbCarChanged = career.selectedGlbCar !== this.career.selectedGlbCar;
     const timeChanged = career.timeOfDay !== this.career.timeOfDay;
@@ -2388,6 +2455,7 @@ export class RallyEngine {
   }
 
   public startStage(eventId?: EventId, skipCountdown = false): void {
+    this.teardownAttackSession();
     this.multiplayerActive = false;
     this.mpSessionIdActive = false;
     this.mpOverrideTimeOfDay = null;
@@ -2425,6 +2493,7 @@ export class RallyEngine {
   }
 
   public startFreeRoam(startEventId?: EventId): void {
+    this.teardownAttackSession();
     this.multiplayerActive = false;
     this.mpSessionIdActive = false;
     this.mpOverrideTimeOfDay = null;
@@ -2464,6 +2533,9 @@ export class RallyEngine {
   public startOnlineMultiplayerSession(params: {
     runId: string;
     gameMode: GameModeId;
+    attackFormat?: AttackFormatId;
+    isHost?: boolean;
+    localAbility?: AttackAbilityId;
     mapId: EventId;
     timeOfDay: CareerState['timeOfDay'];
     weather: WeatherModeId;
@@ -2477,9 +2549,12 @@ export class RallyEngine {
     spawns: Record<string, PlayerSpawnPoint>;
     countdownRemainingSec: number;
   }): void {
+    this.teardownAttackSession();
     this.multiplayerActive = true;
     this.mpSessionIdActive = true;
-    this.freeRoam = params.gameMode === 'free_roam';
+    this.freeRoam =
+      params.gameMode === 'free_roam' ||
+      (params.gameMode === 'attack' && params.attackFormat === 'free_roam');
     this.multiplayerLocalUid = params.localPlayerId;
     this.multiplayerLocalName = params.localDisplayName || 'Driver';
     this.multiplayerLocalSlot = params.localSlotIndex;
@@ -2490,7 +2565,8 @@ export class RallyEngine {
     this.mpWeatherTimerSec = 0;
     this.snapWeatherBlends(this.getEffectiveWeather());
     this.syncWeatherVisuals(this.getEffectiveWeather());
-    this.mpCollisionsEnabled = params.collisionsEnabled;
+    this.mpCollisionsEnabled =
+      params.gameMode === 'attack' ? false : params.collisionsEnabled;
     this.mpSpawnProtectionUntilMs = params.spawnProtectionUntilMs;
     this.mpRoomPlayers = params.players;
     this.localHeadlightsManual = null;
@@ -2542,10 +2618,22 @@ export class RallyEngine {
     this.audio.unlock();
     this.clearInputs();
     this.countdownTimer =
-      params.gameMode === 'free_roam'
+      this.freeRoam
         ? 0
         : Math.max(0, params.countdownRemainingSec);
     this.lastBeepSecond = this.countdownTimer > 0 ? Math.ceil(this.countdownTimer) + 1 : 0;
+
+    if (params.gameMode === 'attack') {
+      this.configureAttackSession({
+        runId: params.runId,
+        mapId: params.mapId,
+        format: params.attackFormat ?? 'race',
+        isHost: Boolean(params.isHost),
+        localAbility: params.localAbility ?? ATTACK_DEFAULT_ABILITY,
+        players: params.players,
+      });
+    }
+
     this.lastScreenChangeAtMs = performance.now();
     document.body.dataset.state = 'playing';
     this.callbacks.onScreenChange('playing');
@@ -2622,6 +2710,687 @@ export class RallyEngine {
     return preset.headlightLevel > 0.05;
   }
 
+  private configureAttackSession(params: {
+    runId: string;
+    mapId: EventId;
+    format: AttackFormatId;
+    isHost: boolean;
+    localAbility: AttackAbilityId;
+    players: RoomPlayerSnapshot[];
+  }): void {
+    this.mpAttackActive = true;
+    this.mpAttackFormat = params.format;
+    this.mpAttackIsHost = params.isHost;
+    this.mpAttackLocalAbility = params.localAbility;
+    this.attackLocalClaimedGroupIds.clear();
+    this.attackLocalClaimedBoxIds.clear();
+    this.attackSeenEventIds.clear();
+    this.attackPrevCarPos.clear();
+    this.attackRemoteSnapshot = null;
+    this.attackPublishTimer = 0;
+    this.attackPublishDirty = false;
+    this.attackHudTimer = 0;
+    this.attackClaimCooldownSec = 0;
+    this.attackWarningBeepCooldownSec = 0;
+    this.attackNoLockHintUntilMs = 0;
+    this.attackItemHeldDown = false;
+    this.attackItemHoldSec = 0;
+    this.attackDiscardFired = false;
+    this.attackLastKnownItem = null;
+
+    this.attackBoxGroups = generateItemBoxGroups(
+      this.track,
+      params.mapId,
+      ATTACK_RULES_VERSION
+    );
+    this.attackVisuals = new AttackVisualsManager(this.scene);
+    this.attackVisuals.setBoxGroups(this.attackBoxGroups);
+
+    if (params.isHost) {
+      const abilities: Record<string, AttackAbilityId> = {};
+      for (const p of params.players) {
+        abilities[p.playerId] = p.selectedAbility ?? ATTACK_DEFAULT_ABILITY;
+      }
+      if (this.multiplayerLocalUid) {
+        abilities[this.multiplayerLocalUid] = params.localAbility;
+      }
+      this.attackRunState = createAttackRunState({
+        runId: params.runId,
+        mapId: params.mapId,
+        format: params.format,
+        track: this.track,
+        isLoop: Boolean(this.track.isLoop),
+        playerAbilities: abilities,
+      });
+      const initialSnap = toCompactAttackSnapshot(this.attackRunState);
+      this.attackRemoteSnapshot = initialSnap;
+      this.callbacks.onAttackSnapshotPublish?.(initialSnap);
+    } else {
+      this.attackRunState = null;
+    }
+    this.emitAttackHud(true);
+  }
+
+  private teardownAttackSession(): void {
+    const wasActive = this.mpAttackActive || this.attackVisuals !== null;
+    this.mpAttackActive = false;
+    this.mpAttackIsHost = false;
+    this.attackRunState = null;
+    this.attackRemoteSnapshot = null;
+    this.attackBoxGroups = [];
+    this.attackLocalClaimedGroupIds.clear();
+    this.attackLocalClaimedBoxIds.clear();
+    this.attackSeenEventIds.clear();
+    this.attackPrevCarPos.clear();
+    this.attackItemHeldDown = false;
+    this.attackItemHoldSec = 0;
+    this.attackDiscardFired = false;
+    this.attackLastKnownItem = null;
+    this.attackNoLockHintUntilMs = 0;
+    if (this.attackVisuals) {
+      this.attackVisuals.dispose();
+      this.attackVisuals = null;
+    }
+    if (wasActive) {
+      this.callbacks.onAttackHudUpdate?.(null);
+    }
+  }
+
+  public setAttackIsHost(isHost: boolean): void {
+    if (!this.mpAttackActive) return;
+    if (this.mpAttackIsHost === isHost) return;
+    this.mpAttackIsHost = isHost;
+    if (isHost && !this.attackRunState && this.activeRunId) {
+      const abilities: Record<string, AttackAbilityId> = {};
+      for (const p of this.mpRoomPlayers) {
+        abilities[p.playerId] = p.selectedAbility ?? ATTACK_DEFAULT_ABILITY;
+      }
+      if (this.multiplayerLocalUid) {
+        abilities[this.multiplayerLocalUid] = this.mpAttackLocalAbility;
+      }
+      this.attackRunState = createAttackRunState({
+        runId: this.activeRunId,
+        mapId: this.currentEventId,
+        format: this.mpAttackFormat,
+        track: this.track,
+        isLoop: Boolean(this.track.isLoop),
+        playerAbilities: abilities,
+      });
+      this.attackPublishDirty = true;
+    }
+  }
+
+  public ingestAttackAction(action: AttackActionRequest): void {
+    if (!this.mpAttackActive || !this.mpAttackIsHost || !this.attackRunState) return;
+    const cars = this.collectAttackCars();
+    const res = applyAttackAction(this.attackRunState, action, cars);
+    if (res.ok) {
+      this.attackPublishDirty = true;
+      if (action.playerId === this.multiplayerLocalUid) {
+        if (res.itemGranted) {
+          this.audio.playAttackPickup();
+        } else if (res.itemUsed || res.abilityUsed) {
+          this.audio.playAttackUseItem();
+        } else if (action.kind === 'discard_item') {
+          this.audio.playAttackDiscard();
+        }
+      }
+      this.emitAttackHud(true);
+    } else if (action.playerId === this.multiplayerLocalUid && res.reason === 'no_lock') {
+      this.attackNoLockHintUntilMs = performance.now() + 1400;
+      this.emitAttackHud(true);
+    }
+  }
+
+  public ingestAttackSnapshot(snapshot: AttackCompactSnapshot): void {
+    if (!this.mpAttackActive) return;
+    if (this.activeRunId && snapshot.runId !== this.activeRunId) return;
+    if (this.mpAttackIsHost) return;
+    if (
+      this.attackRemoteSnapshot &&
+      this.attackRemoteSnapshot.runId === snapshot.runId &&
+      snapshot.t + 0.4 < this.attackRemoteSnapshot.t
+    ) {
+      return;
+    }
+    this.attackRemoteSnapshot = snapshot;
+    const localUid = this.multiplayerLocalUid;
+    if (localUid) {
+      const ps = snapshot.players[localUid];
+      if (ps) {
+        if (ps.item !== this.attackLastKnownItem) {
+          if (ps.item && !this.attackLastKnownItem) {
+            this.audio.playAttackPickup();
+          }
+          this.attackLastKnownItem = ps.item;
+        }
+      }
+      this.processIncomingAttackEvents(snapshot, localUid);
+    }
+    this.emitAttackHud(true);
+  }
+
+  public triggerAttackItemDown(): void {
+    if (!this.mpAttackActive || this.screen !== 'playing' || this.car.finished) return;
+    this.attackItemHeldDown = true;
+    this.attackItemHoldSec = 0;
+    this.attackDiscardFired = false;
+  }
+
+  public triggerAttackItemUp(): void {
+    if (!this.mpAttackActive) {
+      this.attackItemHeldDown = false;
+      this.attackItemHoldSec = 0;
+      this.attackDiscardFired = false;
+      return;
+    }
+    const wasHeld = this.attackItemHeldDown;
+    const wasDiscarded = this.attackDiscardFired;
+    this.attackItemHeldDown = false;
+    this.attackItemHoldSec = 0;
+    this.attackDiscardFired = false;
+    if (!wasHeld || wasDiscarded) return;
+    if (this.screen !== 'playing' || this.car.finished) return;
+
+    const held = this.getLocalAttackHeldItem();
+    if (!held) return;
+
+    // Show immediate no-lock hint when using targeted items without a valid rival ahead
+    if (ATTACK_ITEM_DEFS[held].requiresLock && !this.hasLocalLockTarget(held)) {
+      this.attackNoLockHintUntilMs = performance.now() + 1400;
+      this.emitAttackHud(true);
+      return;
+    }
+    this.emitAttackAction('use_item');
+  }
+
+  public triggerAttackAbility(): void {
+    if (!this.mpAttackActive || this.screen !== 'playing' || this.car.finished) return;
+    this.emitAttackAction('use_ability');
+  }
+
+  public getLocalAttackStats(): { hitsLanded: number; blocks: number } {
+    const uid = this.multiplayerLocalUid;
+    if (!this.mpAttackActive || !uid) return { hitsLanded: 0, blocks: 0 };
+    const snap = this.attackRemoteSnapshot;
+    const ps = snap?.players[uid];
+    return {
+      hitsLanded: ps?.hits ?? 0,
+      blocks: ps?.blk ?? 0,
+    };
+  }
+
+  private getLocalAttackHeldItem(): AttackItemId | null {
+    const uid = this.multiplayerLocalUid;
+    if (!uid) return null;
+    if (this.mpAttackIsHost && this.attackRunState) {
+      return this.attackRunState.players[uid]?.heldItem ?? null;
+    }
+    return this.attackRemoteSnapshot?.players[uid]?.item ?? null;
+  }
+
+  private hasLocalLockTarget(itemId: AttackItemId): boolean {
+    const def = ATTACK_ITEM_DEFS[itemId];
+    const rangeM = def.rangeM ?? 100;
+    const cars = this.collectAttackCars();
+    const localCar = cars.find((c) => c.playerId === this.multiplayerLocalUid);
+    if (!localCar) return false;
+    if (this.mpAttackIsHost && this.attackRunState) {
+      return Boolean(
+        findValidLockTarget({
+          state: this.attackRunState,
+          shooter: localCar,
+          candidates: cars,
+          rangeM,
+          allowDecoy: itemId === 'seeker_missile',
+        })
+      );
+    }
+    const fwdX = -Math.sin(localCar.yaw);
+    const fwdZ = -Math.cos(localCar.yaw);
+    for (const c of cars) {
+      if (c.playerId === localCar.playerId || !c.connected || c.finished) continue;
+      if (!isWithinVerticalTolerance(localCar.y, c.y)) continue;
+      const dx = c.x - localCar.x;
+      const dz = c.z - localCar.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > rangeM || dist < 1.5) continue;
+      const dot = (dx * fwdX + dz * fwdZ) / Math.max(dist, 0.001);
+      if (dot >= 0.05) return true;
+    }
+    return false;
+  }
+
+  private emitAttackAction(
+    kind: AttackActionRequest['kind'],
+    extra?: { boxId?: string }
+  ): void {
+    const uid = this.multiplayerLocalUid;
+    if (!this.mpAttackActive || !uid || !this.activeRunId) return;
+    const action: AttackActionRequest = {
+      actionId: `${uid}_${this.activeRunId}_${++this.attackActionSeq}`,
+      runId: this.activeRunId,
+      playerId: uid,
+      kind,
+      clientTimeSec: this.attackRemoteSnapshot?.t ?? 0,
+      ...(extra?.boxId ? { boxId: extra.boxId } : {}),
+      selectedAbility: this.mpAttackLocalAbility,
+    };
+    if (this.mpAttackIsHost && this.attackRunState) {
+      this.ingestAttackAction(action);
+    } else {
+      this.callbacks.onAttackAction?.(action);
+    }
+  }
+
+  private collectAttackCars(): AttackCarStateInput[] {
+    const list: AttackCarStateInput[] = [];
+    const localUid = this.multiplayerLocalUid;
+    const sampleFn = this.callbacks.sampleRemotePlayer;
+
+    // Approximate race standings positions for weight tiers
+    const sorted = this.mpRoomPlayers
+      .filter((p) => p.connected)
+      .map((p) => {
+        if (p.playerId === localUid) {
+          return { playerId: p.playerId, s: this.car.currentS };
+        }
+        const s = sampleFn?.(p.playerId);
+        return { playerId: p.playerId, s: s?.currentS ?? 0 };
+      })
+      .sort((a, b) => b.s - a.s);
+    const posMap = new Map<string, number>();
+    sorted.forEach((entry, idx) => posMap.set(entry.playerId, idx + 1));
+
+    for (const p of this.mpRoomPlayers) {
+      if (p.playerId === localUid) {
+        const prev = this.attackPrevCarPos.get(p.playerId);
+        list.push({
+          playerId: p.playerId,
+          x: this.car.x,
+          y: this.car.y,
+          z: this.car.z,
+          prevX: prev?.x ?? this.car.x,
+          prevY: prev?.y ?? this.car.y,
+          prevZ: prev?.z ?? this.car.z,
+          yaw: this.car.yaw,
+          vx: this.car.vx,
+          vz: this.car.vz,
+          speed: this.car.speed,
+          currentS: this.car.currentS,
+          position: posMap.get(p.playerId) ?? 1,
+          connected: true,
+          finished: this.car.finished,
+          selectedAbility: this.mpAttackLocalAbility,
+        });
+        continue;
+      }
+      if (!p.connected) continue;
+      const samp = sampleFn?.(p.playerId);
+      if (!samp) continue;
+      const prev = this.attackPrevCarPos.get(p.playerId);
+      list.push({
+        playerId: p.playerId,
+        x: samp.x,
+        y: samp.y,
+        z: samp.z,
+        prevX: prev?.x ?? samp.x,
+        prevY: prev?.y ?? samp.y,
+        prevZ: prev?.z ?? samp.z,
+        yaw: samp.yaw,
+        vx: samp.vx,
+        vz: samp.vz,
+        speed: samp.speed,
+        currentS: samp.currentS,
+        position: posMap.get(p.playerId) ?? sorted.length,
+        connected: p.connected,
+        finished: p.raceStatus === 'finished',
+        selectedAbility: p.selectedAbility ?? ATTACK_DEFAULT_ABILITY,
+      });
+    }
+    return list;
+  }
+
+  private processIncomingAttackEvents(
+    snapshot: AttackCompactSnapshot,
+    localUid: string
+  ): void {
+    for (const ev of snapshot.events) {
+      if (this.attackSeenEventIds.has(ev.id)) continue;
+      this.attackSeenEventIds.add(ev.id);
+      if (this.attackSeenEventIds.size > 160) {
+        this.attackSeenEventIds.clear();
+      }
+      if (ev.targetId === localUid) {
+        if (ev.kind === 'shatter') {
+          this.audio.playAttackShieldShatter();
+        } else if (ev.kind === 'hit') {
+          this.audio.playAttackHit();
+          if (!this.mpAttackIsHost) {
+            // Apply fair client-side slowdown floor when host records a hit on us
+            const reduced = applySpeedLossWithFloor(
+              this.car.speed,
+              0.24,
+              RALLY_TUNING.maxForwardSpeed
+            );
+            if (this.car.speed > 0.25 && reduced < this.car.speed) {
+              const ratio = reduced / this.car.speed;
+              this.car.vx *= ratio;
+              this.car.vz *= ratio;
+              this.car.speed = reduced;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private stepAttackCombat(dtSec: number, canControl: boolean): void {
+    const localUid = this.multiplayerLocalUid;
+    if (!localUid || !this.mpAttackActive) return;
+
+    const cars = this.collectAttackCars();
+
+    // Handle 0.7 s hold-to-discard for unusable targeted items (e.g. No Lock)
+    if (canControl && this.attackItemHeldDown && !this.attackDiscardFired) {
+      const held = this.getLocalAttackHeldItem();
+      if (held) {
+        this.attackItemHoldSec += dtSec;
+        if (this.attackItemHoldSec >= ATTACK_CONSTANTS.DISCARD_HOLD_SEC) {
+          this.attackDiscardFired = true;
+          this.emitAttackAction('discard_item');
+        }
+      }
+    }
+
+    if (this.attackClaimCooldownSec > 0) {
+      this.attackClaimCooldownSec = Math.max(0, this.attackClaimCooldownSec - dtSec);
+    }
+    if (this.attackWarningBeepCooldownSec > 0) {
+      this.attackWarningBeepCooldownSec = Math.max(
+        0,
+        this.attackWarningBeepCooldownSec - dtSec
+      );
+    }
+
+    // Host-as-referee steps simulation & publishes compact snapshot at ~10 Hz
+    if (this.mpAttackIsHost && this.attackRunState) {
+      stepAttackState(
+        this.attackRunState,
+        dtSec,
+        cars,
+        Math.random,
+        (x, z, hintS) => {
+          const hit = sampleTrackAtWorld(this.track, x, z, hintS, 90);
+          if (hit.distSq > 2600) return null;
+          return {
+            halfWidth: Math.max(4.5, hit.sample.width * 0.5),
+            centerX: hit.sample.point.x,
+            centerZ: hit.sample.point.z,
+            rightX: hit.sample.right.x,
+            rightZ: hit.sample.right.z,
+            y: hit.sample.point.y,
+          };
+        }
+      );
+
+      // Apply local host-referee pending combat impacts immediately
+      const localCombat = this.attackRunState.players[localUid];
+      if (localCombat) {
+        if (localCombat.pendingSpeedLossFrac > 0) {
+          const reduced = applySpeedLossWithFloor(
+            this.car.speed,
+            localCombat.pendingSpeedLossFrac,
+            RALLY_TUNING.maxForwardSpeed
+          );
+          if (this.car.speed > 0.25 && reduced < this.car.speed) {
+            const ratio = reduced / this.car.speed;
+            this.car.vx *= ratio;
+            this.car.vz *= ratio;
+            this.car.speed = reduced;
+          }
+          localCombat.pendingSpeedLossFrac = 0;
+        }
+        if (
+          Math.abs(localCombat.pendingLateralPushX) > 0.01 ||
+          Math.abs(localCombat.pendingLateralPushZ) > 0.01
+        ) {
+          this.car.vx += localCombat.pendingLateralPushX;
+          this.car.vz += localCombat.pendingLateralPushZ;
+          localCombat.pendingLateralPushX = 0;
+          localCombat.pendingLateralPushZ = 0;
+          // Clamp lateral shove safely within road width
+          const proj = sampleTrackAtWorld(
+            this.track,
+            this.car.x,
+            this.car.z,
+            this.car.currentS,
+            60
+          );
+          const maxLat = Math.max(3.5, proj.sample.width * 0.5 - 1.2);
+          if (Math.abs(proj.lateralOffset) > maxLat) {
+            const clamped = Math.sign(proj.lateralOffset) * maxLat;
+            this.car.x = proj.sample.point.x + proj.sample.right.x * clamped;
+            this.car.z = proj.sample.point.z + proj.sample.right.z * clamped;
+          }
+        }
+        if (localCombat.pendingStripBoosts) {
+          this.car.nitroActive = false;
+          localCombat.pendingStripBoosts = false;
+        }
+      }
+
+      const snap = toCompactAttackSnapshot(this.attackRunState);
+      this.attackRemoteSnapshot = snap;
+      this.processIncomingAttackEvents(snap, localUid);
+
+      // Sync Race claimed group visuals for local host player
+      if (this.mpAttackFormat === 'race' && localCombat) {
+        for (const g of this.attackBoxGroups) {
+          if (localCombat.lastClaimedGroupIds[g.id]) {
+            this.attackLocalClaimedGroupIds.add(g.id);
+            for (const b of g.boxes) {
+              this.attackLocalClaimedBoxIds.add(b.id);
+            }
+          }
+        }
+      }
+
+      this.attackPublishTimer += dtSec;
+      if (this.attackPublishDirty || this.attackPublishTimer >= 0.1) {
+        this.attackPublishTimer = 0;
+        this.attackPublishDirty = false;
+        this.callbacks.onAttackSnapshotPublish?.(snap);
+      }
+    }
+
+    // Apply active Attack boost cap (+30%) & oil slip grip effect cleanly to local car
+    const snap = this.attackRemoteSnapshot;
+    const localSnap = snap?.players[localUid];
+    const nowT = snap?.t ?? 0;
+    if (localSnap && canControl && !this.car.finished) {
+      if (localSnap.bUntil > nowT && localSnap.bFrac > 0) {
+        const capped = computeCombinedSpeedBonusFrac([localSnap.bFrac]);
+        const targetMax = RALLY_TUNING.maxForwardSpeed * (1 + capped);
+        if (this.car.speed > 4 && this.car.speed < targetMax) {
+          const boostAccel = targetMax * 0.28 * capped * dtSec;
+          const fwdX = -Math.sin(this.car.yaw);
+          const fwdZ = -Math.cos(this.car.yaw);
+          this.car.vx += fwdX * boostAccel;
+          this.car.vz += fwdZ * boostAccel;
+          this.car.speed = Math.hypot(this.car.vx, this.car.vz);
+        }
+      }
+      if (localSnap.oil > nowT) {
+        // Gentle lateral slip without forced spin-out
+        const fwdX = -Math.sin(this.car.yaw);
+        const fwdZ = -Math.cos(this.car.yaw);
+        const rightX = -fwdZ;
+        const rightZ = fwdX;
+        const lat = this.car.vx * rightX + this.car.vz * rightZ;
+        const extraSlide =
+          (1 - ATTACK_CONSTANTS.OIL_LATERAL_GRIP_MULT) * dtSec * 1.4;
+        this.car.vx += rightX * lat * extraSlide * 0.18;
+        this.car.vz += rightZ * lat * extraSlide * 0.18;
+      }
+    }
+
+    // Client-side box pickup detection (host also auto-claims in stepAttackState)
+    if (
+      !this.mpAttackIsHost &&
+      canControl &&
+      !this.car.finished &&
+      this.attackClaimCooldownSec <= 0 &&
+      !this.getLocalAttackHeldItem()
+    ) {
+      const boxesDown = snap?.boxesDown ?? {};
+      for (const g of this.attackBoxGroups) {
+        if (this.mpAttackFormat === 'race' && this.attackLocalClaimedGroupIds.has(g.id)) {
+          continue;
+        }
+        let hitBoxId: string | null = null;
+        for (const b of g.boxes) {
+          if (this.mpAttackFormat === 'free_roam' && (boxesDown[b.id] ?? 0) > nowT) {
+            continue;
+          }
+          if (
+            isWithinVerticalTolerance(this.car.y, b.y) &&
+            Math.hypot(this.car.x - b.x, this.car.z - b.z) <=
+              ATTACK_CONSTANTS.BOX_PICKUP_RADIUS_M
+          ) {
+            hitBoxId = b.id;
+            break;
+          }
+        }
+        if (hitBoxId) {
+          this.attackClaimCooldownSec = 0.45;
+          if (this.mpAttackFormat === 'race') {
+            this.attackLocalClaimedGroupIds.add(g.id);
+            for (const b of g.boxes) this.attackLocalClaimedBoxIds.add(b.id);
+          }
+          this.emitAttackAction('claim_box', { boxId: hitBoxId });
+          break;
+        }
+      }
+    }
+
+    // Record previous car positions for swept next-frame checks
+    this.attackPrevCarPos.clear();
+    for (const c of cars) {
+      this.attackPrevCarPos.set(c.playerId, { x: c.x, y: c.y, z: c.z });
+    }
+
+    // Update Three.js pooled combat visuals
+    if (this.attackVisuals) {
+      const carPositions = new Map<string, { x: number; y: number; z: number }>();
+      for (const c of cars) {
+        carPositions.set(c.playerId, { x: c.x, y: c.y, z: c.z });
+      }
+      this.attackVisuals.update(
+        dtSec,
+        snap,
+        carPositions,
+        this.mpAttackFormat === 'race' ? this.attackLocalClaimedBoxIds : undefined
+      );
+    }
+
+    // Throttled Attack HUD updates (~10 Hz) + incoming missile warning beep
+    this.attackHudTimer += dtSec;
+    if (this.attackHudTimer >= 0.1) {
+      this.attackHudTimer = 0;
+      this.emitAttackHud(false);
+    }
+  }
+
+  private emitAttackHud(force: boolean): void {
+    if (!this.mpAttackActive || !this.callbacks.onAttackHudUpdate) return;
+    const localUid = this.multiplayerLocalUid;
+    const snap = this.attackRemoteSnapshot;
+    const nowT = snap?.t ?? 0;
+    const ps = localUid ? snap?.players[localUid] : undefined;
+
+    let incomingMissile = false;
+    let missileDirRad = 0;
+    let missileDistM = 0;
+    if (localUid) {
+      if (this.mpAttackIsHost && this.attackRunState) {
+        const w = computeIncomingMissileWarning(this.attackRunState, {
+          playerId: localUid,
+          x: this.car.x,
+          y: this.car.y,
+          z: this.car.z,
+          yaw: this.car.yaw,
+          vx: this.car.vx,
+          vz: this.car.vz,
+          speed: this.car.speed,
+          currentS: this.car.currentS,
+          position: 1,
+          connected: true,
+        });
+        incomingMissile = w.incomingMissile;
+        missileDirRad = w.missileDirRad;
+        missileDistM = w.missileDistM;
+      } else if (snap) {
+        let bestDist = Infinity;
+        let bx = 0;
+        let bz = 0;
+        for (const h of snap.hazards) {
+          if (h.k !== 'missile' || h.tg !== localUid || h.o === localUid) continue;
+          const dist = Math.hypot(h.x - this.car.x, h.z - this.car.z);
+          const spd = Math.max(10, Math.hypot(h.vx, h.vz));
+          if (dist / spd <= ATTACK_CONSTANTS.MISSILE_WARNING_SEC + 1.4 && dist < bestDist) {
+            bestDist = dist;
+            bx = h.x;
+            bz = h.z;
+          }
+        }
+        if (Number.isFinite(bestDist)) {
+          incomingMissile = true;
+          missileDistM = bestDist;
+          const worldAngle = Math.atan2(-(bx - this.car.x), -(bz - this.car.z));
+          let rel = worldAngle - this.car.yaw;
+          while (rel > Math.PI) rel -= Math.PI * 2;
+          while (rel < -Math.PI) rel += Math.PI * 2;
+          missileDirRad = rel;
+        }
+      }
+    }
+
+    if (incomingMissile && this.attackWarningBeepCooldownSec <= 0) {
+      this.audio.playAttackMissileWarning();
+      this.attackWarningBeepCooldownSec = 0.45;
+    }
+
+    const discardProgress =
+      this.attackItemHeldDown && ps?.item
+        ? Math.min(1, this.attackItemHoldSec / ATTACK_CONSTANTS.DISCARD_HOLD_SEC)
+        : 0;
+    const armIn =
+      snap && !snap.armed
+        ? Math.max(0, ATTACK_CONSTANTS.WEAPONS_ARM_AFTER_GO_SEC - nowT)
+        : 0;
+
+    if (!force && !this.mpAttackActive) return;
+    this.callbacks.onAttackHudUpdate({
+      heldItem: ps?.item ?? null,
+      selectedAbility: ps?.ab ?? this.mpAttackLocalAbility,
+      abilityCooldownSec: ps ? Math.max(0, ps.abCd - nowT) : 0,
+      abilityActiveSec: ps ? Math.max(0, ps.abAct - nowT) : 0,
+      shieldSec: ps ? Math.max(0, ps.sh - nowT) : 0,
+      protectedSec: ps ? Math.max(0, ps.prot - nowT) : 0,
+      jammedSec: ps ? Math.max(0, ps.jam - nowT) : 0,
+      oilSec: ps ? Math.max(0, ps.oil - nowT) : 0,
+      weaponsArmInSec: armIn,
+      incomingMissile,
+      missileDirRad,
+      missileDistM,
+      noLockHint: performance.now() < this.attackNoLockHintUntilMs,
+      discardProgress,
+      hitsLanded: ps?.hits ?? 0,
+      blocks: ps?.blk ?? 0,
+    });
+  }
+
   public startMultiplayerStage(params: {
     runId: string;
     eventId: EventId;
@@ -2634,6 +3403,7 @@ export class RallyEngine {
     serverNowMs: number;
     reconnectTelemetry?: CompactTelemetryPayload | null;
   }): void {
+    this.teardownAttackSession();
     this.multiplayerActive = true;
     this.freeRoam = false;
     this.multiplayerLocalUid = params.localUid;
@@ -2869,6 +3639,7 @@ export class RallyEngine {
   public returnToWorkshop(): void {
     this.clearInputs();
     this.audio.silence();
+    this.teardownAttackSession();
     this.multiplayerActive = false;
     this.mpSessionIdActive = false;
     this.mpOverrideTimeOfDay = null;
@@ -2916,6 +3687,9 @@ export class RallyEngine {
         },
         true
       );
+    }
+    if (this.mpAttackActive) {
+      this.emitAttackAction('respawn_protect');
     }
     this.emitHud();
   }
@@ -3068,6 +3842,9 @@ export class RallyEngine {
     };
     this.touchNitroPressed = false;
     this.activeBrakeInput = false;
+    this.attackItemHeldDown = false;
+    this.attackItemHoldSec = 0;
+    this.attackDiscardFired = false;
   }
 
   private handleGamepadChange = (): void => {
@@ -3296,6 +4073,40 @@ export class RallyEngine {
 
     if (
       code === 'KeyE' &&
+      this.mpAttackActive &&
+      !e.repeat
+    ) {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
+      if (!inField) {
+        this.triggerAttackItemDown();
+        return;
+      }
+    }
+
+    if (
+      code === 'KeyQ' &&
+      this.mpAttackActive &&
+      !e.repeat
+    ) {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT');
+      if (!inField) {
+        this.triggerAttackAbility();
+        return;
+      }
+    }
+
+    if (
+      code === 'KeyE' &&
       this.freeRoam &&
       !this.multiplayerActive &&
       this.nearbyStartEvent &&
@@ -3334,6 +4145,10 @@ export class RallyEngine {
 
   private handleKeyUp = (e: KeyboardEvent): void => {
     const code = e.code;
+    if (code === 'KeyE' && this.mpAttackActive) {
+      this.triggerAttackItemUp();
+      return;
+    }
     if (code === 'KeyW' || code === 'ArrowUp') this.input.throttle = false;
     if (code === 'KeyS' || code === 'ArrowDown') this.input.brake = false;
     if (code === 'KeyA' || code === 'ArrowLeft') this.input.left = false;
@@ -3988,8 +4803,10 @@ export class RallyEngine {
             samplePlayer: sampleFn,
           });
           // Soft separation impulse when Collisions enabled and spawn protection has ended
+          // Attack mode always uses ghost car contact (weapon hits stay active).
           if (
             this.mpCollisionsEnabled &&
+            !this.mpAttackActive &&
             Date.now() > this.mpSpawnProtectionUntilMs
           ) {
             const others = this.remoteController.getRemotePositions();
@@ -4006,6 +4823,9 @@ export class RallyEngine {
                 this.car.vz += (dz / dist) * 1.8;
               }
             }
+          }
+          if (this.mpAttackActive) {
+            this.stepAttackCombat(dt, !isPausedMp);
           }
           this.callbacks.onMultiplayerTelemetry?.(dt, {
             car: this.car,
@@ -5001,6 +5821,7 @@ export class RallyEngine {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
+    this.teardownAttackSession();
     this.clearBotMeshes();
     this.clearRemoteRacers();
     this.remoteController.dispose();

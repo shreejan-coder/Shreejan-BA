@@ -11,6 +11,12 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import {
+  ATTACK_ABILITY_DEFS,
+  ATTACK_ITEM_DEFS,
+  type AttackAbilityId,
+  type AttackItemId,
+} from '../game/attackConfig';
 import { CAR_COLOR_OPTIONS } from '../game/career';
 import { GLB_CAR_SPEC_BY_ID } from '../game/glbCarCatalog';
 import type {
@@ -18,6 +24,25 @@ import type {
   RaceStandingsItem,
   RoomStateSnapshot,
 } from '../multiplayer/types';
+
+export interface AttackHudDisplayState {
+  heldItem: AttackItemId | null;
+  selectedAbility: AttackAbilityId;
+  abilityCooldownSec: number;
+  abilityActiveSec: number;
+  shieldSec: number;
+  protectedSec: number;
+  jammedSec: number;
+  oilSec: number;
+  weaponsArmInSec: number;
+  incomingMissile: boolean;
+  missileDirRad: number;
+  missileDistM: number;
+  noLockHint: boolean;
+  discardProgress: number;
+  hitsLanded: number;
+  blocks: number;
+}
 
 export interface MultiplayerHudOverlayProps {
   room: RoomStateSnapshot;
@@ -27,6 +52,7 @@ export interface MultiplayerHudOverlayProps {
   headlightsOn: boolean;
   standings: RaceStandingsItem[];
   touchControlsVisible?: boolean;
+  attackHud?: AttackHudDisplayState | null;
   onToggleHeadlights: () => void;
   onHorn: () => void;
   onReconnect: () => void;
@@ -46,6 +72,7 @@ export function MultiplayerHudOverlay({
   headlightsOn,
   standings,
   touchControlsVisible = false,
+  attackHud = null,
   onToggleHeadlights,
   onHorn,
   onReconnect,
@@ -93,6 +120,18 @@ export function MultiplayerHudOverlay({
 
   const connectedCount = room.players.filter((p) => p.connected).length;
   const showKeyHints = !touchControlsVisible;
+  const isAttackMode = room.settings.gameMode === 'attack';
+  const isAttackFreeRoam = isAttackMode && room.settings.attackFormat === 'free_roam';
+  const modeLabel = isAttackMode
+    ? isAttackFreeRoam
+      ? 'Attack · Free Roam'
+      : 'Attack · Race'
+    : room.settings.gameMode === 'stage_race'
+      ? 'Stage Race'
+      : 'Free Roam';
+
+  const heldItemDef = attackHud?.heldItem ? ATTACK_ITEM_DEFS[attackHud.heldItem] : null;
+  const abilityDef = attackHud ? ATTACK_ABILITY_DEFS[attackHud.selectedAbility] : null;
 
   return (
     <>
@@ -263,7 +302,7 @@ export function MultiplayerHudOverlay({
                   {room.settings.roomName}
                 </div>
                 <div className="text-[10px] text-zinc-400">
-                  #{room.roomCode} · {room.settings.gameMode === 'stage_race' ? 'Stage Race' : 'Free Roam'}
+                  #{room.roomCode} · {modeLabel}
                 </div>
               </div>
               <button
@@ -299,7 +338,7 @@ export function MultiplayerHudOverlay({
                       />
                       <div className="min-w-0">
                         <div className="flex items-center gap-1 font-semibold text-zinc-100 truncate">
-                          {room.settings.gameMode === 'stage_race' && st && (
+                          {(room.settings.gameMode === 'stage_race' || (isAttackMode && !isAttackFreeRoam)) && st && (
                             <span className="font-mono-tabular text-[10px] text-amber-300">
                               #{st.position}
                             </span>
@@ -329,9 +368,15 @@ export function MultiplayerHudOverlay({
                           {st.finished ? 'DONE' : `${st.speedKmh} km/h`}
                         </div>
                       ) : null}
-                      <div className="text-[9px] text-zinc-500">
-                        {p.pingMs > 0 ? `${p.pingMs} ms` : '—'}
-                      </div>
+                      {isAttackMode && st ? (
+                        <div className="text-[9px] text-cyan-300">
+                          {st.hitsLanded ?? 0}H · {st.blocks ?? 0}B
+                        </div>
+                      ) : (
+                        <div className="text-[9px] text-zinc-500">
+                          {p.pingMs > 0 ? `${p.pingMs} ms` : '—'}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -340,6 +385,135 @@ export function MultiplayerHudOverlay({
           </div>
         )}
       </div>
+
+      {/* Attack Combat HUD (ONLY rendered in Attack mode) */}
+      {isAttackMode && attackHud && (
+        <>
+          {/* Incoming Missile Directional Warning (works even when audio is muted) */}
+          {attackHud.incomingMissile && (
+            <div
+              data-testid="attack-missile-warning"
+              className="fixed left-1/2 -translate-x-1/2 top-24 z-20 pointer-events-none flex items-center gap-2 rounded-md border border-red-400/90 bg-red-950/90 px-3 py-1.5 text-red-100 shadow-lg animate-pulse"
+            >
+              <span
+                className="inline-block text-lg font-black leading-none text-red-400"
+                style={{ transform: `rotate(${attackHud.missileDirRad}rad)` }}
+                aria-hidden="true"
+              >
+                ▲
+              </span>
+              <div className="text-[11px] font-bold tracking-wider uppercase font-mono-tabular">
+                MISSILE {Math.round(attackHud.missileDistM)}m
+              </div>
+            </div>
+          )}
+
+          {/* Compact Combat Status Bar */}
+          <div
+            data-testid="attack-hud"
+            className={`fixed left-1/2 -translate-x-1/2 z-10 pointer-events-none flex flex-col items-center gap-1 ${
+              touchControlsVisible ? 'top-12' : 'bottom-5'
+            }`}
+          >
+            {/* Active status flags */}
+            <div className="flex items-center gap-2 text-[10px] font-bold tracking-wider uppercase" style={TEXT_SHADOW}>
+              {attackHud.weaponsArmInSec > 0.05 && (
+                <span className="text-amber-300">ARMING {attackHud.weaponsArmInSec.toFixed(1)}s</span>
+              )}
+              {attackHud.shieldSec > 0.05 && (
+                <span className="text-cyan-300">SHIELD {attackHud.shieldSec.toFixed(1)}s</span>
+              )}
+              {attackHud.protectedSec > 0.05 && (
+                <span className="text-sky-200">SAFE {attackHud.protectedSec.toFixed(1)}s</span>
+              )}
+              {attackHud.jammedSec > 0.05 && (
+                <span className="text-red-300">JAMMED {attackHud.jammedSec.toFixed(1)}s</span>
+              )}
+              {attackHud.oilSec > 0.05 && (
+                <span className="text-amber-200">SLIP {attackHud.oilSec.toFixed(1)}s</span>
+              )}
+            </div>
+
+            {/* Item & Ability slots (desktop compact bar; mobile also has right-thumb buttons) */}
+            {!touchControlsVisible && (
+              <div className="flex items-center gap-2">
+                <div
+                  className="relative min-w-[118px] rounded border px-2.5 py-1.5 text-center shadow-lg"
+                  style={{
+                    backgroundColor: 'rgba(12, 16, 22, 0.88)',
+                    borderColor: heldItemDef ? heldItemDef.colorHex : 'rgba(63, 63, 70, 0.85)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[9px] font-bold uppercase text-zinc-400">
+                    <span>ITEM</span>
+                    <span className="font-mono-tabular text-zinc-200">[E]</span>
+                  </div>
+                  <div
+                    className="text-xs font-extrabold tracking-wide"
+                    style={{ color: heldItemDef ? heldItemDef.colorHex : '#71717a' }}
+                  >
+                    {heldItemDef ? heldItemDef.shortLabel : 'EMPTY'}
+                  </div>
+                  {attackHud.noLockHint && heldItemDef && (
+                    <div className="text-[9px] text-amber-300 font-semibold">
+                      Hold E: Drop
+                    </div>
+                  )}
+                  {attackHud.discardProgress > 0.02 && (
+                    <div className="mt-0.5 h-1 w-full bg-zinc-800 rounded overflow-hidden">
+                      <div
+                        className="h-full bg-amber-400"
+                        style={{ width: `${Math.min(100, Math.round(attackHud.discardProgress * 100))}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div
+                  className="min-w-[118px] rounded border px-2.5 py-1.5 text-center shadow-lg"
+                  style={{
+                    backgroundColor: 'rgba(12, 16, 22, 0.88)',
+                    borderColor:
+                      attackHud.abilityCooldownSec <= 0.05 && abilityDef
+                        ? abilityDef.colorHex
+                        : 'rgba(63, 63, 70, 0.85)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[9px] font-bold uppercase text-zinc-400">
+                    <span>ABILITY</span>
+                    <span className="font-mono-tabular text-zinc-200">[Q]</span>
+                  </div>
+                  <div
+                    className="text-xs font-extrabold tracking-wide font-mono-tabular"
+                    style={{
+                      color:
+                        attackHud.abilityCooldownSec <= 0.05 && abilityDef
+                          ? abilityDef.colorHex
+                          : '#a1a1aa',
+                    }}
+                  >
+                    {attackHud.abilityCooldownSec > 0.05
+                      ? `${Math.ceil(attackHud.abilityCooldownSec)}s`
+                      : abilityDef?.shortLabel ?? 'READY'}
+                  </div>
+                </div>
+
+                <div
+                  className="rounded border border-zinc-700/80 px-2.5 py-1.5 text-center font-mono-tabular shadow-lg"
+                  style={{ backgroundColor: 'rgba(12, 16, 22, 0.84)' }}
+                >
+                  <div className="text-[9px] font-bold uppercase text-zinc-400">
+                    {isAttackFreeRoam ? 'FREE ROAM' : 'COMBAT'}
+                  </div>
+                  <div className="text-xs font-extrabold text-cyan-300">
+                    {attackHud.hitsLanded}H · {attackHud.blocks}B
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Leave Room Confirmation Modal */}
       {leaveConfirmOpen && (

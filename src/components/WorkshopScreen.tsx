@@ -84,6 +84,7 @@ interface WorkshopScreenProps {
   showFullscreenButton?: boolean;
   fullscreenActive?: boolean;
   onRequestFullscreen?: () => void;
+  hideColorCustomization?: boolean;
 }
 
 const STAT_METRICS: {
@@ -129,6 +130,7 @@ export function WorkshopScreen({
   showFullscreenButton = false,
   fullscreenActive = false,
   onRequestFullscreen,
+  hideColorCustomization = false,
 }: WorkshopScreenProps) {
   const [confirmingPurchase, setConfirmingPurchase] = useState(false);
   const [localBuying, setLocalBuying] = useState(false);
@@ -613,46 +615,48 @@ export function WorkshopScreen({
               })}
             </div>
 
-            {/* Car Paint Color Selector (Live 3D Repaint) */}
-            <div
-              data-testid="workshop-color-picker"
-              className={`flex items-center justify-between gap-2 border-t border-zinc-700/70 ${
-                compactLandscape ? 'mt-1.5 pt-1.5' : 'mt-2.5 pt-2'
-              }`}
-            >
-              <span
-                className={`font-bold uppercase tracking-wider text-zinc-400 ${
-                  compactLandscape ? 'text-[8px]' : 'text-[10px]'
+            {/* Car Paint Color Selector (desktop only when mobile customization is disabled) */}
+            {!hideColorCustomization && (
+              <div
+                data-testid="workshop-color-picker"
+                className={`flex items-center justify-between gap-2 border-t border-zinc-700/70 ${
+                  compactLandscape ? 'mt-1.5 pt-1.5' : 'mt-2.5 pt-2'
                 }`}
               >
-                Paint
-              </span>
-              <div className="flex items-center gap-1.5" role="group" aria-label="Car paint color">
-                {CAR_COLOR_OPTIONS.map((opt) => {
-                  const active = career.selectedColor === opt.id;
-                  const label = opt.id === 'crimson' ? 'Original Paint' : opt.name;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      data-testid={`workshop-color-${opt.id}`}
-                      aria-label={label}
-                      aria-pressed={active}
-                      title={label}
-                      onClick={() => onSelectColor(opt.id)}
-                      className={`rounded-full border-2 transition-transform cursor-pointer ${
-                        compactLandscape ? 'w-3.5 h-3.5' : 'w-5 h-5'
-                      } ${
-                        active
-                          ? 'border-amber-300 scale-115 ring-1 ring-amber-300/60'
-                          : 'border-white/30 hover:border-white/80 hover:scale-105'
-                      }`}
-                      style={{ backgroundColor: opt.swatchCss }}
-                    />
-                  );
-                })}
+                <span
+                  className={`font-bold uppercase tracking-wider text-zinc-400 ${
+                    compactLandscape ? 'text-[8px]' : 'text-[10px]'
+                  }`}
+                >
+                  Paint
+                </span>
+                <div className="flex items-center gap-1.5" role="group" aria-label="Car paint color">
+                  {CAR_COLOR_OPTIONS.map((opt) => {
+                    const active = career.selectedColor === opt.id;
+                    const label = opt.id === 'crimson' ? 'Original Paint' : opt.name;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`workshop-color-${opt.id}`}
+                        aria-label={label}
+                        aria-pressed={active}
+                        title={label}
+                        onClick={() => onSelectColor(opt.id)}
+                        className={`rounded-full border-2 transition-transform cursor-pointer ${
+                          compactLandscape ? 'w-3.5 h-3.5' : 'w-5 h-5'
+                        } ${
+                          active
+                            ? 'border-amber-300 scale-115 ring-1 ring-amber-300/60'
+                            : 'border-white/30 hover:border-white/80 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: opt.swatchCss }}
+                      />
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Inline SELECT / BUY Controls */}
             <div className={compactLandscape ? 'mt-1.5 pt-1.5 border-t border-zinc-700/70' : 'mt-2.5 pt-2 border-t border-zinc-700/70'}>

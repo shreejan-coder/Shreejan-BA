@@ -6,14 +6,26 @@ import { GarageModal } from './components/GarageModal';
 import { GuestMigrationModal } from './components/GuestMigrationModal';
 import { LoadingScreen } from './components/LoadingScreen';
 import { MapMenuModal } from './components/MapMenuModal';
-import { MultiplayerHudOverlay } from './components/MultiplayerHudOverlay';
+import {
+  MultiplayerHudOverlay,
+  type AttackHudDisplayState,
+} from './components/MultiplayerHudOverlay';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { OrientationOverlay } from './components/OrientationOverlay';
 import { PauseModal } from './components/PauseModal';
 import { RaceHud } from './components/RaceHud';
 import { SettingsModal } from './components/SettingsModal';
-import { TouchControlsOverlay } from './components/TouchControlsOverlay';
+import {
+  TouchControlsOverlay,
+  type AttackTouchControlsProps,
+} from './components/TouchControlsOverlay';
 import { WorkshopScreen } from './components/WorkshopScreen';
+import {
+  ATTACK_ABILITY_DEFS,
+  ATTACK_ITEM_DEFS,
+  type AttackAbilityId,
+} from './game/attackConfig';
+import { shouldBypassCarColorCustomization } from './game/carPaint';
 import {
   clearPendingRedirect,
   consumeGoogleRedirectResult,
@@ -34,6 +46,7 @@ import {
   applyStageCompletion,
   createDefaultCareerState,
   EVENTS_META,
+  getMapMeta,
   purchaseGlbCar,
   resetCareerProgress,
   selectOwnedGlbCar,
@@ -317,6 +330,7 @@ export default function App() {
   const [mpBusy, setMpBusy] = useState(false);
   const [mpFinalStandings, setMpFinalStandings] =
     useState<MultiplayerResultsSummary | null>(null);
+  const [attackHud, setAttackHud] = useState<AttackHudDisplayState | null>(null);
 
   // Responsive / Capability Touch Detection & Orientation State
   const appShellRef = useRef<HTMLElement | null>(null);
@@ -642,13 +656,18 @@ export default function App() {
       const localId = net?.getLocalPlayerId() ?? 'local';
       localRaceStateRef.current.finishTimeSec = payload.stageTime;
 
-      const eligible = canAwardMultiplayerResult({
-        finished: true,
-        finishTimeSec: payload.stageTime,
-        raceStatus: 'finished',
-        runId: payload.runId,
-        awardedRunIds: careerRef.current.awardedRunIds,
-      });
+      const isAttackFreeRoam =
+        room?.settings.gameMode === 'attack' &&
+        room.settings.attackFormat === 'free_roam';
+      const eligible =
+        !isAttackFreeRoam &&
+        canAwardMultiplayerResult({
+          finished: true,
+          finishTimeSec: payload.stageTime,
+          raceStatus: 'finished',
+          runId: payload.runId,
+          awardedRunIds: careerRef.current.awardedRunIds,
+        });
 
       let coinsEarned = 0;
       let alreadyAwarded = !eligible;
@@ -842,6 +861,7 @@ export default function App() {
       localRaceStateRef.current.finishTimeSec = null;
       setMpFinalStandings(null);
       setMpStandings([]);
+      setAttackHud(null);
       setMultiplayerOpen(false);
       setGarageOpen(false);
       setMapOpen(false);
@@ -873,10 +893,16 @@ export default function App() {
       engineRef.current?.startOnlineMultiplayerSession({
         runId: payload.room.runId,
         gameMode: payload.room.settings.gameMode,
+        attackFormat: payload.room.settings.attackFormat,
+        isHost: me.isHost,
+        localAbility: me.selectedAbility,
         mapId: payload.room.settings.mapId,
         timeOfDay: payload.room.settings.timeOfDay,
         weather: payload.room.settings.weather,
-        collisionsEnabled: payload.room.settings.collisionsEnabled,
+        collisionsEnabled:
+          payload.room.settings.gameMode === 'attack'
+            ? false
+            : payload.room.settings.collisionsEnabled,
         spawnProtectionUntilMs: payload.spawnProtectionUntilMs,
         localPlayerId: me.playerId,
         localDisplayName: me.displayName,
@@ -953,6 +979,15 @@ export default function App() {
     },
     onMultiplayerHeadlights: (on: boolean) => {
       networkRef.current?.sendHeadlights(on);
+    },
+    onAttackAction: (action: import('./game/attackEngine').AttackActionRequest) => {
+      networkRef.current?.submitAttackAction(action);
+    },
+    onAttackSnapshotPublish: (snap: import('./game/attackEngine').AttackCompactSnapshot) => {
+      networkRef.current?.publishAttackState(snap);
+    },
+    onAttackHudUpdate: (next: AttackHudDisplayState | null) => {
+      setAttackHud(next);
     },
     sampleRemotePlayer: (playerId: string) =>
       networkRef.current?.sampleRemotePlayer(playerId) ?? null,
@@ -1246,6 +1281,7 @@ export default function App() {
             activeMpRunIdRef.current = null;
             activeMpLoadingRunIdRef.current = null;
             setMpStandings([]);
+            setAttackHud(null);
             return;
           }
           if (nextRoom.phase === 'loading') {
@@ -1275,6 +1311,10 @@ export default function App() {
             activeMpRunIdRef.current === nextRoom.runId &&
             (screenRef.current === 'playing' || screenRef.current === 'paused')
           ) {
+            const localId = net?.getLocalPlayerId() ?? null;
+            if (nextRoom.settings.gameMode === 'attack' && localId) {
+              engineRef.current?.setAttackIsHost(nextRoom.hostId === localId);
+            }
             engineRef.current?.syncOnlineRoster(
               nextRoom.players,
               net?.getSpawns() ?? {}
@@ -1285,6 +1325,7 @@ export default function App() {
             setLoadingState((prev) => (prev.waitingForPlayers ? createIdleLoadingState() : prev));
             setMpFinalStandings(null);
             setMpStandings([]);
+            setAttackHud(null);
           }
         },
         onLoadingSessionStart: (loadingRoom) => {
@@ -1293,8 +1334,7 @@ export default function App() {
           activeMpLoadingRunIdRef.current = loadingRoom.runId;
           loadingInFlightRef.current = true;
           const isHost = loadingRoom.hostId === localId;
-          const mapMeta =
-            EVENTS_META.find((e) => e.id === loadingRoom.settings.mapId) ?? EVENTS_META[0];
+          const mapMeta = getMapMeta(loadingRoom.settings.mapId);
           const carSpec =
             GLB_CAR_SPEC_BY_ID[careerRef.current.selectedGlbCar] ?? GLB_CAR_SPECS[0];
           const initialPlayers: LoadingPlayerStatus[] = loadingRoom.players.map((p) => ({
@@ -1312,12 +1352,19 @@ export default function App() {
           setMapOpen(false);
           setSettingsOpen(false);
           setFinishSummary(null);
+          const modeLabel =
+            loadingRoom.settings.gameMode === 'attack'
+              ? loadingRoom.settings.attackFormat === 'free_roam'
+                ? 'Attack · Free Roam'
+                : 'Attack · Race'
+              : loadingRoom.settings.gameMode === 'free_roam'
+                ? 'Free Roam'
+                : 'Online Race';
           setLoadingState((prev) => {
             const next = startLoadingSession(prev, {
               action: isHost ? 'start_multiplayer' : 'join_multiplayer',
               mapName: mapMeta.name,
-              difficultyLabel:
-                loadingRoom.settings.gameMode === 'free_roam' ? 'Free Roam' : 'Online Race',
+              difficultyLabel: modeLabel,
               vehicleName: carSpec.label,
               waitingForPlayers: true,
               multiplayerPlayers: initialPlayers,
@@ -1395,6 +1442,12 @@ export default function App() {
         },
         onRemoteHeadlights: (playerId, on) => {
           engineRef.current?.handleRemoteHeadlights(playerId, on);
+        },
+        onAttackStateUpdate: (snapshot) => {
+          engineRef.current?.ingestAttackSnapshot(snapshot);
+        },
+        onAttackAction: (action) => {
+          engineRef.current?.ingestAttackAction(action);
         },
         onStandingsUpdate: (standings) => {
           setMpStandings(standings);
@@ -1846,6 +1899,12 @@ export default function App() {
         callbacksRef.current.onMultiplayerHorn(active),
       onMultiplayerHeadlights: (on) =>
         callbacksRef.current.onMultiplayerHeadlights(on),
+      onAttackAction: (action) =>
+        callbacksRef.current.onAttackAction(action),
+      onAttackSnapshotPublish: (snap) =>
+        callbacksRef.current.onAttackSnapshotPublish(snap),
+      onAttackHudUpdate: (next) =>
+        callbacksRef.current.onAttackHudUpdate(next),
       sampleRemotePlayer: (playerId) =>
         callbacksRef.current.sampleRemotePlayer(playerId),
       onScreenChange: (sc) => callbacksRef.current.onScreenChange(sc),
@@ -1872,7 +1931,8 @@ export default function App() {
     const candidateEvent: EventId | undefined =
       eventParam === 'ridge_road' ||
       eventParam === 'after_the_rain' ||
-      eventParam === 'wind_valley'
+      eventParam === 'wind_valley' ||
+      eventParam === 'katunje_ridge'
         ? eventParam
         : undefined;
     const validUnlockedEvent =
@@ -2237,6 +2297,7 @@ export default function App() {
       setMpRoom(null);
       setMpStandings([]);
       setMpFinalStandings(null);
+      setAttackHud(null);
     } finally {
       setMpBusy(false);
     }
@@ -2270,6 +2331,19 @@ export default function App() {
     []
   );
 
+  const handleUpdateSelectedAbility = useCallback(
+    async (abilityId: AttackAbilityId) => {
+      const net = networkRef.current;
+      if (!net || !mpRoomRef.current) return;
+      setMpError(null);
+      const res = await net.updateSelectedAbility(abilityId);
+      if (!res.ok) {
+        setMpError(res.error ?? 'Unable to update Attack ability.');
+      }
+    },
+    []
+  );
+
   const handleUpdateCustomization = useCallback(
     async (patch: Partial<VehicleCustomization>) => {
       if (patch.carId && careerRef.current.ownedCars.includes(patch.carId)) {
@@ -2277,7 +2351,14 @@ export default function App() {
         engineRef.current?.setPreviewGlbCar(null);
         updateAndSaveCareer((prev) => selectOwnedGlbCar(prev, patch.carId!));
       }
-      if (patch.colorId && patch.colorId !== careerRef.current.selectedColor) {
+      const bypassColorOnMobile = shouldBypassCarColorCustomization(
+        isMobileTouchDevice(deviceCapabilities)
+      );
+      if (
+        !bypassColorOnMobile &&
+        patch.colorId &&
+        patch.colorId !== careerRef.current.selectedColor
+      ) {
         updateAndSaveCareer((prev) => ({
           ...prev,
           selectedColor: patch.colorId!,
@@ -2338,6 +2419,7 @@ export default function App() {
       activeMpRunIdRef.current = null;
       setMpFinalStandings(null);
       setMpStandings([]);
+      setAttackHud(null);
       const res = await net.resetToLobby();
       if (!res.ok) {
         setMpError(res.error ?? 'Unable to return to lobby.');
@@ -2416,8 +2498,7 @@ export default function App() {
         eventId: params.eventId,
         freeRoam: params.freeRoam,
       };
-      const mapMeta =
-        EVENTS_META.find((e) => e.id === params.eventId) ?? EVENTS_META[0];
+      const mapMeta = getMapMeta(params.eventId);
       const carSpec =
         GLB_CAR_SPEC_BY_ID[careerRef.current.selectedGlbCar] ?? GLB_CAR_SPECS[0];
       const diff = careerRef.current.botDifficulty;
@@ -2597,6 +2678,9 @@ export default function App() {
 
   const handleSelectCarColor = useCallback(
     (selectedColor: CarColorId) => {
+      if (shouldBypassCarColorCustomization(isMobileTouchDevice(deviceCapabilities))) {
+        return;
+      }
       updateAndSaveCareer((prev) =>
         prev.selectedColor === selectedColor ? prev : { ...prev, selectedColor }
       );
@@ -2604,7 +2688,7 @@ export default function App() {
         void networkRef.current.updateCustomization({ colorId: selectedColor });
       }
     },
-    [updateAndSaveCareer]
+    [deviceCapabilities, updateAndSaveCareer]
   );
 
   const handleBuyGlbCar = useCallback(
@@ -2769,6 +2853,7 @@ export default function App() {
       setMpRoom(null);
       setMpStandings([]);
       setMpFinalStandings(null);
+      setAttackHud(null);
       void networkRef.current?.leaveRoom();
     }
 
@@ -3118,6 +3203,7 @@ export default function App() {
   const carLoadErrors = glbCarStatuses.filter((s) => s.status === 'error');
   const multiplayerActive = Boolean(activeMpRunIdRef.current);
   const mobileTouchDevice = isMobileTouchDevice(deviceCapabilities);
+  const hideColorCustomization = shouldBypassCarColorCustomization(mobileTouchDevice);
   const compactWorkshopLandscape = shouldUseCompactWorkshopLandscape(viewportSize);
   const showFullscreenControl = mobileTouchDevice && !standaloneMode;
   const handleChangeGraphicsSettings = useCallback((next: GraphicsSettings) => {
@@ -3221,6 +3307,7 @@ export default function App() {
           onStartFreeRoam={handleStartFreeRoam}
           onToggleMute={handleToggleMute}
           onDismissCarErrors={() => setCarErrorDismissed(true)}
+          hideColorCustomization={hideColorCustomization}
         />
       )}
 
@@ -3238,6 +3325,7 @@ export default function App() {
             setGarageFocusCarId(null);
             setFocusedCarId(careerRef.current.selectedGlbCar);
           }}
+          hideColorCustomization={hideColorCustomization}
         />
       )}
 
@@ -3306,12 +3394,14 @@ export default function App() {
           onLeaveRoom={handleLeaveRoom}
           onToggleReady={handleToggleReady}
           onUpdateSettings={handleUpdateRoomSettings}
+          onUpdateSelectedAbility={handleUpdateSelectedAbility}
           onUpdateCustomization={handleUpdateCustomization}
           onKickPlayer={handleKickPlayer}
           onStartSession={handleStartSession}
           onResetToLobby={handleResetToLobby}
           onClearError={() => setMpError(null)}
           onClose={() => setMultiplayerOpen(false)}
+          hideColorCustomization={hideColorCustomization}
         />
       )}
 
@@ -3362,6 +3452,7 @@ export default function App() {
               headlightsOn={Boolean(hud.headlightsOn)}
               standings={mpStandings}
               touchControlsVisible={touchHudActive}
+              attackHud={mpRoom.settings.gameMode === 'attack' ? attackHud : null}
               onToggleHeadlights={() => {
                 engineRef.current?.toggleHeadlights();
               }}
@@ -3381,6 +3472,31 @@ export default function App() {
             config={mobileControlsConfig}
             nitroPct={hud.nitro}
             nitroActive={hud.nitroActive}
+            attackControls={
+              screen === 'playing' &&
+              multiplayerActive &&
+              mpRoom?.settings.gameMode === 'attack' &&
+              attackHud
+                ? ({
+                    enabled: true,
+                    heldItemLabel: attackHud.heldItem
+                      ? ATTACK_ITEM_DEFS[attackHud.heldItem].shortLabel
+                      : null,
+                    heldItemColor: attackHud.heldItem
+                      ? ATTACK_ITEM_DEFS[attackHud.heldItem].colorHex
+                      : undefined,
+                    abilityLabel:
+                      ATTACK_ABILITY_DEFS[attackHud.selectedAbility].shortLabel,
+                    abilityColor:
+                      ATTACK_ABILITY_DEFS[attackHud.selectedAbility].colorHex,
+                    abilityCooldownSec: attackHud.abilityCooldownSec,
+                    discardProgress: attackHud.discardProgress,
+                    onItemDown: () => engineRef.current?.triggerAttackItemDown(),
+                    onItemUp: () => engineRef.current?.triggerAttackItemUp(),
+                    onAbilityTap: () => engineRef.current?.triggerAttackAbility(),
+                  } satisfies AttackTouchControlsProps)
+                : null
+            }
             onChangeInputs={handleTouchInputsChange}
             onPause={() => engineRef.current?.pause()}
             onCycleCamera={() => engineRef.current?.cycleCameraMode()}
@@ -3461,8 +3577,7 @@ export default function App() {
         <PauseModal
           eventName={
             multiplayerActive && mpRoom
-              ? EVENTS_META.find((e) => e.id === mpRoom.settings.mapId)?.name ??
-                activeMeta.name
+              ? getMapMeta(mpRoom.settings.mapId).name
               : activeMeta.name
           }
           freeRoam={hud.freeRoam}

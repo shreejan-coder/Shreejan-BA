@@ -199,6 +199,30 @@ export const EVENTS_META: EventMeta[] = [
   },
 ];
 
+export const KATUNJE_MAP_META: EventMeta = {
+  id: 'katunje_ridge',
+  order: 4,
+  name: 'Katunje Ridge Circuit',
+  region: 'Katunje Bazaar · Temple Terraces · Waterfall Bridge',
+  surfaceSummary: 'Bazaar Asphalt · Red-Earth Gravel · Steel Bridge',
+  lengthLabel: '1.6 km Loop',
+  targetTimeSec: 44,
+  mechanicNote:
+    'A fast closed-loop circuit starting through Katunje bazaar, climbing past the hilltop temple onto red-earth gravel, crossing the steel waterfall bridge, and sweeping through pine and cherry blossom S-bends back to the bazaar.',
+  signatureCornerNote: 'Pine forest S-bends exiting the steel waterfall bridge.',
+};
+
+export const MULTIPLAYER_MAPS_META: EventMeta[] = [
+  ...EVENTS_META,
+  KATUNJE_MAP_META,
+];
+
+export function getMapMeta(id: EventId): EventMeta {
+  return (
+    MULTIPLAYER_MAPS_META.find((e) => e.id === id) ?? EVENTS_META[0]
+  );
+}
+
 export const UPGRADE_OPTIONS: {
   id: UpgradeId;
   name: string;
@@ -470,15 +494,17 @@ export function saveCareerState(
 }
 
 export function getNextEventId(eventId: EventId): EventId | null {
-  const idx = PROGRESSION_CONFIG.locationOrder.indexOf(eventId);
-  if (idx < 0 || idx + 1 >= PROGRESSION_CONFIG.locationOrder.length) return null;
-  return PROGRESSION_CONFIG.locationOrder[idx + 1];
+  const order: readonly EventId[] = PROGRESSION_CONFIG.locationOrder;
+  const idx = order.indexOf(eventId);
+  if (idx < 0 || idx + 1 >= order.length) return null;
+  return order[idx + 1];
 }
 
 export function getPreviousEventId(eventId: EventId): EventId | null {
-  const idx = PROGRESSION_CONFIG.locationOrder.indexOf(eventId);
+  const order: readonly EventId[] = PROGRESSION_CONFIG.locationOrder;
+  const idx = order.indexOf(eventId);
   if (idx <= 0) return null;
-  return PROGRESSION_CONFIG.locationOrder[idx - 1];
+  return order[idx - 1];
 }
 
 export function getLocationUnlockRequirement(eventId: EventId): string | null {

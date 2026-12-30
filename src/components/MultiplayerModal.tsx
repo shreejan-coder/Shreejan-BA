@@ -19,14 +19,27 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ATTACK_ABILITY_DEFS,
+  ATTACK_ABILITY_IDS,
+  ATTACK_DEFAULT_ABILITY,
+  type AttackAbilityId,
+  type AttackFormatId,
+} from '../game/attackConfig';
+import {
   CAR_COLOR_OPTIONS,
-  EVENTS_META,
   formatRallyTime,
+  getMapMeta,
+  MULTIPLAYER_MAPS_META,
   TIME_OF_DAY_OPTIONS,
 } from '../game/career';
 import { GLB_CAR_SPEC_BY_ID, GLB_CAR_SPECS } from '../game/glbCarCatalog';
 import type { CarColorId, CareerState, EventId, GlbCarId, TimeOfDayId } from '../game/types';
-import { sanitizePlateCode, validateMpRoomCode } from '../multiplayer/protocol';
+import {
+  isDropInMode,
+  isRaceStyleMode,
+  sanitizePlateCode,
+  validateMpRoomCode,
+} from '../multiplayer/protocol';
 import {
   MP_MAX_PLAYERS,
   MP_MIN_PLAYERS,
@@ -42,6 +55,14 @@ import {
   type VehicleCustomization,
   type WeatherModeId,
 } from '../multiplayer/types';
+
+function formatModeLabel(mode: GameModeId, attackFormat?: AttackFormatId): string {
+  if (mode === 'stage_race') return 'Stage Race';
+  if (mode === 'attack') {
+    return attackFormat === 'free_roam' ? 'Attack · Free Roam' : 'Attack · Race';
+  }
+  return 'Free Roam';
+}
 
 export interface MultiplayerModalProps {
   career: CareerState;
@@ -63,6 +84,7 @@ export interface MultiplayerModalProps {
   } | null;
   busyAction: boolean;
   errorMessage: string | null;
+  hideColorCustomization?: boolean;
   onRetryConnection: () => void;
   onSaveNickname: (name: string) => void;
   onRefreshRooms: () => Promise<void>;
@@ -73,6 +95,7 @@ export interface MultiplayerModalProps {
   onToggleReady: (ready: boolean) => Promise<void>;
   onUpdateSettings: (patch: Partial<RoomSettings>) => Promise<void>;
   onUpdateCustomization: (patch: Partial<VehicleCustomization>) => Promise<void>;
+  onUpdateSelectedAbility?: (abilityId: AttackAbilityId) => Promise<void>;
   onKickPlayer: (targetPlayerId: string) => Promise<void>;
   onStartSession: () => Promise<void>;
   onResetToLobby: () => Promise<void>;
@@ -103,6 +126,7 @@ export function MultiplayerModal({
   raceResultsSummary,
   busyAction,
   errorMessage,
+  hideColorCustomization = false,
   onRetryConnection,
   onSaveNickname,
   onRefreshRooms,
@@ -113,6 +137,7 @@ export function MultiplayerModal({
   onToggleReady,
   onUpdateSettings,
   onUpdateCustomization,
+  onUpdateSelectedAbility,
   onKickPlayer,
   onStartSession,
   onResetToLobby,
@@ -126,6 +151,7 @@ export function MultiplayerModal({
 
   const [activeTab, setActiveTab] = useState<HubTab>('browse');
   const [quickMode, setQuickMode] = useState<GameModeId>('free_roam');
+  const [quickAttackFormat, setQuickAttackFormat] = useState<AttackFormatId>('race');
 
   // Create Room Form State
   const [roomName, setRoomName] = useState(
@@ -135,6 +161,8 @@ export function MultiplayerModal({
   const [createPassword, setCreatePassword] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(6);
   const [gameMode, setGameMode] = useState<GameModeId>('free_roam');
+  const [attackFormat, setAttackFormat] = useState<AttackFormatId>('race');
+  const [draftAbility, setDraftAbility] = useState<AttackAbilityId>(ATTACK_DEFAULT_ABILITY);
   const [mapId, setMapId] = useState<EventId>(career.selectedEvent);
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDayId>(career.timeOfDay);
   const [weather, setWeather] = useState<WeatherModeId>('random');
@@ -182,6 +210,9 @@ export function MultiplayerModal({
   const selectedPlateCode =
     mePlayer?.customization.plateCode ?? draftPlateCode;
 
+  const selectedAbility: AttackAbilityId =
+    mePlayer?.selectedAbility ?? draftAbility;
+
   const startEligibility = useMemo(() => {
     if (!room || !localPlayerId) {
       return { canStart: false, reason: 'Join a room first.' };
@@ -192,7 +223,7 @@ export function MultiplayerModal({
     if (room.phase !== 'lobby') {
       return { canStart: false, reason: 'Session already launching.' };
     }
-    if (room.settings.gameMode === 'stage_race') {
+    if (isRaceStyleMode(room.settings)) {
       const unready = room.players.filter(
         (p) => p.connected && !p.isHost && !p.isReady
       );
@@ -231,15 +262,17 @@ export function MultiplayerModal({
       displayName: cleanNick || savedNickname,
       password: createPassword.trim() || undefined,
       customization: currentCustomization(),
+      selectedAbility: draftAbility,
       settings: {
         roomName: roomName.trim() || undefined,
         isPublic,
         maxPlayers,
         gameMode,
+        ...(gameMode === 'attack' ? { attackFormat } : {}),
         mapId,
         timeOfDay,
         weather,
-        collisionsEnabled,
+        collisionsEnabled: gameMode === 'attack' ? false : collisionsEnabled,
         trafficEnabled: false,
       },
     });
@@ -261,6 +294,7 @@ export function MultiplayerModal({
       password: joinPasswordInput.trim() || undefined,
       displayName: cleanNick || savedNickname,
       customization: currentCustomization(),
+      selectedAbility: draftAbility,
     });
   };
 
@@ -277,6 +311,7 @@ export function MultiplayerModal({
       roomCode: summary.roomCode,
       displayName: cleanNick || savedNickname,
       customization: currentCustomization(),
+      selectedAbility: draftAbility,
     });
   };
 
@@ -292,6 +327,7 @@ export function MultiplayerModal({
       password: pw,
       displayName: nicknameInput.trim().slice(0, 18) || savedNickname,
       customization: currentCustomization(),
+      selectedAbility: draftAbility,
     });
   };
 
@@ -459,9 +495,8 @@ export function MultiplayerModal({
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/50 bg-amber-400/10 px-4 py-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  {EVENTS_META.find((e) => e.id === room.settings.mapId)?.name ??
-                    room.settings.mapId}{' '}
-                  · Online Results
+                  {getMapMeta(room.settings.mapId).name} ·{' '}
+                  {formatModeLabel(room.settings.gameMode, room.settings.attackFormat)} Results
                 </div>
                 <div className="font-display text-2xl font-extrabold italic text-white flex items-center gap-2 mt-0.5">
                   <Trophy className="w-6 h-6 text-amber-400" />
@@ -515,6 +550,11 @@ export function MultiplayerModal({
                       </div>
                     </div>
                     <div className="font-mono-tabular font-bold text-right shrink-0">
+                      {room.settings.gameMode === 'attack' && (
+                        <div className="text-[10px] text-cyan-300">
+                          {row.hitsLanded ?? 0}H · {row.blocks ?? 0}B
+                        </div>
+                      )}
                       {row.finished && row.finishTimeSec !== null ? (
                         <span className="text-emerald-300">
                           {formatRallyTime(row.finishTimeSec)}
@@ -577,10 +617,9 @@ export function MultiplayerModal({
                   </span>
                 </div>
                 <div className="text-[11px] text-zinc-400 mt-0.5">
-                  {room.settings.gameMode === 'stage_race' ? 'Stage Race' : 'Free Roam'} ·{' '}
-                  {EVENTS_META.find((e) => e.id === room.settings.mapId)?.name ??
-                    room.settings.mapId}{' '}
-                  · {room.players.filter((p) => p.connected).length}/{room.settings.maxPlayers}{' '}
+                  {formatModeLabel(room.settings.gameMode, room.settings.attackFormat)} ·{' '}
+                  {getMapMeta(room.settings.mapId).name} ·{' '}
+                  {room.players.filter((p) => p.connected).length}/{room.settings.maxPlayers}{' '}
                   Drivers
                 </div>
               </div>
@@ -677,7 +716,7 @@ export function MultiplayerModal({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {room.settings.gameMode === 'stage_race' ? (
+                          {isRaceStyleMode(room.settings) ? (
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
                                 p.isReady
@@ -727,15 +766,20 @@ export function MultiplayerModal({
                         aria-label="Room Mode"
                         disabled={!isHost || busyAction}
                         value={room.settings.gameMode}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextMode = e.target.value as GameModeId;
                           void onUpdateSettings({
-                            gameMode: e.target.value as GameModeId,
-                          })
-                        }
+                            gameMode: nextMode,
+                            ...(nextMode === 'attack'
+                              ? { attackFormat: room.settings.attackFormat ?? 'race' }
+                              : {}),
+                          });
+                        }}
                         className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-white disabled:opacity-70"
                       >
-                        <option value="free_roam">Free Roam</option>
-                        <option value="stage_race">Stage Race</option>
+                        <option value="free_roam">Free Roam (Open Map & Drop-In)</option>
+                        <option value="stage_race">Stage Race (Timed Competition)</option>
+                        <option value="attack">Attack (Weapons & Power-Ups)</option>
                       </select>
                     </label>
 
@@ -752,13 +796,35 @@ export function MultiplayerModal({
                         }
                         className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-xs text-white disabled:opacity-70"
                       >
-                        {EVENTS_META.map((ev) => (
+                        {MULTIPLAYER_MAPS_META.map((ev) => (
                           <option key={ev.id} value={ev.id}>
                             {ev.name}
                           </option>
                         ))}
                       </select>
                     </label>
+
+                    {room.settings.gameMode === 'attack' && (
+                      <label className="block col-span-2">
+                        <span className="text-[10px] uppercase text-cyan-300 font-bold">
+                          Format
+                        </span>
+                        <select
+                          aria-label="Attack Format"
+                          disabled={!isHost || busyAction}
+                          value={room.settings.attackFormat ?? 'race'}
+                          onChange={(e) =>
+                            void onUpdateSettings({
+                              attackFormat: e.target.value as AttackFormatId,
+                            })
+                          }
+                          className="mt-0.5 w-full rounded border border-cyan-500/60 bg-zinc-950 px-2 py-1.5 text-xs text-white disabled:opacity-70"
+                        >
+                          <option value="race">Race (1 Lap with Items)</option>
+                          <option value="free_roam">Free Roam (Drop-In Battle)</option>
+                        </select>
+                      </label>
+                    )}
 
                     <label className="block">
                       <span className="text-[10px] uppercase text-zinc-400">Time</span>
@@ -805,22 +871,28 @@ export function MultiplayerModal({
 
                   <div className="flex items-center justify-between gap-2 pt-1 text-xs">
                     <span className="text-zinc-300">Car Collisions</span>
-                    <button
-                      type="button"
-                      disabled={!isHost || busyAction}
-                      onClick={() =>
-                        void onUpdateSettings({
-                          collisionsEnabled: !room.settings.collisionsEnabled,
-                        })
-                      }
-                      className={`rounded border px-2.5 py-1 text-[11px] font-bold cursor-pointer disabled:opacity-65 ${
-                        room.settings.collisionsEnabled
-                          ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                          : 'border-zinc-700 bg-zinc-950 text-zinc-300'
-                      }`}
-                    >
-                      {room.settings.collisionsEnabled ? 'Enabled' : 'Ghost Cars'}
-                    </button>
+                    {room.settings.gameMode === 'attack' ? (
+                      <span className="rounded border border-cyan-500/50 bg-cyan-950/40 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                        Ghost Cars (Weapons Active)
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!isHost || busyAction}
+                        onClick={() =>
+                          void onUpdateSettings({
+                            collisionsEnabled: !room.settings.collisionsEnabled,
+                          })
+                        }
+                        className={`rounded border px-2.5 py-1 text-[11px] font-bold cursor-pointer disabled:opacity-65 ${
+                          room.settings.collisionsEnabled
+                            ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                            : 'border-zinc-700 bg-zinc-950 text-zinc-300'
+                        }`}
+                      >
+                        {room.settings.collisionsEnabled ? 'Enabled' : 'Ghost Cars'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -847,26 +919,63 @@ export function MultiplayerModal({
                     })}
                   </select>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {CAR_COLOR_OPTIONS.map((c) => {
-                      const active = selectedColorId === c.id;
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => void handleColorSelect(c.id)}
-                          aria-label={`Paint ${c.name}`}
-                          title={c.name}
-                          className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
-                            active
-                              ? 'border-amber-300 scale-110'
-                              : 'border-zinc-600 hover:border-white/70'
-                          }`}
-                          style={{ backgroundColor: c.swatchCss }}
-                        />
-                      );
-                    })}
-                  </div>
+                  {!hideColorCustomization && (
+                    <div className="flex flex-wrap items-center gap-1.5" data-testid="mp-color-picker">
+                      {CAR_COLOR_OPTIONS.map((c) => {
+                        const active = selectedColorId === c.id;
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => void handleColorSelect(c.id)}
+                            aria-label={`Paint ${c.name}`}
+                            title={c.name}
+                            className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                              active
+                                ? 'border-amber-300 scale-110'
+                                : 'border-zinc-600 hover:border-white/70'
+                            }`}
+                            style={{ backgroundColor: c.swatchCss }}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {room.settings.gameMode === 'attack' && (
+                    <label className="block pt-0.5">
+                      <span className="text-[10px] uppercase font-bold text-cyan-300">
+                        Car Ability (Free · Locked in Race)
+                      </span>
+                      <select
+                        aria-label="Select Attack Ability"
+                        data-testid="mp-select-ability"
+                        value={selectedAbility}
+                        disabled={
+                          busyAction ||
+                          (isRaceStyleMode(room.settings) && room.phase !== 'lobby')
+                        }
+                        onChange={(e) => {
+                          const nextAb = e.target.value as AttackAbilityId;
+                          setDraftAbility(nextAb);
+                          void onUpdateSelectedAbility?.(nextAb);
+                        }}
+                        className="mt-0.5 w-full rounded border border-cyan-500/60 bg-zinc-950 px-2.5 py-1.5 text-xs text-white disabled:opacity-65"
+                      >
+                        {ATTACK_ABILITY_IDS.map((abId) => {
+                          const def = ATTACK_ABILITY_DEFS[abId];
+                          return (
+                            <option key={abId} value={abId}>
+                              {def.label} — {def.cooldownSec}s CD
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <div className="mt-0.5 text-[10px] text-zinc-400">
+                        {ATTACK_ABILITY_DEFS[selectedAbility].description}
+                      </div>
+                    </label>
+                  )}
 
                   <div className="flex items-center gap-1.5">
                     <input
@@ -904,7 +1013,7 @@ export function MultiplayerModal({
               </button>
 
               <div className="flex flex-wrap items-center gap-2">
-                {!isHost && room.settings.gameMode === 'stage_race' && mePlayer && (
+                {!isHost && isRaceStyleMode(room.settings) && mePlayer && (
                   <button
                     type="button"
                     data-testid="mp-btn-toggle-ready"
@@ -930,15 +1039,19 @@ export function MultiplayerModal({
                   >
                     <Play className="w-4 h-4 fill-current" />
                     <span>
-                      {room.settings.gameMode === 'free_roam'
-                        ? 'Launch Free Roam'
-                        : 'Start Race'}
+                      {isDropInMode(room.settings)
+                        ? room.settings.gameMode === 'attack'
+                          ? 'Launch Attack'
+                          : 'Launch Free Roam'
+                        : room.settings.gameMode === 'attack'
+                          ? 'Start Attack Race'
+                          : 'Start Race'}
                     </span>
                   </button>
                 ) : (
                   <div className="text-xs text-zinc-400 px-2">
-                    {room.settings.gameMode === 'free_roam'
-                      ? 'Waiting for host to launch Free Roam...'
+                    {isDropInMode(room.settings)
+                      ? 'Waiting for host to launch...'
                       : startEligibility.reason}
                   </div>
                 )}
@@ -1002,16 +1115,28 @@ export function MultiplayerModal({
                 </p>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
                 <select
                   aria-label="Quick Play Mode"
                   value={quickMode}
                   onChange={(e) => setQuickMode(e.target.value as GameModeId)}
                   className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-white"
                 >
-                  <option value="free_roam">Free Roam</option>
-                  <option value="stage_race">Stage Race</option>
+                  <option value="free_roam">Free Roam (Open Map & Drop-In)</option>
+                  <option value="stage_race">Stage Race (Timed Competition)</option>
+                  <option value="attack">Attack (Weapons & Power-Ups)</option>
                 </select>
+                {quickMode === 'attack' && (
+                  <select
+                    aria-label="Quick Play Attack Format"
+                    value={quickAttackFormat}
+                    onChange={(e) => setQuickAttackFormat(e.target.value as AttackFormatId)}
+                    className="rounded border border-cyan-500/60 bg-zinc-950 px-2 py-1 text-xs text-white"
+                  >
+                    <option value="race">Race</option>
+                    <option value="free_roam">Free Roam</option>
+                  </select>
+                )}
                 <button
                   type="button"
                   data-testid="mp-btn-quick-play"
@@ -1021,9 +1146,11 @@ export function MultiplayerModal({
                     if (clean.length >= 2) onSaveNickname(clean);
                     void onQuickPlay({
                       gameMode: quickMode,
-                      mapId: career.selectedEvent,
+                      ...(quickMode === 'attack' ? { attackFormat: quickAttackFormat } : {}),
+                      mapId: quickMode === 'attack' ? 'katunje_ridge' : career.selectedEvent,
                       displayName: clean || savedNickname,
                       customization: currentCustomization(),
+                      selectedAbility: draftAbility,
                     });
                   }}
                   className="min-h-[34px] inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-400 hover:bg-amber-300 px-3 py-1 font-display text-xs sm:text-sm font-extrabold italic tracking-wide text-zinc-950 cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -1098,8 +1225,7 @@ export function MultiplayerModal({
                 ) : (
                   <div className="space-y-2 max-h-60 overflow-y-auto pr-0.5">
                     {publicRooms.map((r) => {
-                      const mapName =
-                        EVENTS_META.find((e) => e.id === r.mapId)?.name ?? r.mapId;
+                      const mapName = getMapMeta(r.mapId).name;
                       return (
                         <div
                           key={r.roomCode}
@@ -1112,13 +1238,18 @@ export function MultiplayerModal({
                                 <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                               )}
                               <span className="truncate">{r.roomName}</span>
+                              {r.gameMode === 'attack' && (
+                                <span className="rounded border border-cyan-400/60 bg-cyan-950/60 px-1.5 py-0.5 text-[9px] font-bold uppercase text-cyan-200">
+                                  Attack
+                                </span>
+                              )}
                               <span className="font-mono-tabular text-[10px] text-amber-300">
                                 #{r.roomCode}
                               </span>
                             </div>
                             <div className="text-[11px] text-zinc-400 mt-0.5">
                               Host: {r.hostName} ·{' '}
-                              {r.gameMode === 'stage_race' ? 'Stage Race' : 'Free Roam'} ·{' '}
+                              {formatModeLabel(r.gameMode, r.attackFormat)} ·{' '}
                               {mapName}
                             </div>
                           </div>
@@ -1222,11 +1353,18 @@ export function MultiplayerModal({
                     <select
                       aria-label="Create Room Mode"
                       value={gameMode}
-                      onChange={(e) => setGameMode(e.target.value as GameModeId)}
+                      onChange={(e) => {
+                        const next = e.target.value as GameModeId;
+                        setGameMode(next);
+                        if (next === 'attack') {
+                          setCollisionsEnabled(false);
+                        }
+                      }}
                       className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
                     >
                       <option value="free_roam">Free Roam (Open Map & Drop-In)</option>
                       <option value="stage_race">Stage Race (Timed Competition)</option>
+                      <option value="attack">Attack (Weapons & Power-Ups)</option>
                     </select>
                   </label>
 
@@ -1240,13 +1378,30 @@ export function MultiplayerModal({
                       onChange={(e) => setMapId(e.target.value as EventId)}
                       className="mt-0.5 w-full rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
                     >
-                      {EVENTS_META.map((ev) => (
+                      {MULTIPLAYER_MAPS_META.map((ev) => (
                         <option key={ev.id} value={ev.id}>
                           {ev.name} ({ev.lengthLabel})
                         </option>
                       ))}
                     </select>
                   </label>
+
+                  {gameMode === 'attack' && (
+                    <label className="block sm:col-span-2">
+                      <span className="text-[10px] uppercase font-bold text-cyan-300">
+                        Format
+                      </span>
+                      <select
+                        aria-label="Create Room Attack Format"
+                        value={attackFormat}
+                        onChange={(e) => setAttackFormat(e.target.value as AttackFormatId)}
+                        className="mt-0.5 w-full rounded border border-cyan-500/60 bg-zinc-950 px-2.5 py-1.5 text-xs text-white"
+                      >
+                        <option value="race">Race (1 Lap with Items)</option>
+                        <option value="free_roam">Free Roam (Drop-In Battle · No Coins)</option>
+                      </select>
+                    </label>
+                  )}
 
                   <label className="block">
                     <span className="text-[10px] uppercase font-bold text-zinc-400">
@@ -1322,17 +1477,23 @@ export function MultiplayerModal({
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-zinc-300">Car Collisions</span>
-                      <button
-                        type="button"
-                        onClick={() => setCollisionsEnabled((v) => !v)}
-                        className={`rounded border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
-                          collisionsEnabled
-                            ? 'border-amber-400 bg-amber-400/20 text-amber-200'
-                            : 'border-zinc-700 bg-zinc-950 text-zinc-300'
-                        }`}
-                      >
-                        {collisionsEnabled ? 'Enabled' : 'Ghost Cars'}
-                      </button>
+                      {gameMode === 'attack' ? (
+                        <span className="rounded border border-cyan-500/50 bg-cyan-950/40 px-2 py-0.5 text-[10px] font-bold text-cyan-200">
+                          Ghost Cars (Weapons Active)
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setCollisionsEnabled((v) => !v)}
+                          className={`rounded border px-2.5 py-1 text-[11px] font-bold cursor-pointer ${
+                            collisionsEnabled
+                              ? 'border-amber-400 bg-amber-400/20 text-amber-200'
+                              : 'border-zinc-700 bg-zinc-950 text-zinc-300'
+                          }`}
+                        >
+                          {collisionsEnabled ? 'Enabled' : 'Ghost Cars'}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

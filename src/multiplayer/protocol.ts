@@ -1,3 +1,11 @@
+import {
+  ATTACK_DEFAULT_ABILITY,
+  ATTACK_RULES_VERSION,
+  isValidAttackAbilityId,
+  isValidAttackFormat,
+  type AttackAbilityId,
+  type AttackFormatId,
+} from '../game/attackConfig';
 import { isValidGlbCarId } from '../game/glbCarCatalog';
 import type { PlayerRaceStatus } from '../game/multiplayerTypes';
 import type {
@@ -25,11 +33,17 @@ import {
 export const MP_ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const MP_ROOM_CODE_LENGTH = 6;
 
-const VALID_EVENTS = new Set<EventId>(['ridge_road', 'after_the_rain', 'wind_valley']);
+const VALID_EVENTS = new Set<EventId>([
+  'ridge_road',
+  'after_the_rain',
+  'wind_valley',
+  'katunje_ridge',
+]);
 const VALID_SEGMENTS = new Set<SegmentId>([
   'ridge_road',
   'after_the_rain',
   'wind_valley',
+  'katunje_ridge',
   'connector_south',
   'connector_north',
 ]);
@@ -49,7 +63,7 @@ const VALID_TIMES = new Set<TimeOfDayId>([
   'night',
 ]);
 const VALID_WEATHERS = new Set<WeatherModeId>(['clear', 'mist', 'rain', 'snow', 'random']);
-const VALID_MODES = new Set<GameModeId>(['free_roam', 'stage_race']);
+const VALID_MODES = new Set<GameModeId>(['free_roam', 'stage_race', 'attack']);
 const VALID_RACE_STATUS = new Set<PlayerRaceStatus>([
   'grid',
   'racing',
@@ -57,6 +71,44 @@ const VALID_RACE_STATUS = new Set<PlayerRaceStatus>([
   'retired',
   'disconnected',
 ]);
+
+export function sanitizeAttackFormat(
+  raw: unknown,
+  fallback: AttackFormatId = 'race'
+): AttackFormatId {
+  return isValidAttackFormat(raw) ? raw : fallback;
+}
+
+export function sanitizeAttackAbility(
+  raw: unknown,
+  fallback: AttackAbilityId = ATTACK_DEFAULT_ABILITY
+): AttackAbilityId {
+  return isValidAttackAbilityId(raw) ? raw : fallback;
+}
+
+export function isAttackFreeRoam(
+  settings: Pick<RoomSettings, 'gameMode' | 'attackFormat'> | null | undefined
+): boolean {
+  return settings?.gameMode === 'attack' && settings?.attackFormat === 'free_roam';
+}
+
+export function isAttackRace(
+  settings: Pick<RoomSettings, 'gameMode' | 'attackFormat'> | null | undefined
+): boolean {
+  return settings?.gameMode === 'attack' && settings?.attackFormat !== 'free_roam';
+}
+
+export function isDropInMode(
+  settings: Pick<RoomSettings, 'gameMode' | 'attackFormat'> | null | undefined
+): boolean {
+  return settings?.gameMode === 'free_roam' || isAttackFreeRoam(settings);
+}
+
+export function isRaceStyleMode(
+  settings: Pick<RoomSettings, 'gameMode' | 'attackFormat'> | null | undefined
+): boolean {
+  return settings?.gameMode === 'stage_race' || isAttackRace(settings);
+}
 
 export function generateMpRoomCode(rng: () => number = Math.random): string {
   let code = '';
@@ -170,6 +222,21 @@ export function sanitizeRoomSettings(
     trafficEnabled: false,
   };
 
+  const nextGameMode: GameModeId =
+    raw?.gameMode && VALID_MODES.has(raw.gameMode)
+      ? raw.gameMode
+      : defaults.gameMode;
+  const nextAttackFormat: AttackFormatId | undefined =
+    nextGameMode === 'attack'
+      ? sanitizeAttackFormat(raw?.attackFormat, defaults.attackFormat ?? 'race')
+      : undefined;
+  const nextAttackRulesVersion: number | undefined =
+    nextGameMode === 'attack'
+      ? typeof raw?.attackRulesVersion === 'number' && Number.isFinite(raw.attackRulesVersion)
+        ? Math.max(1, Math.floor(raw.attackRulesVersion))
+        : defaults.attackRulesVersion ?? ATTACK_RULES_VERSION
+      : undefined;
+
   return {
     roomName:
       raw?.roomName !== undefined
@@ -181,10 +248,11 @@ export function sanitizeRoomSettings(
       raw?.maxPlayers !== undefined
         ? clampMaxPlayers(raw.maxPlayers)
         : defaults.maxPlayers,
-    gameMode:
-      raw?.gameMode && VALID_MODES.has(raw.gameMode)
-        ? raw.gameMode
-        : defaults.gameMode,
+    gameMode: nextGameMode,
+    ...(nextAttackFormat !== undefined ? { attackFormat: nextAttackFormat } : {}),
+    ...(nextAttackRulesVersion !== undefined
+      ? { attackRulesVersion: nextAttackRulesVersion }
+      : {}),
     mapId:
       raw?.mapId && VALID_EVENTS.has(raw.mapId) ? raw.mapId : defaults.mapId,
     timeOfDay:
@@ -195,10 +263,13 @@ export function sanitizeRoomSettings(
       raw?.weather && VALID_WEATHERS.has(raw.weather)
         ? raw.weather
         : defaults.weather,
+    // Attack always uses ghost cars (weapon hits remain active)
     collisionsEnabled:
-      typeof raw?.collisionsEnabled === 'boolean'
-        ? raw.collisionsEnabled
-        : defaults.collisionsEnabled,
+      nextGameMode === 'attack'
+        ? false
+        : typeof raw?.collisionsEnabled === 'boolean'
+          ? raw.collisionsEnabled
+          : defaults.collisionsEnabled,
     // AI traffic is intentionally disabled in multiplayer for clean player sync
     trafficEnabled: false,
   };

@@ -1,3 +1,8 @@
+import type { AttackAbilityId } from '../game/attackConfig';
+import type {
+  AttackActionRequest,
+  AttackCompactSnapshot,
+} from '../game/attackEngine';
 import {
   NetworkInterpolationBuffer,
   type InterpolatedVehicleSample,
@@ -37,6 +42,8 @@ export interface NetworkManagerCallbacks {
   onRemoteHeadlights?: (playerId: string, on: boolean) => void;
   onStandingsUpdate?: (standings: RaceStandingsItem[]) => void;
   onRaceFinished?: (standings: RaceStandingsItem[]) => void;
+  onAttackStateUpdate?: (snapshot: AttackCompactSnapshot) => void;
+  onAttackAction?: (action: AttackActionRequest) => void;
 }
 
 export class NetworkManager {
@@ -88,6 +95,12 @@ export class NetworkManager {
       },
       onRaceFinished: (standings) => {
         this.callbacks.onRaceFinished?.(standings);
+      },
+      onAttackStateUpdate: (snapshot) => {
+        this.callbacks.onAttackStateUpdate?.(snapshot);
+      },
+      onAttackAction: (action) => {
+        this.callbacks.onAttackAction?.(action);
       },
     });
   }
@@ -216,6 +229,24 @@ export class NetworkManager {
     checkpointIndex: number
   ): Promise<AckResult<{ standings: RaceStandingsItem[] }>> {
     return this.rtdbTransport.submitRaceFinish(finishTimeSec, currentS, checkpointIndex);
+  }
+
+  public async updateSelectedAbility(
+    abilityId: AttackAbilityId
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    return this.rtdbTransport.updateSelectedAbility(abilityId);
+  }
+
+  public submitAttackAction(action: AttackActionRequest): void {
+    this.rtdbTransport.submitAttackAction(action);
+  }
+
+  public publishAttackState(snapshot: AttackCompactSnapshot): void {
+    this.rtdbTransport.publishAttackState(snapshot);
+  }
+
+  public getLatestAttackSnapshot(): AttackCompactSnapshot | null {
+    return this.rtdbTransport.getLatestAttackSnapshot();
   }
 
   public dispose(): void {
