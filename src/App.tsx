@@ -2334,9 +2334,13 @@ export default function App() {
   const handleUpdateSelectedAbility = useCallback(
     async (abilityId: AttackAbilityId) => {
       const net = networkRef.current;
-      if (!net || !mpRoomRef.current) return;
+      const currentRoom = mpRoomRef.current;
+      if (!net || !currentRoom) return;
       setMpError(null);
-      const res = await net.updateSelectedAbility(abilityId);
+      const res =
+        currentRoom.settings.gameMode === 'attack'
+          ? await net.updateAttackCarId(ATTACK_ABILITY_DEFS[abilityId].attackCarId)
+          : await net.updateSelectedAbility(abilityId);
       if (!res.ok) {
         setMpError(res.error ?? 'Unable to update Attack ability.');
       }

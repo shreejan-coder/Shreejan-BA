@@ -176,6 +176,8 @@ let initErrorReason: string | null = null;
 let firestoreOffline = false;
 let connectionTested = false;
 let authPersistencePromise: Promise<void> | null = null;
+let authReadyPromise: Promise<User | null> | null = null;
+let authReadySettled = false;
 
 function ensureInitialized(): void {
   if (initialized) return;
@@ -233,6 +235,52 @@ export async function ensureAuthPersistence(): Promise<void> {
   if (authPersistencePromise) {
     await authPersistencePromise;
   }
+}
+
+/**
+ * Waits for Firebase Auth persistence setup AND the initial onAuthStateChanged
+ * restoration emission so RTDB listeners and anonymous fallback never race ahead
+ * of a saved Google or Email session.
+ */
+export async function waitForAuthReady(timeoutMs = 5000): Promise<User | null> {
+  const auth = getFirebaseAuth();
+  if (!auth) return null;
+  await ensureAuthPersistence();
+  if (authReadySettled || auth.currentUser) return auth.currentUser;
+  if (!authReadyPromise) {
+    authReadyPromise = new Promise<User | null>((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        authReadySettled = true;
+        unsub?.();
+        resolve(auth.currentUser ?? null);
+      }, timeoutMs);
+      unsub = onAuthStateChanged(
+        auth,
+        (user) => {
+          if (settled) return;
+          settled = true;
+          authReadySettled = true;
+          clearTimeout(timer);
+          unsub?.();
+          resolve(user);
+        },
+        () => {
+          if (settled) return;
+          settled = true;
+          authReadySettled = true;
+          clearTimeout(timer);
+          unsub?.();
+          resolve(auth.currentUser ?? null);
+        }
+      );
+    });
+  }
+  await authReadyPromise;
+  return auth.currentUser;
 }
 
 export function getFirebaseAuthDomain(): string | null {
@@ -350,7 +398,10 @@ export async function signInAnonymouslyIfNeeded(): Promise<User> {
       'Firebase Authentication is not configured yet. Please configure Firebase settings first.'
     );
   }
-  await ensureAuthPersistence();
+  const restored = await waitForAuthReady();
+  if (restored) {
+    return restored;
+  }
   if (auth.currentUser) {
     return auth.currentUser;
   }
@@ -892,8 +943,11 @@ export async function signInAsGuestAccount(): Promise<User> {
   if (!auth) {
     throw new Error('Firebase Authentication is not configured yet.');
   }
-  await ensureAuthPersistence();
-  if (auth.currentUser?.isAnonymous) {
+  const restored = await waitForAuthReady();
+  if (restored) {
+    return restored;
+  }
+  if (auth.currentUser) {
     return auth.currentUser;
   }
   const cred = await signInAnonymously(auth);

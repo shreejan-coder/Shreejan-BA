@@ -21,10 +21,14 @@ import {
   getFirebaseRtdb,
   normalizeAuthError,
   signInAnonymouslyIfNeeded,
+  waitForAuthReady,
 } from '../firebase/client';
 import {
   ATTACK_RULES_VERSION,
+  getSignatureAbilityForAttackCar,
+  isAttackCarAbilityPairValid,
   type AttackAbilityId,
+  type AttackCarId,
   type AttackFormatId,
 } from '../game/attackConfig';
 import type {
@@ -49,7 +53,9 @@ import {
   isDropInMode,
   isRaceStyleMode,
   normalizeMpRoomCode,
+  resolveAttackLoadout,
   sanitizeAttackAbility,
+  sanitizeAttackCarId,
   sanitizeAttackFormat,
   sanitizeCustomization,
   sanitizeDisplayName,
@@ -121,6 +127,7 @@ interface RtdbRoomPlayerRecord {
   colorId?: CarColorId;
   plateCode?: string;
   selectedAbility?: AttackAbilityId;
+  attackCarId?: AttackCarId;
   slotIndex: number;
   ready: boolean;
   connected: boolean;
@@ -311,6 +318,35 @@ export function normalizeRtdbError(err: unknown): string {
   return msg || 'Firebase Realtime Database multiplayer error.';
 }
 
+function isDevDiagnosticsEnabled(): boolean {
+  try {
+    return Boolean(
+      (import.meta as unknown as { env?: { DEV?: boolean } })?.env?.DEV
+    );
+  } catch {
+    return false;
+  }
+}
+
+function logRtdbDiag(op: string, path: string, err: unknown): void {
+  if (!isDevDiagnosticsEnabled()) return;
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser ?? null;
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  console.warn('[RTDB Diag]', {
+    op,
+    path,
+    ...(code ? { code } : {}),
+    message,
+    hasAuth: Boolean(user),
+    isAnonymous: user ? user.isAnonymous : null,
+  });
+}
+
 export class RtdbTransport {
   private readonly callbacks: RtdbTransportCallbacks;
   private readonly interpolation: NetworkInterpolationBuffer;
@@ -423,7 +459,8 @@ export class RtdbTransport {
       return false;
     }
 
-    const currentAuthUid = getFirebaseAuth()?.currentUser?.uid ?? null;
+    const restoredUser = await waitForAuthReady().catch(() => null);
+    const currentAuthUid = restoredUser?.uid ?? getFirebaseAuth()?.currentUser?.uid ?? null;
     if (this.unsubConnected) {
       if (this.rtdbConnected && this.authUid && (!currentAuthUid || currentAuthUid === this.authUid)) {
         this.setStatus('connected', null);
@@ -458,6 +495,7 @@ export class RtdbTransport {
       }
     } catch (err) {
       this.clearWatchdog();
+      logRtdbDiag('auth:signIn', 'auth', err);
       this.setStatus('error', normalizeAuthError(err));
       return false;
     }
@@ -481,11 +519,15 @@ export class RtdbTransport {
         this.clearWatchdog();
         this.setStatus('connected', null);
         this.callbacks.onPingUpdate?.(Math.max(15, Math.min(250, Math.abs(Math.round(this.serverOffsetMs)) || 45)));
-        if (this.activeRoomCode && this.authUid) {
-          void this.registerPresence(this.activeRoomCode, this.authUid);
+        const liveUid = getFirebaseAuth()?.currentUser?.uid ?? this.authUid;
+        if (liveUid) {
+          this.authUid = liveUid;
+          if (this.activeRoomCode) {
+            void this.registerPresence(this.activeRoomCode, liveUid);
+          }
+          this.subscribePublicRooms();
+          void this.refreshRooms();
         }
-        this.subscribePublicRooms();
-        void this.refreshRooms();
       } else if (sawConnectedOnce) {
         this.setStatus(
           'reconnecting',
@@ -583,7 +625,14 @@ export class RtdbTransport {
         finishTimeSec: p.finishTimeSec ?? null,
         loadState: p.loadState ?? 'idle',
         loadPct: typeof p.loadPct === 'number' && Number.isFinite(p.loadPct) ? p.loadPct : 0,
-        selectedAbility: sanitizeAttackAbility(p.selectedAbility),
+        ...(sanitizeAttackCarId(p.attackCarId)
+          ? {
+              attackCarId: sanitizeAttackCarId(p.attackCarId),
+              selectedAbility: getSignatureAbilityForAttackCar(sanitizeAttackCarId(p.attackCarId)!),
+            }
+          : {
+              selectedAbility: sanitizeAttackAbility(p.selectedAbility),
+            }),
         customization: {
           carId: p.carId,
           colorId: p.colorId ?? 'crimson',
@@ -700,10 +749,23 @@ export class RtdbTransport {
       if (nextHost && nextHost.playerId === uid) {
         const rtdb = getFirebaseRtdb();
         if (rtdb) {
+          const metaPath = `lobbies/${snapshot.roomCode}/meta`;
           void runTransaction(
-            ref(rtdb, `lobbies/${snapshot.roomCode}/meta/hostUid`),
-            (curr) => (curr === snapshot.hostId ? uid : undefined)
-          ).catch(() => {});
+            ref(rtdb, metaPath),
+            (curr: RtdbRoomMetaRecord | null) => {
+              if (!curr || curr.status !== 'waiting' || curr.hostUid !== snapshot.hostId) {
+                return undefined;
+              }
+              return {
+                ...curr,
+                hostUid: uid,
+                hostGeneration: (curr.hostGeneration ?? 1) + 1,
+                updatedAt: this.getEstimatedServerNow(),
+              };
+            }
+          ).catch((err) => {
+            logRtdbDiag('tx:hostMigrate', metaPath, err);
+          });
         }
       }
     }
@@ -813,7 +875,8 @@ export class RtdbTransport {
     this.cleanupAttackSubscriptions();
     this.attackSubsRoomCode = snapshot.roomCode;
 
-    const stateRef = ref(rtdb!, `lobbies/${snapshot.roomCode}/attackState`);
+    const statePath = `lobbies/${snapshot.roomCode}/attackState`;
+    const stateRef = ref(rtdb!, statePath);
     this.attackUnsubs.push(
       onValue(
         stateRef,
@@ -823,11 +886,14 @@ export class RtdbTransport {
           this.latestAttackSnapshot = val;
           this.callbacks.onAttackStateUpdate?.(val);
         },
-        () => {}
+        (err) => {
+          logRtdbDiag('listen:attackState', statePath, err);
+        }
       )
     );
 
-    const actionsRef = ref(rtdb!, `lobbies/${snapshot.roomCode}/attackActions`);
+    const actionsPath = `lobbies/${snapshot.roomCode}/attackActions`;
+    const actionsRef = ref(rtdb!, actionsPath);
     const ingestPlayerActions = (playerId: string | null, mapVal: Record<string, AttackActionRequest> | null) => {
       if (!playerId || !mapVal || !this.rawMeta) return;
       if (this.rawMeta.hostUid !== this.getLocalPlayerId()) return;
@@ -837,13 +903,19 @@ export class RtdbTransport {
       }
     };
     this.attackUnsubs.push(
-      onChildAdded(actionsRef, (snap) =>
-        ingestPlayerActions(snap.key, snap.val() as Record<string, AttackActionRequest> | null)
+      onChildAdded(
+        actionsRef,
+        (snap) =>
+          ingestPlayerActions(snap.key, snap.val() as Record<string, AttackActionRequest> | null),
+        (err) => logRtdbDiag('listen:attackActions:add', actionsPath, err)
       )
     );
     this.attackUnsubs.push(
-      onChildChanged(actionsRef, (snap) =>
-        ingestPlayerActions(snap.key, snap.val() as Record<string, AttackActionRequest> | null)
+      onChildChanged(
+        actionsRef,
+        (snap) =>
+          ingestPlayerActions(snap.key, snap.val() as Record<string, AttackActionRequest> | null),
+        (err) => logRtdbDiag('listen:attackActions:chg', actionsPath, err)
       )
     );
   }
@@ -900,6 +972,7 @@ export class RtdbTransport {
           this.recomputeAndEmitRoomState();
         },
         (err) => {
+          logRtdbDiag('listen:meta', `lobbies/${roomCode}/meta`, err);
           this.callbacks.onError?.(normalizeRtdbError(err));
         }
       )
@@ -935,18 +1008,24 @@ export class RtdbTransport {
           this.recomputeAndEmitRoomState();
         },
         (err) => {
+          logRtdbDiag('listen:players', `lobbies/${roomCode}/players`, err);
           this.callbacks.onError?.(normalizeRtdbError(err));
         }
       )
     );
 
-    const kickedRef = ref(rtdb, `lobbies/${roomCode}/kicked/${uid}`);
+    const kickedPath = `lobbies/${roomCode}/kicked/${uid}`;
+    const kickedRef = ref(rtdb, kickedPath);
     this.roomUnsubs.push(
-      onValue(kickedRef, (snap) => {
-        if (snap.val() === true) {
-          this.handleForcedRoomExit('You were removed from the room by the host.');
-        }
-      })
+      onValue(
+        kickedRef,
+        (snap) => {
+          if (snap.val() === true) {
+            this.handleForcedRoomExit('You were removed from the room by the host.');
+          }
+        },
+        (err) => logRtdbDiag('listen:kicked', kickedPath, err)
+      )
     );
 
     const telemetryRef = ref(rtdb, `lobbies/${roomCode}/telemetry`);
@@ -991,22 +1070,30 @@ export class RtdbTransport {
     };
 
     this.roomUnsubs.push(
-      onChildAdded(telemetryRef, (snap) =>
-        ingestTelemetrySnap(snap.val() as RtdbTelemetryRecord | null)
+      onChildAdded(
+        telemetryRef,
+        (snap) => ingestTelemetrySnap(snap.val() as RtdbTelemetryRecord | null),
+        (err) => logRtdbDiag('listen:telemetry:add', `lobbies/${roomCode}/telemetry`, err)
       )
     );
     this.roomUnsubs.push(
-      onChildChanged(telemetryRef, (snap) =>
-        ingestTelemetrySnap(snap.val() as RtdbTelemetryRecord | null)
+      onChildChanged(
+        telemetryRef,
+        (snap) => ingestTelemetrySnap(snap.val() as RtdbTelemetryRecord | null),
+        (err) => logRtdbDiag('listen:telemetry:chg', `lobbies/${roomCode}/telemetry`, err)
       )
     );
     this.roomUnsubs.push(
-      onChildRemoved(telemetryRef, (snap) => {
-        if (snap.key) {
-          this.remoteStates.delete(snap.key);
-          this.interpolation.removePlayer(snap.key);
-        }
-      })
+      onChildRemoved(
+        telemetryRef,
+        (snap) => {
+          if (snap.key) {
+            this.remoteStates.delete(snap.key);
+            this.interpolation.removePlayer(snap.key);
+          }
+        },
+        (err) => logRtdbDiag('listen:telemetry:rem', `lobbies/${roomCode}/telemetry`, err)
+      )
     );
 
     const hornsRef = ref(rtdb, `lobbies/${roomCode}/horns`);
@@ -1019,10 +1106,18 @@ export class RtdbTransport {
       }
     };
     this.roomUnsubs.push(
-      onChildAdded(hornsRef, (snap) => ingestHornSnap(snap.key, snap.val()))
+      onChildAdded(
+        hornsRef,
+        (snap) => ingestHornSnap(snap.key, snap.val()),
+        (err) => logRtdbDiag('listen:horns:add', `lobbies/${roomCode}/horns`, err)
+      )
     );
     this.roomUnsubs.push(
-      onChildChanged(hornsRef, (snap) => ingestHornSnap(snap.key, snap.val()))
+      onChildChanged(
+        hornsRef,
+        (snap) => ingestHornSnap(snap.key, snap.val()),
+        (err) => logRtdbDiag('listen:horns:chg', `lobbies/${roomCode}/horns`, err)
+      )
     );
   }
 
@@ -1088,7 +1183,8 @@ export class RtdbTransport {
 
   private subscribePublicRooms(): void {
     const rtdb = getFirebaseRtdb();
-    if (!rtdb || this.unsubPublicRooms || !this.authUid) return;
+    const liveUid = getFirebaseAuth()?.currentUser?.uid ?? this.authUid;
+    if (!rtdb || this.unsubPublicRooms || !liveUid) return;
     const q = query(
       ref(rtdb, 'publicRooms'),
       orderByChild('updatedAt'),
@@ -1103,6 +1199,7 @@ export class RtdbTransport {
         this.callbacks.onPublicRoomsChange?.(list);
       },
       (err) => {
+        logRtdbDiag('listen:publicRooms', 'publicRooms', err);
         this.callbacks.onError?.(normalizeRtdbError(err));
       }
     );
@@ -1126,6 +1223,7 @@ export class RtdbTransport {
       this.callbacks.onPublicRoomsChange?.(list);
       return list;
     } catch (err) {
+      logRtdbDiag('get:publicRooms', 'publicRooms', err);
       this.callbacks.onError?.(normalizeRtdbError(err));
       return [];
     }
@@ -1169,7 +1267,14 @@ export class RtdbTransport {
           : gameMode === 'attack'
             ? 'katunje_ridge'
             : 'ridge_road';
-      const selectedAbility = sanitizeAttackAbility(payload.selectedAbility);
+      const attackLoadout =
+        gameMode === 'attack'
+          ? resolveAttackLoadout(payload.attackCarId, payload.selectedAbility)
+          : null;
+      const selectedAbility = attackLoadout
+        ? attackLoadout.selectedAbility
+        : sanitizeAttackAbility(payload.selectedAbility);
+      const attackCarId = attackLoadout?.attackCarId;
       const timeOfDay: TimeOfDayId = payload.settings?.timeOfDay ?? 'morning';
       const weather: WeatherModeId = payload.settings?.weather ?? 'random';
       const isPublic = payload.settings?.isPublic !== false;
@@ -1223,6 +1328,7 @@ export class RtdbTransport {
           colorId: custom.colorId,
           plateCode: custom.plateCode,
           selectedAbility,
+          ...(attackCarId ? { attackCarId } : {}),
           slotIndex: 0,
           ready: true,
           connected: true,
@@ -1274,6 +1380,7 @@ export class RtdbTransport {
 
       return { ok: false, error: 'Could not allocate a unique room code. Please try again.' };
     } catch (err) {
+      logRtdbDiag('createRoom', 'lobbies/*/meta + slots + players + publicRooms', err);
       return { ok: false, error: normalizeRtdbError(err) };
     }
   }
@@ -1294,33 +1401,34 @@ export class RtdbTransport {
         await this.leaveRoom();
       }
 
-      const lobbySnap = await get(ref(rtdb, `lobbies/${roomCode}`));
-      if (!lobbySnap.exists()) {
+      // Targeted reads respect strict private-room security rules (no broad lobbies/$roomCode read)
+      const metaSnap = await get(ref(rtdb, `lobbies/${roomCode}/meta`));
+      if (!metaSnap.exists()) {
         return {
           ok: false,
           error: `Room #${roomCode} was not found or has expired. Double-check the 6-character code or browse Public Rooms.`,
         };
       }
-
-      const raw = lobbySnap.val() as {
-        meta?: RtdbRoomMetaRecord;
-        players?: Record<string, RtdbRoomPlayerRecord>;
-        slots?: Record<string, string>;
-        kicked?: Record<string, boolean>;
-      };
-      const meta = raw.meta;
-      const players = raw.players ?? {};
-      const slots = raw.slots ?? {};
-      const kicked = raw.kicked ?? {};
-
+      const meta = metaSnap.val() as RtdbRoomMetaRecord;
       if (!meta || meta.status === 'closed') {
         return { ok: false, error: `Room #${roomCode} is closed.` };
       }
-      if (kicked[uid]) {
+
+      const [slotsSnap, kickedSnap, myPlayerSnap] = await Promise.all([
+        get(ref(rtdb, `lobbies/${roomCode}/slots`)),
+        get(ref(rtdb, `lobbies/${roomCode}/kicked/${uid}`)),
+        get(ref(rtdb, `lobbies/${roomCode}/players/${uid}`)),
+      ]);
+      if (kickedSnap.exists() && kickedSnap.val() === true) {
         return { ok: false, error: 'You were removed from this room by the host.' };
       }
 
-      if (meta.hasPassword && meta.passwordDigest && !players[uid]) {
+      const slots = (slotsSnap.exists() ? slotsSnap.val() : {}) as Record<string, string>;
+      const existing = myPlayerSnap.exists()
+        ? (myPlayerSnap.val() as RtdbRoomPlayerRecord)
+        : undefined;
+
+      if (meta.hasPassword && meta.passwordDigest && !existing) {
         const entered = (payload.password ?? '').trim();
         if (!entered) {
           return { ok: false, error: 'This room requires a password.' };
@@ -1338,10 +1446,9 @@ export class RtdbTransport {
       this.desiredDisplayName = displayName;
       this.sessionId = createSessionId();
 
-      const existing = players[uid];
       const custom = sanitizeCustomization(
         payload.customization,
-        existing?.slotIndex ?? Object.keys(players).length
+        existing?.slotIndex ?? Object.keys(slots).length
       );
       const now = this.getEstimatedServerNow();
 
@@ -1402,13 +1509,20 @@ export class RtdbTransport {
           };
         }
 
+        const joinAttackLoadout =
+          meta.gameMode === 'attack'
+            ? resolveAttackLoadout(payload.attackCarId, payload.selectedAbility)
+            : null;
         playerRec = {
           uid,
           displayName,
           carId: custom.carId,
           colorId: custom.colorId,
           plateCode: custom.plateCode,
-          selectedAbility: sanitizeAttackAbility(payload.selectedAbility),
+          selectedAbility: joinAttackLoadout
+            ? joinAttackLoadout.selectedAbility
+            : sanitizeAttackAbility(payload.selectedAbility),
+          ...(joinAttackLoadout ? { attackCarId: joinAttackLoadout.attackCarId } : {}),
           slotIndex: claimedSlot,
           ready: false,
           connected: true,
@@ -1423,12 +1537,20 @@ export class RtdbTransport {
         try {
           await set(ref(rtdb, `lobbies/${roomCode}/players/${uid}`), playerRec);
         } catch (err) {
+          logRtdbDiag('joinRoom:setPlayer', `lobbies/${roomCode}/players/${uid}`, err);
           await remove(ref(rtdb, `lobbies/${roomCode}/slots/${claimedSlot}`)).catch(
             () => {}
           );
           throw err;
         }
       }
+
+      // Now a verified member, so reading the full player roster is permitted even in private/password rooms
+      const playersSnap = await get(ref(rtdb, `lobbies/${roomCode}/players`));
+      const players = (playersSnap.exists() ? playersSnap.val() : {}) as Record<
+        string,
+        RtdbRoomPlayerRecord
+      >;
 
       this.rawMeta = meta;
       this.rawPlayers = { ...players, [uid]: playerRec };
@@ -1458,6 +1580,7 @@ export class RtdbTransport {
 
       return { ok: true, data: { room: snapshot, spawn: mySpawn } };
     } catch (err) {
+      logRtdbDiag('joinRoom', `lobbies/${normalizeMpRoomCode(payload.roomCode)}`, err);
       return { ok: false, error: normalizeRtdbError(err) };
     }
   }
@@ -1490,6 +1613,7 @@ export class RtdbTransport {
         displayName: payload.displayName,
         customization: payload.customization,
         selectedAbility: payload.selectedAbility,
+        attackCarId: payload.attackCarId,
       });
       if (joined.ok && joined.data) {
         return { ok: true, data: { room: joined.data.room } };
@@ -1499,6 +1623,7 @@ export class RtdbTransport {
       displayName: payload.displayName,
       customization: payload.customization,
       selectedAbility: payload.selectedAbility,
+      attackCarId: payload.attackCarId,
       settings: {
         gameMode: payload.gameMode,
         ...(desiredFormat ? { attackFormat: desiredFormat } : {}),
@@ -1665,13 +1790,19 @@ export class RtdbTransport {
       const mapChanged = patch.eventId !== undefined && patch.eventId !== prevMap;
 
       if (modeChanged || formatChanged || mapChanged) {
+        const livePlayersSnap = await get(
+          ref(rtdb, `lobbies/${this.activeRoomCode}/players`)
+        ).catch(() => null);
+        const livePlayers =
+          (livePlayersSnap?.val() as Record<string, RtdbRoomPlayerRecord> | null) ??
+          this.rawPlayers;
         const rootUpdates: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(patch)) {
           rootUpdates[`lobbies/${this.activeRoomCode}/meta/${k}`] = v;
         }
-        for (const p of Object.values(this.rawPlayers)) {
-          if (p.uid !== uid) {
-            rootUpdates[`lobbies/${this.activeRoomCode}/players/${p.uid}/ready`] = false;
+        for (const playerUid of Object.keys(livePlayers)) {
+          if (playerUid !== uid) {
+            rootUpdates[`lobbies/${this.activeRoomCode}/players/${playerUid}/ready`] = false;
           }
         }
         await update(ref(rtdb), rootUpdates);
@@ -1687,6 +1818,7 @@ export class RtdbTransport {
       }
       return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
     } catch (err) {
+      logRtdbDiag('updateSettings', `lobbies/${this.activeRoomCode}/meta`, err);
       return { ok: false, error: normalizeRtdbError(err) };
     }
   }
@@ -1707,13 +1839,67 @@ export class RtdbTransport {
       if (isRace && this.rawMeta.status !== 'waiting') {
         return { ok: false, error: 'Ability is locked once an Attack Race starts.' };
       }
+      const currentAttackCarId = sanitizeAttackCarId(this.rawPlayers[uid]?.attackCarId);
       const clean = sanitizeAttackAbility(abilityId);
+      if (this.rawMeta.gameMode === 'attack' && currentAttackCarId) {
+        if (!isAttackCarAbilityPairValid(currentAttackCarId, clean)) {
+          return {
+            ok: false,
+            error: `Ability "${clean}" does not match your Attack vehicle "${currentAttackCarId}".`,
+          };
+        }
+      }
       await update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
         selectedAbility: clean,
         lastSeen: serverTimestamp(),
       });
       return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
     } catch (err) {
+      logRtdbDiag(
+        'updateSelectedAbility',
+        `lobbies/${this.activeRoomCode}/players/${this.getLocalPlayerId()}`,
+        err
+      );
+      return { ok: false, error: normalizeRtdbError(err) };
+    }
+  }
+
+  public async updateAttackCarId(
+    attackCarId: AttackCarId
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    try {
+      const rtdb = getFirebaseRtdb();
+      const uid = this.getLocalPlayerId();
+      if (!rtdb || !this.activeRoomCode || !this.rawMeta || !uid) {
+        return { ok: false, error: 'Join a room first.' };
+      }
+      if (this.rawMeta.gameMode !== 'attack') {
+        return { ok: false, error: 'Attack vehicles are only available in Attack mode.' };
+      }
+      const isRace = isRaceStyleMode({
+        gameMode: this.rawMeta.gameMode,
+        attackFormat: this.rawMeta.attackFormat,
+      });
+      if (isRace && this.rawMeta.status !== 'waiting') {
+        return { ok: false, error: 'Attack vehicle is locked once an Attack Race starts.' };
+      }
+      const clean = sanitizeAttackCarId(attackCarId);
+      if (!clean) {
+        return { ok: false, error: 'Invalid Attack vehicle selection.' };
+      }
+      const signatureAbility = getSignatureAbilityForAttackCar(clean);
+      await update(ref(rtdb, `lobbies/${this.activeRoomCode}/players/${uid}`), {
+        attackCarId: clean,
+        selectedAbility: signatureAbility,
+        lastSeen: serverTimestamp(),
+      });
+      return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
+    } catch (err) {
+      logRtdbDiag(
+        'updateAttackCarId',
+        `lobbies/${this.activeRoomCode}/players/${this.getLocalPlayerId()}`,
+        err
+      );
       return { ok: false, error: normalizeRtdbError(err) };
     }
   }
@@ -1808,7 +1994,13 @@ export class RtdbTransport {
       const now = this.getEstimatedServerNow();
       const runId = `rtdb_${this.activeRoomCode}_${now}`;
       const roomCode = this.activeRoomCode;
-      const connectedCount = Object.values(this.rawPlayers).filter((p) => p.connected).length;
+      const livePlayersSnap = await get(
+        ref(rtdb, `lobbies/${roomCode}/players`)
+      ).catch(() => null);
+      const livePlayers =
+        (livePlayersSnap?.val() as Record<string, RtdbRoomPlayerRecord> | null) ??
+        this.rawPlayers;
+      const connectedCount = Object.values(livePlayers).filter((p) => p.connected).length;
 
       // For multi-player sessions, enter synchronized 'loading' barrier first so all clients load before countdown.
       const useSyncLoad = connectedCount >= 2 || raceStyle;
@@ -1824,15 +2016,15 @@ export class RtdbTransport {
         [`lobbies/${roomCode}/attackActions`]: null,
         [`lobbies/${roomCode}/attackState`]: null,
       };
-      for (const p of Object.values(this.rawPlayers)) {
-        updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = useSyncLoad
+      for (const playerUid of Object.keys(livePlayers)) {
+        updates[`lobbies/${roomCode}/players/${playerUid}/raceStatus`] = useSyncLoad
           ? 'grid'
           : 'racing';
-        updates[`lobbies/${roomCode}/players/${p.uid}/finishTimeSec`] = null;
-        updates[`lobbies/${roomCode}/players/${p.uid}/loadState`] = useSyncLoad
+        updates[`lobbies/${roomCode}/players/${playerUid}/finishTimeSec`] = null;
+        updates[`lobbies/${roomCode}/players/${playerUid}/loadState`] = useSyncLoad
           ? 'loading'
           : 'ready';
-        updates[`lobbies/${roomCode}/players/${p.uid}/loadPct`] = useSyncLoad ? 0 : 100;
+        updates[`lobbies/${roomCode}/players/${playerUid}/loadPct`] = useSyncLoad ? 0 : 100;
       }
       await update(ref(rtdb), updates);
 
@@ -1845,6 +2037,7 @@ export class RtdbTransport {
 
       return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
     } catch (err) {
+      logRtdbDiag('startSession', `lobbies/${this.activeRoomCode}`, err);
       return { ok: false, error: normalizeRtdbError(err) };
     }
   }
@@ -1907,21 +2100,31 @@ export class RtdbTransport {
         if (this.countdownTimer) clearTimeout(this.countdownTimer);
         this.countdownTimer = setTimeout(() => {
           if (this.activeRoomCode !== roomCode) return;
-          const activeNow = this.getEstimatedServerNow();
-          const goUpdates: Record<string, unknown> = {
-            [`lobbies/${roomCode}/meta/status`]: 'racing',
-            [`lobbies/${roomCode}/meta/updatedAt`]: activeNow,
-          };
-          for (const p of Object.values(this.rawPlayers)) {
-            goUpdates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = 'racing';
-          }
-          void update(ref(rtdb), goUpdates).catch(() => {});
-          if (this.rawMeta?.isPublic) {
-            void update(ref(rtdb, `publicRooms/${roomCode}`), {
-              phase: 'active',
-              updatedAt: activeNow,
-            }).catch(() => {});
-          }
+          void (async () => {
+            const activeNow = this.getEstimatedServerNow();
+            const livePlayersSnap = await get(
+              ref(rtdb, `lobbies/${roomCode}/players`)
+            ).catch(() => null);
+            const livePlayers =
+              (livePlayersSnap?.val() as Record<string, RtdbRoomPlayerRecord> | null) ??
+              this.rawPlayers;
+            const goUpdates: Record<string, unknown> = {
+              [`lobbies/${roomCode}/meta/status`]: 'racing',
+              [`lobbies/${roomCode}/meta/updatedAt`]: activeNow,
+            };
+            for (const playerUid of Object.keys(livePlayers)) {
+              goUpdates[`lobbies/${roomCode}/players/${playerUid}/raceStatus`] = 'racing';
+            }
+            await update(ref(rtdb), goUpdates).catch((err) => {
+              logRtdbDiag('countdown:go', `lobbies/${roomCode}`, err);
+            });
+            if (this.rawMeta?.isPublic) {
+              void update(ref(rtdb, `publicRooms/${roomCode}`), {
+                phase: 'active',
+                updatedAt: activeNow,
+              }).catch(() => {});
+            }
+          })();
         }, 3500);
       }
     }
@@ -1939,6 +2142,12 @@ export class RtdbTransport {
       }
       const roomCode = this.activeRoomCode;
       const now = this.getEstimatedServerNow();
+      const livePlayersSnap = await get(
+        ref(rtdb, `lobbies/${roomCode}/players`)
+      ).catch(() => null);
+      const livePlayers =
+        (livePlayersSnap?.val() as Record<string, RtdbRoomPlayerRecord> | null) ??
+        this.rawPlayers;
       const updates: Record<string, unknown> = {
         [`lobbies/${roomCode}/meta/status`]: 'waiting',
         [`lobbies/${roomCode}/meta/loadStartedAt`]: null,
@@ -1948,13 +2157,13 @@ export class RtdbTransport {
         [`lobbies/${roomCode}/attackActions`]: null,
         [`lobbies/${roomCode}/attackState`]: null,
       };
-      for (const p of Object.values(this.rawPlayers)) {
-        updates[`lobbies/${roomCode}/players/${p.uid}/raceStatus`] = 'grid';
-        updates[`lobbies/${roomCode}/players/${p.uid}/finishTimeSec`] = null;
-        updates[`lobbies/${roomCode}/players/${p.uid}/loadState`] = 'idle';
-        updates[`lobbies/${roomCode}/players/${p.uid}/loadPct`] = 0;
-        updates[`lobbies/${roomCode}/players/${p.uid}/ready`] = p.uid === uid;
-        updates[`lobbies/${roomCode}/telemetry/${p.uid}`] = null;
+      for (const playerUid of Object.keys(livePlayers)) {
+        updates[`lobbies/${roomCode}/players/${playerUid}/raceStatus`] = 'grid';
+        updates[`lobbies/${roomCode}/players/${playerUid}/finishTimeSec`] = null;
+        updates[`lobbies/${roomCode}/players/${playerUid}/loadState`] = 'idle';
+        updates[`lobbies/${roomCode}/players/${playerUid}/loadPct`] = 0;
+        updates[`lobbies/${roomCode}/players/${playerUid}/ready`] = playerUid === uid;
+        updates[`lobbies/${roomCode}/telemetry/${playerUid}`] = null;
       }
       await update(ref(rtdb), updates);
       if (this.rawMeta.isPublic) {
@@ -1965,6 +2174,7 @@ export class RtdbTransport {
       }
       return { ok: true, data: this.currentRoom ? { room: this.currentRoom } : undefined };
     } catch (err) {
+      logRtdbDiag('resetToLobby', `lobbies/${this.activeRoomCode}`, err);
       return { ok: false, error: normalizeRtdbError(err) };
     }
   }
@@ -2133,19 +2343,25 @@ export class RtdbTransport {
     const uid = this.getLocalPlayerId();
     if (!rtdb || !this.rtdbConnected || !this.activeRoomCode || !this.rawMeta || !uid) return;
     if (this.rawMeta.gameMode !== 'attack' || action.runId !== this.rawMeta.runId) return;
+    const myCarId = sanitizeAttackCarId(this.rawPlayers[uid]?.attackCarId);
+    const derivedAbility = myCarId
+      ? getSignatureAbilityForAttackCar(myCarId)
+      : sanitizeAttackAbility(action.selectedAbility ?? this.rawPlayers[uid]?.selectedAbility);
     const payload = {
       actionId: action.actionId,
       runId: action.runId,
       playerId: uid,
       kind: action.kind,
       ...(action.boxId ? { boxId: action.boxId } : {}),
-      ...(action.selectedAbility ? { selectedAbility: action.selectedAbility } : {}),
+      ...(action.kind === 'use_ability' || action.selectedAbility
+        ? { selectedAbility: derivedAbility }
+        : {}),
       createdAt: this.getEstimatedServerNow(),
     };
-    void set(
-      ref(rtdb, `lobbies/${this.activeRoomCode}/attackActions/${uid}/${action.actionId}`),
-      payload
-    ).catch(() => {});
+    const actionPath = `lobbies/${this.activeRoomCode}/attackActions/${uid}/${action.actionId}`;
+    void set(ref(rtdb, actionPath), payload).catch((err) => {
+      logRtdbDiag('submitAttackAction', actionPath, err);
+    });
   }
 
   public publishAttackState(snapshot: AttackCompactSnapshot): void {
@@ -2159,7 +2375,10 @@ export class RtdbTransport {
       ...snapshot,
       hostGeneration: this.rawMeta.hostGeneration ?? 1,
     };
-    void set(ref(rtdb, `lobbies/${this.activeRoomCode}/attackState`), payload).catch(() => {});
+    const statePath = `lobbies/${this.activeRoomCode}/attackState`;
+    void set(ref(rtdb, statePath), payload).catch((err) => {
+      logRtdbDiag('publishAttackState', statePath, err);
+    });
   }
 
   public getLatestAttackSnapshot(): AttackCompactSnapshot | null {

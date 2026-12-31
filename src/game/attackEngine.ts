@@ -12,8 +12,12 @@ import {
   ATTACK_ITEM_IDS,
   ATTACK_ITEM_WEIGHTS,
   ATTACK_RULES_VERSION,
+  getSignatureAbilityForAttackCar,
+  isAttackCarAbilityPairValid,
   isValidAttackAbilityId,
+  isValidAttackCarId,
   type AttackAbilityId,
+  type AttackCarId,
   type AttackFormatId,
   type AttackItemId,
   type AttackWeightTier,
@@ -58,6 +62,7 @@ export interface AttackCarStateInput {
   connected: boolean;
   finished?: boolean;
   selectedAbility?: AttackAbilityId;
+  attackCarId?: AttackCarId;
   spawnProtectedUntilSec?: number;
 }
 
@@ -65,10 +70,11 @@ export interface AttackPlayerCombatState {
   playerId: string;
   heldItem: AttackItemId | null;
   selectedAbility: AttackAbilityId;
+  attackCarId: AttackCarId | null;
   abilityCooldownUntilSec: number;
   abilityActiveUntilSec: number;
   shieldUntilSec: number;
-  shieldSource: 'shield' | 'steel_skin' | null;
+  shieldSource: 'shield' | 'blade_guard' | null;
   scramblerUntilSec: number;
   postHitProtectedUntilSec: number;
   pulseJammedUntilSec: number;
@@ -167,6 +173,7 @@ export interface AttackActionRequest {
   clientTimeSec?: number;
   boxId?: string;
   selectedAbility?: AttackAbilityId;
+  attackCarId?: AttackCarId;
 }
 
 export interface AttackCompactSnapshot {
@@ -182,7 +189,7 @@ export interface AttackCompactSnapshot {
       abCd: number;
       abAct: number;
       sh: number;
-      shSrc: 'shield' | 'steel_skin' | null;
+      shSrc: 'shield' | 'blade_guard' | null;
       scr: number;
       prot: number;
       jam: number;
@@ -503,14 +510,22 @@ export function forwardTrackDistance(
 function getOrCreatePlayer(
   state: AttackRunState,
   playerId: string,
-  ability?: AttackAbilityId
+  ability?: AttackAbilityId,
+  attackCarId?: AttackCarId
 ): AttackPlayerCombatState {
+  const validCarId = attackCarId && isValidAttackCarId(attackCarId) ? attackCarId : null;
+  const resolvedAbility = validCarId
+    ? getSignatureAbilityForAttackCar(validCarId)
+    : ability && isValidAttackAbilityId(ability)
+      ? ability
+      : ATTACK_DEFAULT_ABILITY;
   let p = state.players[playerId];
   if (!p) {
     p = {
       playerId,
       heldItem: null,
-      selectedAbility: isValidAttackAbilityId(ability) ? ability : ATTACK_DEFAULT_ABILITY,
+      selectedAbility: resolvedAbility,
+      attackCarId: validCarId,
       abilityCooldownUntilSec: 0,
       abilityActiveUntilSec: 0,
       shieldUntilSec: 0,
@@ -535,8 +550,13 @@ function getOrCreatePlayer(
       pendingStripBoosts: false,
     };
     state.players[playerId] = p;
-  } else if (ability && isValidAttackAbilityId(ability) && state.elapsedSec === 0) {
-    p.selectedAbility = ability;
+  } else if (state.elapsedSec === 0) {
+    if (validCarId) {
+      p.attackCarId = validCarId;
+      p.selectedAbility = getSignatureAbilityForAttackCar(validCarId);
+    } else if (ability && isValidAttackAbilityId(ability)) {
+      p.selectedAbility = ability;
+    }
   }
   return p;
 }
@@ -667,7 +687,7 @@ export function findValidLockTarget(params: {
 
 /**
  * Resolves a hit against a target player's defenses.
- * Exact tie on timestamp favors a valid active Shield or Steel Skin!
+ * Exact tie on timestamp favors a valid active Shield or Blade Guard!
  */
 export function resolveAttackHit(
   state: AttackRunState,
@@ -767,7 +787,12 @@ export function applyAttackAction(
   if (!car || !car.connected) {
     return { ok: false, reason: 'unknown_player' };
   }
-  const player = getOrCreatePlayer(state, action.playerId, action.selectedAbility);
+  const player = getOrCreatePlayer(
+    state,
+    action.playerId,
+    action.selectedAbility,
+    action.attackCarId ?? car.attackCarId
+  );
   const now = state.elapsedSec;
   const fwdX = -Math.sin(car.yaw);
   const fwdZ = -Math.cos(car.yaw);
@@ -841,10 +866,26 @@ export function applyAttackAction(
   if (action.kind === 'use_ability') {
     if (!state.weaponsArmed) return { ok: false, reason: 'weapons_not_armed' };
     if (player.abilityCooldownUntilSec > now) return { ok: false, reason: 'ability_cooldown' };
-    const abilityId = player.selectedAbility;
+    if (action.selectedAbility && !isValidAttackAbilityId(action.selectedAbility)) {
+      return { ok: false, reason: 'invalid_ability' };
+    }
+    const effectiveCarId = action.attackCarId ?? car.attackCarId ?? player.attackCarId;
+    if (
+      effectiveCarId &&
+      action.selectedAbility &&
+      !isAttackCarAbilityPairValid(effectiveCarId, action.selectedAbility)
+    ) {
+      return { ok: false, reason: 'ability_vehicle_mismatch' };
+    }
+    const abilityId = effectiveCarId
+      ? getSignatureAbilityForAttackCar(effectiveCarId)
+      : player.selectedAbility;
+    if (action.selectedAbility && action.selectedAbility !== abilityId) {
+      return { ok: false, reason: 'ability_mismatch' };
+    }
     const def = ATTACK_ABILITY_DEFS[abilityId];
 
-    // Defense rule: Steel Skin cannot stack with active Shield
+    // Defense rule: Blade Guard cannot stack with active Shield
     if (def.blocksOneHit && player.shieldUntilSec > now) {
       return { ok: false, reason: 'shield_active' };
     }
@@ -861,7 +902,7 @@ export function applyAttackAction(
     }
     if (def.blocksOneHit) {
       player.shieldUntilSec = now + def.durationSec;
-      player.shieldSource = 'steel_skin';
+      player.shieldSource = 'blade_guard';
     }
     if (def.spawnsDecoy) {
       state.hazards.push({
@@ -885,6 +926,67 @@ export function applyAttackAction(
         hitPlayerIds: {},
         active: true,
       });
+    }
+    if (def.firesFrostPulse) {
+      const rangeM = 28.0;
+      pushEvent(state, {
+        kind: 'pulse',
+        ownerId: car.playerId,
+        x: car.x + fwdX * 8.0,
+        y: car.y + 0.7,
+        z: car.z + fwdZ * 8.0,
+        radiusM: 12.0,
+      });
+      for (const other of cars) {
+        if (other.playerId === car.playerId || !other.connected || other.finished) continue;
+        if (!isWithinVerticalTolerance(car.y, other.y)) continue;
+        const dx = other.x - car.x;
+        const dz = other.z - car.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.1 && dist <= rangeM) {
+          const forwardDot = (dx * fwdX + dz * fwdZ) / dist;
+          if (forwardDot >= 0.45) {
+            const target = getOrCreatePlayer(state, other.playerId);
+            const outcome = resolveAttackHit(state, target, car.playerId, other, 0.2, { isOil: false });
+            if (outcome === 'hit') {
+              target.oilSlipUntilSec = Math.max(target.oilSlipUntilSec, now + def.durationSec * 0.65);
+            }
+          }
+        }
+      }
+    }
+    if (def.clearsDebuffsAndProtects) {
+      player.pulseJammedUntilSec = 0;
+      player.oilSlipUntilSec = 0;
+      player.pendingSpeedLossFrac = 0;
+      player.pendingLateralPushX = 0;
+      player.pendingLateralPushZ = 0;
+      player.postHitProtectedUntilSec = Math.max(
+        player.postHitProtectedUntilSec,
+        now + def.durationSec
+      );
+    }
+    if (def.firesArcPulse) {
+      const r = 16.0;
+      pushEvent(state, {
+        kind: 'pulse',
+        ownerId: car.playerId,
+        x: car.x,
+        y: car.y + 0.8,
+        z: car.z,
+        radiusM: r,
+      });
+      for (const other of cars) {
+        if (other.playerId === car.playerId || !other.connected || other.finished) continue;
+        if (!isWithinVerticalTolerance(car.y, other.y)) continue;
+        if (Math.hypot(other.x - car.x, other.z - car.z) <= r) {
+          const target = getOrCreatePlayer(state, other.playerId);
+          resolveAttackHit(state, target, car.playerId, other, 0, {
+            stripBoosts: true,
+            jamOffense: true,
+          });
+        }
+      }
     }
     return { ok: true, abilityUsed: abilityId };
   }
@@ -1154,7 +1256,7 @@ export function stepAttackState(
   }
 
   for (const c of cars) {
-    getOrCreatePlayer(state, c.playerId, c.selectedAbility);
+    getOrCreatePlayer(state, c.playerId, c.selectedAbility, c.attackCarId);
   }
 
   // Expire finished boosts/shields cleanly

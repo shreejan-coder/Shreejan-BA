@@ -1,9 +1,13 @@
 import {
   ATTACK_DEFAULT_ABILITY,
+  ATTACK_DEFAULT_CAR_ID,
   ATTACK_RULES_VERSION,
+  getSignatureAbilityForAttackCar,
   isValidAttackAbilityId,
+  isValidAttackCarId,
   isValidAttackFormat,
   type AttackAbilityId,
+  type AttackCarId,
   type AttackFormatId,
 } from '../game/attackConfig';
 import { isValidGlbCarId } from '../game/glbCarCatalog';
@@ -84,6 +88,54 @@ export function sanitizeAttackAbility(
   fallback: AttackAbilityId = ATTACK_DEFAULT_ABILITY
 ): AttackAbilityId {
   return isValidAttackAbilityId(raw) ? raw : fallback;
+}
+
+export function sanitizeAttackCarId(raw: unknown): AttackCarId | undefined {
+  return isValidAttackCarId(raw) ? raw : undefined;
+}
+
+/**
+ * Derives the authoritative Attack vehicle + signature ability loadout.
+ * When `attackCarId` is provided (or in Attack mode with default car),
+ * `selectedAbility` is always derived from the vehicle's signature ability.
+ */
+export function resolveAttackLoadout(
+  rawAttackCarId: unknown,
+  rawSelectedAbility?: unknown
+): { attackCarId: AttackCarId; selectedAbility: AttackAbilityId } {
+  const cleanCarId = sanitizeAttackCarId(rawAttackCarId);
+  if (cleanCarId) {
+    return {
+      attackCarId: cleanCarId,
+      selectedAbility: getSignatureAbilityForAttackCar(cleanCarId),
+    };
+  }
+  const cleanAbility = isValidAttackAbilityId(rawSelectedAbility)
+    ? rawSelectedAbility
+    : null;
+  if (cleanAbility) {
+    const matchedCarId = (
+      [
+        'attack_hornet',
+        'attack_redline',
+        'attack_manta',
+        'attack_icebreaker',
+        'attack_ridgeback',
+        'attack_thunderbolt',
+        'attack_jackal',
+      ] as const
+    ).find((cid) => getSignatureAbilityForAttackCar(cid) === cleanAbility);
+    if (matchedCarId) {
+      return {
+        attackCarId: matchedCarId,
+        selectedAbility: cleanAbility,
+      };
+    }
+  }
+  return {
+    attackCarId: ATTACK_DEFAULT_CAR_ID,
+    selectedAbility: ATTACK_DEFAULT_ABILITY,
+  };
 }
 
 export function isAttackFreeRoam(

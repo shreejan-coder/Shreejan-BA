@@ -9,6 +9,27 @@ export const ATTACK_RULES_VERSION = 1;
 
 export type AttackFormatId = 'race' | 'free_roam';
 
+export type AttackCarId =
+  | 'attack_hornet'
+  | 'attack_redline'
+  | 'attack_manta'
+  | 'attack_icebreaker'
+  | 'attack_ridgeback'
+  | 'attack_thunderbolt'
+  | 'attack_jackal';
+
+export const ATTACK_CAR_IDS: readonly AttackCarId[] = [
+  'attack_hornet',
+  'attack_redline',
+  'attack_manta',
+  'attack_icebreaker',
+  'attack_ridgeback',
+  'attack_thunderbolt',
+  'attack_jackal',
+] as const;
+
+const ATTACK_CAR_ID_SET = new Set<string>(ATTACK_CAR_IDS);
+
 export type AttackItemId =
   | 'seeker_missile'
   | 'magnet'
@@ -22,11 +43,13 @@ export type AttackItemId =
   | 'scrambler';
 
 export type AttackAbilityId =
-  | 'quick_shift'
-  | 'sand_skipper'
-  | 'steel_skin'
+  | 'twin_feint'
   | 'afterburner'
-  | 'decoy';
+  | 'blade_guard'
+  | 'frost_shot'
+  | 'rapid_rebuild'
+  | 'arc_tap'
+  | 'rally_focus';
 
 export const ATTACK_ITEM_IDS: readonly AttackItemId[] = [
   'seeker_missile',
@@ -42,14 +65,32 @@ export const ATTACK_ITEM_IDS: readonly AttackItemId[] = [
 ] as const;
 
 export const ATTACK_ABILITY_IDS: readonly AttackAbilityId[] = [
-  'quick_shift',
-  'sand_skipper',
-  'steel_skin',
+  'twin_feint',
   'afterburner',
-  'decoy',
+  'blade_guard',
+  'frost_shot',
+  'rapid_rebuild',
+  'arc_tap',
+  'rally_focus',
 ] as const;
 
-export const ATTACK_DEFAULT_ABILITY: AttackAbilityId = 'quick_shift';
+/**
+ * Authoritative 1:1 mapping between each Attack Garage vehicle (`attackCarId`)
+ * and its signature ability (`selectedAbility`).
+ */
+export const ATTACK_VEHICLE_ABILITY_MAP: Record<AttackCarId, AttackAbilityId> = {
+  attack_hornet: 'twin_feint',
+  attack_redline: 'afterburner',
+  attack_manta: 'blade_guard',
+  attack_icebreaker: 'frost_shot',
+  attack_ridgeback: 'rapid_rebuild',
+  attack_thunderbolt: 'arc_tap',
+  attack_jackal: 'rally_focus',
+};
+
+export const ATTACK_DEFAULT_CAR_ID: AttackCarId = 'attack_hornet';
+export const ATTACK_DEFAULT_ABILITY: AttackAbilityId =
+  ATTACK_VEHICLE_ABILITY_MAP[ATTACK_DEFAULT_CAR_ID];
 
 export const ATTACK_CONSTANTS = {
   /** Combined positive speed boost cap (+30% max even when stacking boost + ability). */
@@ -233,6 +274,7 @@ export const ATTACK_ITEM_DEFS: Record<AttackItemId, AttackItemDefinition> = {
 
 export interface AttackAbilityDefinition {
   id: AttackAbilityId;
+  attackCarId: AttackCarId;
   label: string;
   shortLabel: string;
   description: string;
@@ -246,43 +288,26 @@ export interface AttackAbilityDefinition {
   blocksOneHit?: boolean;
   ignoresLooseSurface?: boolean;
   spawnsDecoy?: boolean;
+  firesFrostPulse?: boolean;
+  clearsDebuffsAndProtects?: boolean;
+  firesArcPulse?: boolean;
 }
 
 export const ATTACK_ABILITY_DEFS: Record<AttackAbilityId, AttackAbilityDefinition> = {
-  quick_shift: {
-    id: 'quick_shift',
-    label: 'Quick Shift',
-    shortLabel: 'SHIFT',
-    description: '+15% speed & tighter grip for 1.4 s.',
-    durationSec: 1.4,
-    cooldownSec: 12.0,
-    colorHex: '#f59e0b',
-    speedBonusFrac: 0.15,
-    gripBonusFrac: 0.18,
-  },
-  sand_skipper: {
-    id: 'sand_skipper',
-    label: 'Sand Skipper',
-    shortLabel: 'SKIPPER',
-    description: 'No gravel/mud slowdown +10% accel for 3 s.',
-    durationSec: 3.0,
-    cooldownSec: 11.0,
-    colorHex: '#eab308',
-    accelBonusFrac: 0.10,
-    ignoresLooseSurface: true,
-  },
-  steel_skin: {
-    id: 'steel_skin',
-    label: 'Steel Skin',
-    shortLabel: 'ARMOR',
-    description: 'Blocks 1 hit within 2.5 s (no Shield stack).',
+  twin_feint: {
+    id: 'twin_feint',
+    attackCarId: 'attack_hornet',
+    label: 'Twin Feint',
+    shortLabel: 'FEINT',
+    description: 'Deploys a decoy hologram for 2.5 s to intercept missiles; mini-boost on intercept.',
     durationSec: 2.5,
-    cooldownSec: 14.0,
-    colorHex: '#22d3ee',
-    blocksOneHit: true,
+    cooldownSec: 13.0,
+    colorHex: '#38bdf8',
+    spawnsDecoy: true,
   },
   afterburner: {
     id: 'afterburner',
+    attackCarId: 'attack_redline',
     label: 'Afterburner',
     shortLabel: 'BURN',
     description: '+18% speed for 1.6 s with heavier steering.',
@@ -292,15 +317,62 @@ export const ATTACK_ABILITY_DEFS: Record<AttackAbilityId, AttackAbilityDefinitio
     speedBonusFrac: 0.18,
     steerMult: 0.84,
   },
-  decoy: {
-    id: 'decoy',
-    label: 'Decoy',
-    shortLabel: 'DECOY',
-    description: 'Hologram ahead 2.5 s attracts missiles; mini-boost on intercept.',
+  blade_guard: {
+    id: 'blade_guard',
+    attackCarId: 'attack_manta',
+    label: 'Blade Guard',
+    shortLabel: 'GUARD',
+    description: 'Blocks 1 hit within 2.5 s (no Shield stack).',
     durationSec: 2.5,
+    cooldownSec: 14.0,
+    colorHex: '#22d3ee',
+    blocksOneHit: true,
+  },
+  frost_shot: {
+    id: 'frost_shot',
+    attackCarId: 'attack_icebreaker',
+    label: 'Frost Shot',
+    shortLabel: 'FROST',
+    description: 'Forward cryo disruption within 28 m slows rivals and lowers lateral grip.',
+    durationSec: 1.8,
     cooldownSec: 13.0,
-    colorHex: '#38bdf8',
-    spawnsDecoy: true,
+    colorHex: '#7dd3fc',
+    firesFrostPulse: true,
+  },
+  rapid_rebuild: {
+    id: 'rapid_rebuild',
+    attackCarId: 'attack_ridgeback',
+    label: 'Rapid Rebuild',
+    shortLabel: 'REBUILD',
+    description: 'Clears jam and oil debuffs and grants 2.0 s recovery protection.',
+    durationSec: 2.0,
+    cooldownSec: 14.0,
+    colorHex: '#34d399',
+    clearsDebuffsAndProtects: true,
+  },
+  arc_tap: {
+    id: 'arc_tap',
+    attackCarId: 'attack_thunderbolt',
+    label: 'Arc Tap',
+    shortLabel: 'ARC',
+    description: '16 m EMP shock strips rival boosts and jams offense for 1.2 s.',
+    durationSec: 1.4,
+    cooldownSec: 13.0,
+    colorHex: '#a78bfa',
+    firesArcPulse: true,
+  },
+  rally_focus: {
+    id: 'rally_focus',
+    attackCarId: 'attack_jackal',
+    label: 'Rally Focus',
+    shortLabel: 'FOCUS',
+    description: '+15% speed, +18% grip, and ignores loose gravel/mud for 2.2 s.',
+    durationSec: 2.2,
+    cooldownSec: 12.0,
+    colorHex: '#f59e0b',
+    speedBonusFrac: 0.15,
+    gripBonusFrac: 0.18,
+    ignoresLooseSurface: true,
   },
 };
 
@@ -359,4 +431,20 @@ export function isValidAttackItemId(value: unknown): value is AttackItemId {
 
 export function isValidAttackAbilityId(value: unknown): value is AttackAbilityId {
   return typeof value === 'string' && value in ATTACK_ABILITY_DEFS;
+}
+
+export function isValidAttackCarId(value: unknown): value is AttackCarId {
+  return typeof value === 'string' && ATTACK_CAR_ID_SET.has(value);
+}
+
+export function getSignatureAbilityForAttackCar(carId: AttackCarId): AttackAbilityId {
+  return ATTACK_VEHICLE_ABILITY_MAP[carId];
+}
+
+export function isAttackCarAbilityPairValid(
+  carId: unknown,
+  abilityId: unknown
+): boolean {
+  if (!isValidAttackCarId(carId) || !isValidAttackAbilityId(abilityId)) return false;
+  return ATTACK_VEHICLE_ABILITY_MAP[carId] === abilityId;
 }

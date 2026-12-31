@@ -1,4 +1,4 @@
-import type { AttackAbilityId, AttackFormatId } from '../game/attackConfig';
+import type { AttackAbilityId, AttackCarId, AttackFormatId } from '../game/attackConfig';
 import type { PlayerRaceStatus } from '../game/multiplayerTypes';
 import type {
   CarColorId,
@@ -65,6 +65,7 @@ export interface RoomPlayerSnapshot {
   loadState?: PlayerLoadState;
   loadPct?: number;
   selectedAbility?: AttackAbilityId;
+  attackCarId?: AttackCarId;
   customization: VehicleCustomization;
 }
 
@@ -176,6 +177,7 @@ export interface CreateRoomPayload {
   customization?: Partial<VehicleCustomization>;
   displayName?: string;
   selectedAbility?: AttackAbilityId;
+  attackCarId?: AttackCarId;
 }
 
 export interface JoinRoomPayload {
@@ -184,6 +186,7 @@ export interface JoinRoomPayload {
   customization?: Partial<VehicleCustomization>;
   displayName?: string;
   selectedAbility?: AttackAbilityId;
+  attackCarId?: AttackCarId;
 }
 
 export interface QuickPlayPayload {
@@ -193,6 +196,7 @@ export interface QuickPlayPayload {
   customization?: Partial<VehicleCustomization>;
   displayName?: string;
   selectedAbility?: AttackAbilityId;
+  attackCarId?: AttackCarId;
 }
 
 export interface AckResult<T = Record<string, unknown>> {

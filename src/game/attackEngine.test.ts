@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import {
   ATTACK_ABILITY_DEFS,
   ATTACK_ABILITY_IDS,
+  ATTACK_CAR_IDS,
   ATTACK_CONSTANTS,
   ATTACK_ITEM_DEFS,
   ATTACK_ITEM_IDS,
   ATTACK_ITEM_WEIGHTS,
+  ATTACK_VEHICLE_ABILITY_MAP,
+  getSignatureAbilityForAttackCar,
+  isAttackCarAbilityPairValid,
 } from './attackConfig';
 import {
   applyAttackAction,
@@ -25,15 +29,34 @@ import {
 } from './attackEngine';
 import { getSegmentData } from './tracks';
 
-test('all 10 items and 5 abilities are defined with valid ranges and weights', () => {
+test('all 10 items, 7 Attack vehicles, and 7 signature abilities are defined with valid pairing and weights', () => {
   assert.equal(ATTACK_ITEM_IDS.length, 10);
-  assert.equal(ATTACK_ABILITY_IDS.length, 5);
+  assert.equal(ATTACK_CAR_IDS.length, 7);
+  assert.equal(ATTACK_ABILITY_IDS.length, 7);
   for (const id of ATTACK_ITEM_IDS) {
     assert.ok(ATTACK_ITEM_DEFS[id], `missing item ${id}`);
   }
-  for (const id of ATTACK_ABILITY_IDS) {
-    assert.ok(ATTACK_ABILITY_DEFS[id], `missing ability ${id}`);
+  const expectedPairs: Record<string, string> = {
+    attack_hornet: 'twin_feint',
+    attack_redline: 'afterburner',
+    attack_manta: 'blade_guard',
+    attack_icebreaker: 'frost_shot',
+    attack_ridgeback: 'rapid_rebuild',
+    attack_thunderbolt: 'arc_tap',
+    attack_jackal: 'rally_focus',
+  };
+  for (const carId of ATTACK_CAR_IDS) {
+    const abId = expectedPairs[carId];
+    assert.ok(abId, `missing expected mapping for ${carId}`);
+    assert.equal(ATTACK_VEHICLE_ABILITY_MAP[carId], abId);
+    assert.equal(getSignatureAbilityForAttackCar(carId), abId);
+    assert.equal(isAttackCarAbilityPairValid(carId, abId), true);
+    assert.ok(ATTACK_ABILITY_DEFS[abId as keyof typeof ATTACK_ABILITY_DEFS], `missing ability ${abId}`);
+    assert.equal(ATTACK_ABILITY_DEFS[abId as keyof typeof ATTACK_ABILITY_DEFS].attackCarId, carId);
   }
+  assert.equal(isAttackCarAbilityPairValid('attack_hornet', 'afterburner'), false);
+  assert.equal(isAttackCarAbilityPairValid('attack_manta', 'steel_skin'), false);
+  assert.equal(isAttackCarAbilityPairValid('attack_jackal', 'quick_shift'), false);
 
   // Exact MAD RUN weight sums
   const sum = (t: Record<string, number>) => Object.values(t).reduce((a, b) => a + b, 0);
@@ -118,7 +141,7 @@ test('simultaneous Shield vs hit tie-break favors valid Shield and prevents stac
     format: 'race',
     track,
     isLoop: true,
-    playerAbilities: { p1: 'steel_skin', p2: 'quick_shift' },
+    playerAbilities: { p1: 'blade_guard', p2: 'rally_focus' },
   });
   const cars: AttackCarStateInput[] = [
     { playerId: 'p1', x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: -30, speed: 30, currentS: 100, position: 1, connected: true },
@@ -137,14 +160,14 @@ test('simultaneous Shield vs hit tie-break favors valid Shield and prevents stac
   assert.equal(shRes.ok, true);
   assert.equal(state.players.p1.shieldSource, 'shield');
 
-  // Cannot stack Steel Skin while Shield is active
-  const steelRes = applyAttackAction(
+  // Cannot stack Blade Guard while Shield is active
+  const guardRes = applyAttackAction(
     state,
-    { actionId: 'a2', runId: 'tie_run', playerId: 'p1', kind: 'use_ability' },
+    { actionId: 'a2', runId: 'tie_run', playerId: 'p1', kind: 'use_ability', attackCarId: 'attack_manta', selectedAbility: 'blade_guard' },
     cars
   );
-  assert.equal(steelRes.ok, false);
-  assert.equal(steelRes.reason, 'shield_active');
+  assert.equal(guardRes.ok, false);
+  assert.equal(guardRes.reason, 'shield_active');
 
   // Exact timestamp tie: shieldUntilSec === elapsedSec MUST still block!
   state.elapsedSec = state.players.p1.shieldUntilSec;
@@ -163,7 +186,7 @@ test('idempotency rejects duplicate actionId and stale runId', () => {
     format: 'race',
     track,
     isLoop: true,
-    playerAbilities: { p1: 'quick_shift' },
+    playerAbilities: { p1: 'rally_focus' },
   });
   const cars: AttackCarStateInput[] = [
     { playerId: 'p1', x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: -20, speed: 20, currentS: 10, position: 1, connected: true },
@@ -195,7 +218,7 @@ test('No Lock retains seeker missile, Decoy intercepts missile and grants mini-b
     format: 'race',
     track,
     isLoop: true,
-    playerAbilities: { leader: 'decoy', chaser: 'quick_shift' },
+    playerAbilities: { leader: 'twin_feint', chaser: 'rally_focus' },
   });
   state.elapsedSec = 6.0;
   state.weaponsArmed = true;
@@ -287,4 +310,93 @@ test('katunje_ridge closed loop seam, width, length, and mystery boxes audit', (
     const groups = generateItemBoxGroups(t, evId);
     assert.ok(groups.length >= 7, `expected >= 7 groups on ${evId}, got ${groups.length}`);
   }
+});
+
+test('all 7 Attack vehicles enforce signature ability pairing and new abilities trigger expected combat effects', () => {
+  const track = getSegmentData('katunje_ridge');
+  const state = createAttackRunState({
+    runId: 'sig_run',
+    mapId: 'katunje_ridge',
+    format: 'race',
+    track,
+    isLoop: true,
+    playerAbilities: {
+      frost: 'frost_shot',
+      rebuild: 'rapid_rebuild',
+      arc: 'arc_tap',
+      target: 'afterburner',
+    },
+  });
+  state.elapsedSec = 6.0;
+  state.weaponsArmed = true;
+
+  const cars: AttackCarStateInput[] = [
+    { playerId: 'frost', x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: -25, speed: 25, currentS: 10, position: 2, connected: true, attackCarId: 'attack_icebreaker' },
+    { playerId: 'target', x: 0, y: 0, z: -15, yaw: 0, vx: 0, vz: -25, speed: 25, currentS: 25, position: 1, connected: true, attackCarId: 'attack_redline' },
+    { playerId: 'rebuild', x: 4, y: 0, z: 0, yaw: 0, vx: 0, vz: -20, speed: 20, currentS: 10, position: 3, connected: true, attackCarId: 'attack_ridgeback' },
+    { playerId: 'arc', x: 1, y: 0, z: -10, yaw: 0, vx: 0, vz: -20, speed: 20, currentS: 15, position: 4, connected: true, attackCarId: 'attack_thunderbolt' },
+  ];
+
+  // Mismatched vehicle + ability must be rejected
+  const mismatch = applyAttackAction(
+    state,
+    {
+      actionId: 'bad_1',
+      runId: 'sig_run',
+      playerId: 'frost',
+      kind: 'use_ability',
+      attackCarId: 'attack_icebreaker',
+      selectedAbility: 'afterburner',
+    },
+    cars
+  );
+  assert.equal(mismatch.ok, false);
+  assert.equal(mismatch.reason, 'ability_vehicle_mismatch');
+
+  // Target gets boost first so Arc Tap can strip it
+  const targetBoost = applyAttackAction(
+    state,
+    { actionId: 'ab_t', runId: 'sig_run', playerId: 'target', kind: 'use_ability', attackCarId: 'attack_redline', selectedAbility: 'afterburner' },
+    cars
+  );
+  assert.equal(targetBoost.ok, true);
+  assert.equal(targetBoost.abilityUsed, 'afterburner');
+  assert.ok(state.players.target.boostBonusFrac > 0);
+
+  // Arc Tap strips boost and jams offense within 16m
+  const arcRes = applyAttackAction(
+    state,
+    { actionId: 'ab_arc', runId: 'sig_run', playerId: 'arc', kind: 'use_ability', attackCarId: 'attack_thunderbolt', selectedAbility: 'arc_tap' },
+    cars
+  );
+  assert.equal(arcRes.ok, true);
+  assert.equal(arcRes.abilityUsed, 'arc_tap');
+  assert.equal(state.players.target.boostBonusFrac, 0);
+  assert.ok(state.players.target.pulseJammedUntilSec > state.elapsedSec);
+
+  // Advance past post-hit protection so Frost Shot can land
+  state.elapsedSec += 2.0;
+  const frostRes = applyAttackAction(
+    state,
+    { actionId: 'ab_fr', runId: 'sig_run', playerId: 'frost', kind: 'use_ability', attackCarId: 'attack_icebreaker', selectedAbility: 'frost_shot' },
+    cars
+  );
+  assert.equal(frostRes.ok, true);
+  assert.equal(frostRes.abilityUsed, 'frost_shot');
+  assert.ok(state.players.target.oilSlipUntilSec > state.elapsedSec);
+  assert.ok(state.players.target.pendingSpeedLossFrac > 0);
+
+  // Rapid Rebuild clears jam/oil debuffs and grants recovery protection
+  state.players.rebuild.pulseJammedUntilSec = state.elapsedSec + 2;
+  state.players.rebuild.oilSlipUntilSec = state.elapsedSec + 2;
+  const rebuildRes = applyAttackAction(
+    state,
+    { actionId: 'ab_rb', runId: 'sig_run', playerId: 'rebuild', kind: 'use_ability', attackCarId: 'attack_ridgeback', selectedAbility: 'rapid_rebuild' },
+    cars
+  );
+  assert.equal(rebuildRes.ok, true);
+  assert.equal(rebuildRes.abilityUsed, 'rapid_rebuild');
+  assert.equal(state.players.rebuild.pulseJammedUntilSec, 0);
+  assert.equal(state.players.rebuild.oilSlipUntilSec, 0);
+  assert.ok(state.players.rebuild.postHitProtectedUntilSec > state.elapsedSec);
 });

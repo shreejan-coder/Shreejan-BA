@@ -1,4 +1,4 @@
-import type { AttackAbilityId } from '../game/attackConfig';
+import type { AttackAbilityId, AttackCarId } from '../game/attackConfig';
 import type {
   AttackActionRequest,
   AttackCompactSnapshot,
@@ -235,6 +235,12 @@ export class NetworkManager {
     abilityId: AttackAbilityId
   ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
     return this.rtdbTransport.updateSelectedAbility(abilityId);
+  }
+
+  public async updateAttackCarId(
+    attackCarId: AttackCarId
+  ): Promise<AckResult<{ room: RoomStateSnapshot }>> {
+    return this.rtdbTransport.updateAttackCarId(attackCarId);
   }
 
   public submitAttackAction(action: AttackActionRequest): void {
