@@ -88,7 +88,7 @@ import {
 } from './types';
 import type { LocalTelemetryInput } from './VehicleSyncManager';
 
-const RTDB_TELEMETRY_INTERVAL_MS = 65; // ~15 Hz max when moving (smooth sync while Spark-friendly)
+const RTDB_TELEMETRY_INTERVAL_MS = 95; // ~10.5 Hz moving cadence (smooth interpolated sync while Spark & mobile-friendly)
 const RTDB_KEEPALIVE_MS = 1200;
 const RTDB_ROOM_STALE_MS = 15 * 60 * 1000;
 const RTDB_CONNECT_TIMEOUT_MS = 8500;
@@ -383,6 +383,11 @@ export class RtdbTransport {
 
   private telemetrySeq = 0;
   private lastTelemetrySentMs = 0;
+  private bytesSentTotal = 0;
+  private sentCountWindow = 0;
+  private sendRateWindowStartMs = Date.now();
+  private measuredSendRateHz = 0;
+  private lastPingMs = 0;
   private lastSentX = 0;
   private lastSentY = 0;
   private lastSentZ = 0;
@@ -422,6 +427,35 @@ export class RtdbTransport {
 
   public getSpawnProtectionUntilMs(): number {
     return this.spawnProtectionUntilMs;
+  }
+
+  public getDiagnostics(): {
+    connected: boolean;
+    pingMs: number;
+    jitterMs: number;
+    backoffMs: number;
+    sendRateHz: number;
+    bytesSentKb: number;
+    listeners: number;
+    trackedPlayers: number;
+  } {
+    const interp = this.interpolation.getDiagnostics();
+    const listeners =
+      (this.unsubConnected ? 1 : 0) +
+      (this.unsubOffset ? 1 : 0) +
+      (this.unsubPublicRooms ? 1 : 0) +
+      this.roomUnsubs.length +
+      this.attackUnsubs.length;
+    return {
+      connected: this.rtdbConnected,
+      pingMs: this.lastPingMs,
+      jitterMs: interp.avgJitterMs,
+      backoffMs: interp.avgBackoffMs,
+      sendRateHz: this.measuredSendRateHz,
+      bytesSentKb: Math.round((this.bytesSentTotal / 1024) * 10) / 10,
+      listeners,
+      trackedPlayers: interp.trackedPlayers,
+    };
   }
 
   private getEstimatedServerNow(): number {
@@ -518,7 +552,9 @@ export class RtdbTransport {
         sawConnectedOnce = true;
         this.clearWatchdog();
         this.setStatus('connected', null);
-        this.callbacks.onPingUpdate?.(Math.max(15, Math.min(250, Math.abs(Math.round(this.serverOffsetMs)) || 45)));
+        const pingMs = Math.max(15, Math.min(250, Math.abs(Math.round(this.serverOffsetMs)) || 45));
+        this.lastPingMs = pingMs;
+        this.callbacks.onPingUpdate?.(pingMs);
         const liveUid = getFirebaseAuth()?.currentUser?.uid ?? this.authUid;
         if (liveUid) {
           this.authUid = liveUid;
@@ -2258,6 +2294,20 @@ export class RtdbTransport {
       wasRecovery: Boolean(input.wasRecovery),
       updatedAt: now,
     };
+
+    try {
+      this.bytesSentTotal += JSON.stringify(payload).length;
+    } catch {
+      this.bytesSentTotal += 380;
+    }
+    this.sentCountWindow += 1;
+    const nowWall = Date.now();
+    const winMs = nowWall - this.sendRateWindowStartMs;
+    if (winMs >= 2000) {
+      this.measuredSendRateHz = Math.round(((this.sentCountWindow * 1000) / winMs) * 10) / 10;
+      this.sentCountWindow = 0;
+      this.sendRateWindowStartMs = nowWall;
+    }
 
     void set(
       ref(rtdb, `lobbies/${this.activeRoomCode}/telemetry/${uid}`),

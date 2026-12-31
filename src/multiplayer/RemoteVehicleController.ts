@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { getEffectiveCarColorId, tintGlbCarPaint } from '../game/carPaint';
 import type { GlbCarLibrary } from '../game/glbCarLoader';
-import { createGlbRallyCar, createRallyCar, type RallyCarRig } from '../game/models';
+import {
+  createGlbRallyCar,
+  createRallyCar,
+  disposeRallyCarRig,
+  type RallyCarRig,
+} from '../game/models';
 import {
   createNepalPlateTextures,
   type NepalPlateTexturePair,
@@ -19,6 +24,7 @@ interface RemoteEntity {
   player: RoomPlayerSnapshot;
   rig: RallyCarRig | null;
   nameSprite: THREE.Sprite | null;
+  nameCanvas: HTMLCanvasElement | null;
   labelKey: string;
   hornUntilMs: number;
   headlightBeams: THREE.Group | null;
@@ -54,16 +60,20 @@ export class RemoteVehicleController {
     private isMobile = false
   ) {}
 
-  private buildNameSprite(params: {
-    displayName: string;
-    isHost: boolean;
-    connected: boolean;
-    distanceMeters: number;
-    hornActive: boolean;
-  }): THREE.Sprite {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 64;
+  private updateNameSprite(
+    existing: THREE.Sprite | null,
+    canvasRef: HTMLCanvasElement | null,
+    params: {
+      displayName: string;
+      isHost: boolean;
+      connected: boolean;
+      distanceMeters: number;
+      hornActive: boolean;
+    }
+  ): { sprite: THREE.Sprite; canvas: HTMLCanvasElement } {
+    const canvas = canvasRef ?? document.createElement('canvas');
+    if (canvas.width !== 256) canvas.width = 256;
+    if (canvas.height !== 64) canvas.height = 64;
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.clearRect(0, 0, 256, 64);
@@ -108,6 +118,11 @@ export class RemoteVehicleController {
       ctx.fill();
     }
 
+    if (existing && existing.material.map instanceof THREE.CanvasTexture) {
+      existing.material.map.needsUpdate = true;
+      return { sprite: existing, canvas };
+    }
+
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     const mat = new THREE.SpriteMaterial({
@@ -119,7 +134,7 @@ export class RemoteVehicleController {
     const sprite = new THREE.Sprite(mat);
     sprite.scale.set(2.35, 0.58, 1);
     sprite.position.set(0, 2.08, 0);
-    return sprite;
+    return { sprite, canvas };
   }
 
   private buildCarRig(
@@ -169,15 +184,16 @@ export class RemoteVehicleController {
 
     const labelKey = `${entity.player.displayName}|${entity.player.isHost}|${entity.player.connected}|0|0`;
     entity.labelKey = labelKey;
-    const sprite = this.buildNameSprite({
+    const nameInit = this.updateNameSprite(null, null, {
       displayName: entity.player.displayName,
       isHost: entity.player.isHost,
       connected: entity.player.connected,
       distanceMeters: 0,
       hornActive: false,
     });
-    entity.nameSprite = sprite;
-    rig.group.add(sprite);
+    entity.nameSprite = nameInit.sprite;
+    entity.nameCanvas = nameInit.canvas;
+    rig.group.add(nameInit.sprite);
 
     // Nitro flames
     if (!this.nitroFlameGeo) {
@@ -257,6 +273,7 @@ export class RemoteVehicleController {
   private disposeEntityVisuals(entity: RemoteEntity): void {
     if (entity.rig) {
       this.scene.remove(entity.rig.group);
+      disposeRallyCarRig(entity.rig);
       entity.rig = null;
     }
     if (entity.nameSprite) {
@@ -264,6 +281,7 @@ export class RemoteVehicleController {
       entity.nameSprite.material.dispose();
       entity.nameSprite = null;
     }
+    entity.nameCanvas = null;
     if (entity.flameMat) {
       entity.flameMat.dispose();
       entity.flameMat = null;
@@ -298,6 +316,7 @@ export class RemoteVehicleController {
           player: p,
           rig: null,
           nameSprite: null,
+          nameCanvas: null,
           labelKey: '',
           hornUntilMs: 0,
           headlightBeams: null,
@@ -465,27 +484,34 @@ export class RemoteVehicleController {
           ent.nameSprite.visible = false;
         } else {
           ent.nameSprite.visible = true;
-          const distBucket = Math.round(dist / 10) * 10;
+          const distBucket = Math.round(dist / 15) * 15;
           const hornActive = nowMs < ent.hornUntilMs ? 1 : 0;
           const nextKey = `${ent.player.displayName}|${ent.player.isHost}|${ent.player.connected}|${distBucket}|${hornActive}`;
           if (nextKey !== ent.labelKey) {
             ent.labelKey = nextKey;
-            ent.rig.group.remove(ent.nameSprite);
-            ent.nameSprite.material.map?.dispose();
-            ent.nameSprite.material.dispose();
-            ent.nameSprite = this.buildNameSprite({
+            const updated = this.updateNameSprite(ent.nameSprite, ent.nameCanvas, {
               displayName: ent.player.displayName,
               isHost: ent.player.isHost,
               connected: ent.player.connected,
               distanceMeters: dist,
               hornActive: hornActive === 1,
             });
-            ent.rig.group.add(ent.nameSprite);
+            ent.nameCanvas = updated.canvas;
+            if (updated.sprite !== ent.nameSprite) {
+              ent.nameSprite = updated.sprite;
+              ent.rig.group.add(ent.nameSprite);
+            }
           }
           const scaleFactor = Math.max(0.88, Math.min(2.1, 0.94 + dist / 105));
           ent.nameSprite.scale.set(2.35 * scaleFactor, 0.58 * scaleFactor, 1);
         }
       }
+    }
+  }
+
+  public applyMaterialQuality(applyFn: (rig: RallyCarRig) => void): void {
+    for (const ent of this.entities.values()) {
+      if (ent.rig) applyFn(ent.rig);
     }
   }
 

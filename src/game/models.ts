@@ -131,6 +131,58 @@ export interface RallyCarRig {
   headlightMats?: THREE.MeshStandardMaterial[];
   shadowDisc: THREE.Mesh;
   customPivot?: THREE.Group;
+  ownedMaterials?: THREE.Material[];
+  ownedGeometries?: THREE.BufferGeometry[];
+}
+
+/**
+ * Safely disposes materials & geometries created exclusively for a single car rig instance
+ * (cloned body materials, brake lights, license plate face materials, shadow disc).
+ * Shared GLB template geometries and shared textures are NEVER disposed here.
+ */
+export function disposeRallyCarRig(rig: RallyCarRig | null | undefined): void {
+  if (!rig) return;
+  const disposedMats = new Set<THREE.Material>();
+  const safeDisposeMat = (m: THREE.Material | null | undefined) => {
+    if (!m || disposedMats.has(m)) return;
+    disposedMats.add(m);
+    m.dispose();
+  };
+  if (rig.ownedMaterials) {
+    for (const m of rig.ownedMaterials) {
+      safeDisposeMat(m);
+    }
+  }
+  safeDisposeMat(rig.brakeLightsMat);
+  if (rig.brakeLightMats) {
+    for (const m of rig.brakeLightMats) safeDisposeMat(m);
+  }
+  if (rig.brakeGlowGroup) {
+    rig.brakeGlowGroup.traverse((obj) => {
+      if (obj instanceof THREE.Sprite && obj.material instanceof THREE.Material) {
+        safeDisposeMat(obj.material);
+      }
+    });
+  }
+  if (rig.shadowDisc) {
+    const sm = rig.shadowDisc.material;
+    if (Array.isArray(sm)) sm.forEach(safeDisposeMat);
+    else safeDisposeMat(sm);
+  }
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const safeDisposeGeo = (g: THREE.BufferGeometry | null | undefined) => {
+    if (!g || disposedGeos.has(g)) return;
+    disposedGeos.add(g);
+    g.dispose();
+  };
+  if (rig.ownedGeometries) {
+    for (const g of rig.ownedGeometries) {
+      safeDisposeGeo(g);
+    }
+  }
+  if (rig.shadowDisc?.geometry) {
+    safeDisposeGeo(rig.shadowDisc.geometry);
+  }
 }
 
 export function createRallyCar(
@@ -667,7 +719,17 @@ export function createGlbRallyCar(
       defaultRearZ: scaledLengthZ * 0.49,
       defaultFrontZ: -scaledLengthZ * 0.49,
     });
-  bodyGroup.add(createMountedLicensePlates(plateTextures, resolvedAnchors));
+  const platesGroup = createMountedLicensePlates(plateTextures, resolvedAnchors);
+  const ownedMaterials: THREE.Material[] = [...clonedMaterials.values()];
+  platesGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!ownedMaterials.includes(m)) ownedMaterials.push(m);
+      }
+    }
+  });
+  bodyGroup.add(platesGroup);
 
   const brakeLightsMat = new THREE.MeshStandardMaterial({
     color: 0x450000,
@@ -678,6 +740,7 @@ export function createGlbRallyCar(
     envMapIntensity: 0.18,
     toneMapped: false,
   });
+  ownedMaterials.push(brakeLightsMat);
   const { brakeLightMats, brakeGlowGroup } = setupGlbBrakeLights(
     bodyGroup,
     brakeLightsMat,
@@ -686,25 +749,25 @@ export function createGlbRallyCar(
 
   const wheelRig = rigGlbCarWheels(bodyGroup);
 
-  const shadowDisc = new THREE.Mesh(
-    new THREE.PlaneGeometry(
-      Math.max(2.15, scaledWidthX * 1.18),
-      Math.max(4.25, scaledLengthZ * 1.07)
-    ),
-    new THREE.MeshBasicMaterial({
-      map: textures.contactShadow,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    })
+  const shadowGeo = new THREE.PlaneGeometry(
+    Math.max(2.15, scaledWidthX * 1.18),
+    Math.max(4.25, scaledLengthZ * 1.07)
   );
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: textures.contactShadow,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const shadowDisc = new THREE.Mesh(shadowGeo, shadowMat);
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.y = 0.044;
   shadowDisc.renderOrder = 3;
   group.add(shadowDisc);
+  ownedMaterials.push(shadowMat);
 
   return {
     group,
@@ -716,6 +779,8 @@ export function createGlbRallyCar(
     brakeLightMats,
     brakeGlowGroup,
     shadowDisc,
+    ownedMaterials,
+    ownedGeometries: [shadowGeo],
   };
 }
 

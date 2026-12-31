@@ -70,6 +70,7 @@ function packetToSample(p: VehicleStatePacket): InterpolatedVehicleSample {
 export class NetworkInterpolationBuffer {
   private buffers = new Map<string, VehicleStatePacket[]>();
   private adaptiveBackoffMs = new Map<string, number>();
+  private jitterMs = new Map<string, number>();
   private clockOffsetMs = 0;
 
   public updateClockOffset(serverNowMs: number, clientNowMs = Date.now()): void {
@@ -111,6 +112,10 @@ export class NetworkInterpolationBuffer {
           Math.min(MAX_INTERPOLATION_BACKOFF_MS, gapMs * 1.45)
         );
         this.adaptiveBackoffMs.set(packet.playerId, prev * 0.85 + target * 0.15);
+        const expectedGapMs = 95;
+        const jitterSample = Math.abs(gapMs - expectedGapMs);
+        const prevJitter = this.jitterMs.get(packet.playerId) ?? 0;
+        this.jitterMs.set(packet.playerId, prevJitter * 0.82 + jitterSample * 0.18);
       }
     }
 
@@ -132,11 +137,35 @@ export class NetworkInterpolationBuffer {
   public removePlayer(playerId: string): void {
     this.buffers.delete(playerId);
     this.adaptiveBackoffMs.delete(playerId);
+    this.jitterMs.delete(playerId);
   }
 
   public clear(): void {
     this.buffers.clear();
     this.adaptiveBackoffMs.clear();
+    this.jitterMs.clear();
+  }
+
+  public getDiagnostics(): {
+    trackedPlayers: number;
+    avgBackoffMs: number;
+    avgJitterMs: number;
+  } {
+    const trackedPlayers = this.buffers.size;
+    if (trackedPlayers === 0) {
+      return { trackedPlayers: 0, avgBackoffMs: DEFAULT_INTERPOLATION_BACKOFF_MS, avgJitterMs: 0 };
+    }
+    let backoffSum = 0;
+    let jitterSum = 0;
+    for (const pid of this.buffers.keys()) {
+      backoffSum += this.adaptiveBackoffMs.get(pid) ?? DEFAULT_INTERPOLATION_BACKOFF_MS;
+      jitterSum += this.jitterMs.get(pid) ?? 0;
+    }
+    return {
+      trackedPlayers,
+      avgBackoffMs: Math.round(backoffSum / trackedPlayers),
+      avgJitterMs: Math.round(jitterSum / trackedPlayers),
+    };
   }
 
   public getLatestPacket(playerId: string): VehicleStatePacket | null {

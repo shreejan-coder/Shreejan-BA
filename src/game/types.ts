@@ -241,7 +241,18 @@ export interface BotStandingsEntry {
 
 export type LocalWeatherPreview = 'clear' | 'rain' | 'mist' | 'snow' | 'random';
 
-export type DiagShaderView = 'final' | 'base' | 'normals' | 'direct' | 'env';
+export type DiagShaderView = 'final' | 'base' | 'normals' | 'direct' | 'env' | 'shadow' | 'ao';
+
+export interface NetDiagnostics {
+  connected: boolean;
+  pingMs: number;
+  jitterMs: number;
+  backoffMs: number;
+  sendRateHz: number;
+  bytesSentKb: number;
+  listeners: number;
+  trackedPlayers: number;
+}
 
 export interface RenderingDiagnostics {
   buildRev?: string;
@@ -269,6 +280,10 @@ export interface RenderingDiagnostics {
   vegErrors: number;
   carErrors: number;
   fallbacks: string[];
+  p95FrameTimeMs?: number;
+  activeParticles?: number;
+  adaptiveLowQuality?: boolean;
+  net?: NetDiagnostics;
 }
 
 export interface PerfStats {

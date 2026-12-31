@@ -1957,13 +1957,22 @@ export class ChunkManager {
                   !isRoadsideFoliageBlocked(bx, bz) &&
                   treeGrid.clearsTreeTrunks(bx, bz, BUSH_TO_TREE_MIN_DIST)
                 ) {
-                  const by = sampleLocalChunkHeight(bx, bz);
-                  if (by >= samp.point.y - 2.6) {
+                  const bushScale = 0.92 + ((slice.index + bc) % 4) * 0.18;
+                  const bRad = 0.95 * bushScale;
+                  const byCenter = sampleLocalChunkHeight(bx, bz);
+                  if (byCenter >= samp.point.y - 2.6) {
+                    const minBushY = Math.min(
+                      byCenter,
+                      sampleLocalChunkHeight(bx + bRad, bz),
+                      sampleLocalChunkHeight(bx - bRad, bz),
+                      sampleLocalChunkHeight(bx, bz + bRad),
+                      sampleLocalChunkHeight(bx, bz - bRad)
+                    );
                     bushPts.push({
                       x: bx,
-                      y: by - 0.1,
+                      y: minBushY - 0.24,
                       z: bz,
-                      s: 0.92 + ((slice.index + bc) % 4) * 0.18,
+                      s: bushScale,
                       trunkScaleY: 1,
                       ry: slice.index * 1.9 + side + bc * 2.1,
                       color: leafShades[(slice.index + bc + (side > 0 ? 1 : 0)) % leafShades.length],

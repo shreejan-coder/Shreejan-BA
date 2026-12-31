@@ -1916,6 +1916,7 @@ export default function App() {
       canEscapeResume: () => !settingsOpenRef.current && !loadingInFlightRef.current,
     });
     engineRef.current = engine;
+    engine.setNetDiagnosticsProvider(() => networkRef.current?.getDiagnostics() ?? null);
     engine.setTouchSteeringSensitivity(mobileControlsConfig.steeringSensitivity);
 
     const autoPhaseParam = params.get('autophase');

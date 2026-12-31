@@ -172,11 +172,11 @@ function attachVegetationFoliageShader(
         float sunHeight = clamp(_vegSunN.y * 2.2 + 0.18, 0.0, 1.0);
         float _bl = clamp(dot(-vegViewDir, _vegSunN), 0.0, 1.0);
         float backLit = _bl * _bl * _bl;
-        gl_FragColor.rgb += ${sssColor} * (backLit * 0.14 * vCanopyMask * sunHeight);
+        gl_FragColor.rgb = max(gl_FragColor.rgb + ${sssColor} * (backLit * 0.14 * vCanopyMask * sunHeight), vec3(0.0));
         #include <dithering_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => `${cacheKey}_snow_v2`;
+  mat.customProgramCacheKey = () => `${cacheKey}_${isSakura ? 'sak' : 'fol'}_snow_v3`;
 }
 
 /**

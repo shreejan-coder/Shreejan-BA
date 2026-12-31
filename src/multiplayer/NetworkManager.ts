@@ -255,6 +255,10 @@ export class NetworkManager {
     return this.rtdbTransport.getLatestAttackSnapshot();
   }
 
+  public getDiagnostics() {
+    return this.rtdbTransport.getDiagnostics();
+  }
+
   public dispose(): void {
     this.disposed = true;
     this.interpolation.clear();

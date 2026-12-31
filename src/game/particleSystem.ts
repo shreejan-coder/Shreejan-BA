@@ -578,6 +578,16 @@ export class EnhancedParticleSystem {
     this.splashAlphaAttr.needsUpdate = true;
   }
 
+  public getActiveParticleCount(): number {
+    let count = 0;
+    for (let i = 0; i < SMOKE_CAPACITY; i++) if (this.smokePool[i].active) count++;
+    for (let i = 0; i < PEBBLE_CAPACITY; i++) if (this.pebblePool[i].active) count++;
+    for (let i = 0; i < SPARK_CAPACITY; i++) if (this.sparkPool[i].active) count++;
+    for (let i = 0; i < SPLASH_CAPACITY; i++) if (this.splashPool[i].active) count++;
+    if (this.mistMesh.visible) count += MIST_CAPACITY;
+    return count;
+  }
+
   public update(dt: number, camera: THREE.Camera, input: ParticleEmitInput): void {
     if (!this.group.visible) return;
     this.elapsedSec += dt;

@@ -13,6 +13,7 @@ import {
   loadGraphicsSettings,
   MOBILE_BRIGHTNESS_MIGRATION_KEY,
   MOBILE_DEFAULT_BRIGHTNESS,
+  stepAdaptiveLowQuality,
   stepAdaptiveScale,
   type HardwareCapabilityReport,
 } from './graphicsSettings';
@@ -171,3 +172,30 @@ test('default brightness is 150% on mobile and 70% on desktop with one-time migr
     (globalThis as { window?: unknown }).window = prevWindow;
   }
 });
+
+test('stepAdaptiveLowQuality drops after sustained slow frames and recovers with headroom', () => {
+  let state = { nextLow: false, slowTimerSec: 0, fastTimerSec: 0, changed: false };
+  for (let i = 0; i < 16; i++) {
+    state = stepAdaptiveLowQuality({
+      currentlyLow: state.nextLow,
+      avgFrameMs: 42,
+      dtSec: 0.25,
+      slowTimerSec: state.slowTimerSec,
+      fastTimerSec: state.fastTimerSec,
+    });
+  }
+  assert.equal(state.nextLow, true);
+
+  let rec = { nextLow: true, slowTimerSec: 0, fastTimerSec: 0, changed: false };
+  for (let i = 0; i < 26; i++) {
+    rec = stepAdaptiveLowQuality({
+      currentlyLow: rec.nextLow,
+      avgFrameMs: 14,
+      dtSec: 0.25,
+      slowTimerSec: rec.slowTimerSec,
+      fastTimerSec: rec.fastTimerSec,
+    });
+  }
+  assert.equal(rec.nextLow, false);
+});
+

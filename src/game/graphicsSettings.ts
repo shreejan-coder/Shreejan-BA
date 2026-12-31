@@ -596,3 +596,42 @@ export function stepAdaptiveScale(params: {
 
   return { nextScale, lowTimerSec: lowTimer, highTimerSec: highTimer, changed };
 }
+
+/**
+ * Reversible hysteresis helper for prop/shadow low-quality fallback.
+ * Drops to low quality after sustained slow frames (>32 ms for 3.5 s) and
+ * recovers automatically once headroom returns (<22 ms for 6.0 s).
+ */
+export function stepAdaptiveLowQuality(params: {
+  currentlyLow: boolean;
+  avgFrameMs: number;
+  dtSec: number;
+  slowTimerSec: number;
+  fastTimerSec: number;
+}): {
+  nextLow: boolean;
+  slowTimerSec: number;
+  fastTimerSec: number;
+  changed: boolean;
+} {
+  const safeDt = Math.max(0, Math.min(0.25, params.dtSec));
+  if (!params.currentlyLow) {
+    const slowTimer =
+      params.avgFrameMs > 32
+        ? params.slowTimerSec + safeDt
+        : Math.max(0, params.slowTimerSec - safeDt * 1.5);
+    if (slowTimer >= 3.5) {
+      return { nextLow: true, slowTimerSec: 0, fastTimerSec: 0, changed: true };
+    }
+    return { nextLow: false, slowTimerSec: slowTimer, fastTimerSec: 0, changed: false };
+  }
+  const fastTimer =
+    params.avgFrameMs < 22
+      ? params.fastTimerSec + safeDt
+      : Math.max(0, params.fastTimerSec - safeDt * 1.2);
+  if (fastTimer >= 6.0) {
+    return { nextLow: false, slowTimerSec: 0, fastTimerSec: 0, changed: true };
+  }
+  return { nextLow: true, slowTimerSec: 0, fastTimerSec: fastTimer, changed: false };
+}
+

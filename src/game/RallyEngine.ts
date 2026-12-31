@@ -22,6 +22,7 @@ import {
   getWeatherParticleLimit,
   loadGraphicsSettings,
   probeHardwareCapabilities,
+  stepAdaptiveLowQuality,
   stepAdaptiveScale,
   type GraphicsSettings,
 } from './graphicsSettings';
@@ -99,6 +100,7 @@ import {
   createCustomRallyCar,
   createGlbRallyCar,
   createRallyCar,
+  disposeRallyCarRig,
   type RallyCarRig,
 } from './models';
 import {
@@ -594,7 +596,11 @@ export class RallyEngine {
 
   // Performance telemetry & adaptive quality
   private smoothedFrameMs = 16.6;
+  private frameMsRing = new Float32Array(120);
+  private frameMsCursor = 0;
+  private frameMsFilled = 0;
   private slowFrameSeconds = 0;
+  private fastFrameSeconds = 0;
   private adaptiveQualityScale = 1.0;
   private adaptiveLowTimer = 0;
   private adaptiveHighTimer = 0;
@@ -609,12 +615,13 @@ export class RallyEngine {
     loadedChunks: 0,
     triangles: 0,
   };
+  private netDiagProvider: (() => import('./types').NetDiagnostics | null) | null = null;
 
   // Sky-matched HDRI PMREM cache, GPU capability probe, GPU-instanced FBM particles, and skid decals
   private gpuCaps!: GpuCapabilities;
   private contextLost = false;
   private desktopGlOverride = false;
-  private diagShaderView: 'final' | 'base' | 'normals' | 'direct' | 'env' = 'final';
+  private diagShaderView: 'final' | 'base' | 'normals' | 'direct' | 'env' | 'shadow' | 'ao' = 'final';
   private diagOrigMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   private diagTempMaterials: THREE.Material[] = [];
   private hdriEnv: HdriEnvironmentCache;
@@ -647,7 +654,8 @@ export class RallyEngine {
         this.gpuCaps
       );
       this.hdriEnv.applyToScene(this.scene, this.lastFixedTimePhase);
-      this.applyVehicleMaterialQualityToRig(this.carRig);
+      this.applyVehicleMaterialQualityToAllRigs();
+      this.renderer.shadowMap.needsUpdate = true;
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       if (w > 0 && h > 0) {
@@ -1217,6 +1225,7 @@ export class RallyEngine {
     for (const bot of this.bots) {
       if (bot.rig) {
         this.scene.remove(bot.rig.group);
+        disposeRallyCarRig(bot.rig);
         bot.rig = null;
       }
     }
@@ -1484,6 +1493,7 @@ export class RallyEngine {
   private rebuildPlayerCarMeshOnly(): void {
     if (this.carRig) {
       this.scene.remove(this.carRig.group);
+      disposeRallyCarRig(this.carRig);
       this.carRig = null;
       this.playerNitroFlames = null;
     }
@@ -1579,6 +1589,22 @@ export class RallyEngine {
             ? 0.72
             : 0.88;
     }
+  }
+
+  private applyVehicleMaterialQualityToAllRigs(): void {
+    this.applyVehicleMaterialQualityToRig(this.carRig);
+    for (const bot of this.bots) {
+      if (bot.rig) this.applyVehicleMaterialQualityToRig(bot.rig);
+    }
+    this.remoteController?.applyMaterialQuality((rig) =>
+      this.applyVehicleMaterialQualityToRig(rig)
+    );
+  }
+
+  public setNetDiagnosticsProvider(
+    provider: (() => import('./types').NetDiagnostics | null) | null
+  ): void {
+    this.netDiagProvider = provider;
   }
 
   private rebuildCarMesh(): void {
@@ -1850,7 +1876,7 @@ export class RallyEngine {
     };
   }
 
-  public getDiagShaderView(): 'final' | 'base' | 'normals' | 'direct' | 'env' {
+  public getDiagShaderView(): 'final' | 'base' | 'normals' | 'direct' | 'env' | 'shadow' | 'ao' {
     return this.diagShaderView;
   }
 
@@ -1865,7 +1891,7 @@ export class RallyEngine {
     this.diagTempMaterials = [];
   }
 
-  public setDiagShaderView(view: 'final' | 'base' | 'normals' | 'direct' | 'env'): void {
+  public setDiagShaderView(view: 'final' | 'base' | 'normals' | 'direct' | 'env' | 'shadow' | 'ao'): void {
     this.restoreDiagMaterials();
     this.diagShaderView = view;
     if (view === 'final') {
@@ -1910,6 +1936,20 @@ export class RallyEngine {
           alphaTest: src.alphaTest,
           transparent: src.transparent,
           opacity: src.opacity,
+        });
+      } else if (view === 'shadow') {
+        // Pure neutral white receiver reveals crisp shadow map coverage & contact shadows
+        next = new THREE.MeshLambertMaterial({
+          color: 0xe5e7eb,
+          side: src.side,
+        });
+      } else if (view === 'ao') {
+        // Displays material AO map if present, otherwise neutral gray
+        next = new THREE.MeshBasicMaterial({
+          map: std?.aoMap ?? null,
+          color: std?.aoMap ? 0xffffff : 0x9ca3af,
+          side: src.side,
+          toneMapped: false,
         });
       } else {
         // 'env' view: pure chrome mirror reveals live PMREM cubemap reflections across the scene
@@ -2096,7 +2136,7 @@ export class RallyEngine {
     }
     const envActive = Boolean(this.scene.environment);
     if (envActive !== hadEnv) {
-      this.applyVehicleMaterialQualityToRig(this.carRig);
+      this.applyVehicleMaterialQualityToAllRigs();
     }
     // When PMREM is unavailable on mobile/software GPUs, boost hemi & rim fill subtly so
     // vehicles, foliage, walls, and snowy roads stay rich and evenly illuminated without IBL.
@@ -4214,6 +4254,16 @@ export class RallyEngine {
 
   private updatePerfStats(rawFrameMs: number): void {
     this.smoothedFrameMs = this.smoothedFrameMs * 0.88 + rawFrameMs * 0.12;
+    this.frameMsRing[this.frameMsCursor] = rawFrameMs;
+    this.frameMsCursor = (this.frameMsCursor + 1) % this.frameMsRing.length;
+    if (this.frameMsFilled < this.frameMsRing.length) this.frameMsFilled++;
+    let p95FrameTimeMs = this.smoothedFrameMs;
+    if (this.frameMsFilled >= 10) {
+      const slice = Array.from(this.frameMsRing.subarray(0, this.frameMsFilled)).sort((a, b) => a - b);
+      const idx = Math.min(slice.length - 1, Math.floor(slice.length * 0.95));
+      p95FrameTimeMs = Math.round(slice[idx] * 10) / 10;
+    }
+
     this.perfStats.frameTimeMs = Math.round(this.smoothedFrameMs * 10) / 10;
     this.perfStats.fps = Math.max(
       1,
@@ -4274,6 +4324,10 @@ export class RallyEngine {
       vegErrors,
       carErrors,
       fallbacks: fallbackList,
+      p95FrameTimeMs,
+      activeParticles: this.enhancedParticles?.getActiveParticleCount() ?? 0,
+      adaptiveLowQuality: this.adaptiveLowQuality,
+      net: this.netDiagProvider?.() ?? undefined,
     };
 
     // Adaptive quality scaling with hysteresis (only when autoOptimize is enabled & hardware GPU)
@@ -4306,17 +4360,20 @@ export class RallyEngine {
       }
     }
 
-    // Legacy prop density fallback for severe sustained frame drops
+    // Reversible prop density fallback with hysteresis so temporary spikes never lock low quality forever
     if (!this.isSoftwareGl) {
-      if (this.smoothedFrameMs > 30 && !this.adaptiveLowQuality) {
-        this.slowFrameSeconds += rawFrameMs / 1000;
-        if (this.slowFrameSeconds > 2.5) {
-          this.slowFrameSeconds = 0;
-          this.adaptiveLowQuality = true;
-          this.world?.chunkManager.setLowQuality(true);
-        }
-      } else {
-        this.slowFrameSeconds = 0;
+      const lqStep = stepAdaptiveLowQuality({
+        currentlyLow: this.adaptiveLowQuality,
+        avgFrameMs: this.smoothedFrameMs,
+        dtSec: rawFrameMs / 1000,
+        slowTimerSec: this.slowFrameSeconds,
+        fastTimerSec: this.fastFrameSeconds,
+      });
+      this.slowFrameSeconds = lqStep.slowTimerSec;
+      this.fastFrameSeconds = lqStep.fastTimerSec;
+      if (lqStep.changed) {
+        this.adaptiveLowQuality = lqStep.nextLow;
+        this.world?.chunkManager.setLowQuality(lqStep.nextLow);
       }
     }
   }

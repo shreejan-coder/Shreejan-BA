@@ -347,7 +347,12 @@ export function RaceHud({
               </div>
               <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-zinc-300">
                 <span>Frame Time</span>
-                <span className="text-right text-white">{hud.perf.frameTimeMs.toFixed(1)} ms</span>
+                <span className="text-right text-white">
+                  {hud.perf.frameTimeMs.toFixed(1)} ms
+                  {typeof hud.perf.diag?.p95FrameTimeMs === 'number'
+                    ? ` (p95 ${hud.perf.diag.p95FrameTimeMs.toFixed(1)})`
+                    : ''}
+                </span>
                 <span>Draw Calls</span>
                 <span className="text-right text-white">{hud.perf.drawCalls}</span>
                 <span>Triangles</span>
@@ -378,13 +383,17 @@ export function RaceHud({
                     <span className="text-right text-white">
                       {hud.perf.diag.envMapActive ? 'PMREM' : 'Hemi'} · {hud.perf.diag.contextLost ? 'LOST' : 'OK'} · {hud.perf.diag.glError ?? 'OK'}
                     </span>
-                    <span>Mode</span>
+                    <span>Mode / Adapt</span>
                     <span className="text-right text-white">
-                      {hud.perf.diag.desktopGlMode ? 'DesktopGL' : hud.perf.diag.mobileProfile ? 'Mobile' : 'Desktop'}
+                      {hud.perf.diag.desktopGlMode ? 'DesktopGL' : hud.perf.diag.mobileProfile ? 'Mobile' : 'Desktop'} · {hud.perf.diag.adaptiveLowQuality ? 'LowFB' : 'Full'}
                     </span>
                     <span>Textures / Geo</span>
                     <span className="text-right text-white">
                       {hud.perf.diag.textureCount} / {hud.perf.diag.geometryCount}
+                    </span>
+                    <span>Particles</span>
+                    <span className="text-right text-white">
+                      {hud.perf.diag.activeParticles ?? 0}
                     </span>
                     <span>MaxTex / Units</span>
                     <span className="text-right text-white">
@@ -398,6 +407,18 @@ export function RaceHud({
                     <span className="text-right text-white">
                       {hud.perf.diag.vegErrors} / {hud.perf.diag.carErrors}
                     </span>
+                    {hud.perf.diag.net && (
+                      <>
+                        <span>Net (Ping / Jit)</span>
+                        <span className="text-right text-white">
+                          {hud.perf.diag.net.connected ? `${hud.perf.diag.net.pingMs}ms / ${hud.perf.diag.net.jitterMs}ms` : 'Offline'}
+                        </span>
+                        <span>Net (Hz / KB / L)</span>
+                        <span className="text-right text-white">
+                          {hud.perf.diag.net.sendRateHz} Hz / {hud.perf.diag.net.bytesSentKb} KB / {hud.perf.diag.net.listeners}
+                        </span>
+                      </>
+                    )}
                     {hud.perf.diag.fallbacks.length > 0 && (
                       <>
                         <span className="col-span-2 text-[10px] text-amber-300/90 mt-0.5 truncate" title={hud.perf.diag.fallbacks.join(', ')}>
@@ -407,7 +428,7 @@ export function RaceHud({
                     )}
                     {diagControlsEnabled && onSetDiagView && (
                       <div className="col-span-2 mt-1.5 pt-1.5 border-t border-zinc-700/80 pointer-events-auto flex flex-wrap gap-1">
-                        {(['final', 'base', 'normals', 'direct', 'env'] as DiagShaderView[]).map((v) => (
+                        {(['final', 'base', 'normals', 'direct', 'env', 'shadow', 'ao'] as DiagShaderView[]).map((v) => (
                           <button
                             key={v}
                             type="button"
@@ -421,6 +442,24 @@ export function RaceHud({
                             {v}
                           </button>
                         ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const safeReport = {
+                              fps: hud.perf.fps,
+                              frameTimeMs: hud.perf.frameTimeMs,
+                              drawCalls: hud.perf.drawCalls,
+                              triangles: hud.perf.triangles,
+                              loadedChunks: hud.perf.loadedChunks,
+                              renderScale: hud.perf.renderScale,
+                              diag: hud.perf.diag,
+                            };
+                            void navigator.clipboard?.writeText(JSON.stringify(safeReport, null, 2)).catch(() => {});
+                          }}
+                          className="px-1.5 py-0.5 rounded text-[9px] uppercase font-bold tracking-wider border bg-cyan-950/90 text-cyan-200 border-cyan-600/70 hover:bg-cyan-900"
+                        >
+                          Copy JSON
+                        </button>
                       </div>
                     )}
                   </>

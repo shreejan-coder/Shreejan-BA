@@ -62,6 +62,8 @@ export class AttackVisualsManager {
   private readonly hazardMeshes = new Map<string, THREE.Object3D>();
   private readonly shieldShells = new Map<string, THREE.Mesh>();
   private readonly activeRings: RingAnim[] = [];
+  private readonly ringMatPool: THREE.MeshBasicMaterial[] = [];
+  private readonly ringMeshPool: THREE.Mesh[] = [];
   private readonly seenEventIds = new Set<string>();
 
   private readonly boxGeo: THREE.BoxGeometry;
@@ -276,20 +278,31 @@ export class AttackVisualsManager {
       for (const ev of snapshot.events) {
         if (this.seenEventIds.has(ev.id)) continue;
         this.seenEventIds.add(ev.id);
-        if (this.seenEventIds.size > 120) {
-          this.seenEventIds.clear();
+        if (this.seenEventIds.size > 160) {
+          // FIFO evict oldest half so active events in the current snapshot never replay
+          const dropCount = 80;
+          let dropped = 0;
+          for (const oldId of this.seenEventIds) {
+            this.seenEventIds.delete(oldId);
+            if (++dropped >= dropCount) break;
+          }
         }
         this.spawnRingEvent(ev);
       }
     }
 
-    // 5. Animate & retire rings
+    // 5. Animate & retire rings into reusable pool
     for (let i = this.activeRings.length - 1; i >= 0; i--) {
       const r = this.activeRings[i];
       const age = this.animTimeSec - r.bornAt;
       if (age >= r.durationSec) {
         this.group.remove(r.mesh);
-        r.mat.dispose();
+        if (this.ringMatPool.length < 16) {
+          this.ringMatPool.push(r.mat);
+          this.ringMeshPool.push(r.mesh);
+        } else {
+          r.mat.dispose();
+        }
         this.activeRings.splice(i, 1);
         continue;
       }
@@ -353,14 +366,20 @@ export class AttackVisualsManager {
       maxRadius = Math.max(10, ev.radiusM || 15);
     }
 
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
+    const mat =
+      this.ringMatPool.pop() ??
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+    mat.color.set(color);
+    mat.opacity = 0.85;
+    const mesh = this.ringMeshPool.pop() ?? new THREE.Mesh(this.ringGeo, mat);
+    mesh.material = mat;
+    mesh.scale.set(1, 1, 1);
     mesh.position.set(ev.x, ev.y + 0.35, ev.z);
     this.group.add(mesh);
     this.activeRings.push({
@@ -377,6 +396,11 @@ export class AttackVisualsManager {
       this.group.remove(r.mesh);
       r.mat.dispose();
     }
+    for (const mat of this.ringMatPool) {
+      mat.dispose();
+    }
+    this.ringMatPool.length = 0;
+    this.ringMeshPool.length = 0;
     this.activeRings.length = 0;
     this.boxMeshes.clear();
     this.boxBaseY.clear();

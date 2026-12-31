@@ -165,6 +165,7 @@ const CINEMATIC_GRADE_SHADER = {
     uVignette: { value: 0.10 },
     uMotionBlur: { value: 0.0 },
     uGradeEnabled: { value: 1.0 },
+    uSdrMode: { value: 0.0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -183,11 +184,12 @@ const CINEMATIC_GRADE_SHADER = {
     uniform float uVignette;
     uniform float uMotionBlur;
     uniform float uGradeEnabled;
+    uniform float uSdrMode;
     varying vec2 vUv;
 
     void main() {
       vec4 base = texture2D(tDiffuse, vUv);
-      vec3 col = base.rgb;
+      vec3 col = max(base.rgb, vec3(0.0));
 
       // Peripheral speed-based motion blur protecting the central player car & horizon road
       if (uMotionBlur > 0.003) {
@@ -220,6 +222,12 @@ const CINEMATIC_GRADE_SHADER = {
         col += (vec3(uWarmth * 0.42, uWarmth * 0.14, -uWarmth * 0.32) + uHighlightTint) * hi;
         col += (vec3(-uWarmth * 0.12, -uWarmth * 0.03, uWarmth * 0.24) + uShadowTint) * sh;
         col = max(col, vec3(0.0));
+      }
+
+      // On SDR UnsignedByteType mobile FBOs, linear values above 1.0 were clamped before OutputPass;
+      // apply a subtle shadow-preserving lift so OutputPass matches HDR desktop contrast more closely.
+      if (uSdrMode > 0.5) {
+        col = pow(max(col, vec3(0.0)), vec3(0.95));
       }
 
       if (uVignette > 0.001) {
@@ -433,6 +441,7 @@ export class CinematicPostProcessor {
       );
       u.uVignette.value = cfg.vignette ? cfg.vignetteIntensity : 0.0;
       u.uMotionBlur.value = this.smoothedBlur;
+      u.uSdrMode.value = this.mode === 'sdr-unsigned-byte' ? 1.0 : 0.0;
 
       if (!this.checkedFirstRender) {
         const gl = this.renderer.getContext();
