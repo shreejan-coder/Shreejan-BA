@@ -157,26 +157,43 @@ export function TouchControlsOverlay({
     }
   }, [config.hapticsEnabled]);
 
+  const onChangeInputsRef = useRef(onChangeInputs);
+  onChangeInputsRef.current = onChangeInputs;
+  const attackControlsRef = useRef(attackControls);
+  attackControlsRef.current = attackControls;
+
   const flushInputs = useCallback(() => {
     const merged = trackerRef.current.toInputs();
-    onChangeInputs(merged);
-    setActiveButtons((prev) => ({
-      ...prev,
-      left: merged.left,
-      right: merged.right,
-      throttle: merged.throttle,
-      brake: merged.brake,
-      handbrake: merged.handbrake,
-      nitro: merged.nitro,
-    }));
-  }, [onChangeInputs]);
+    onChangeInputsRef.current(merged);
+    setActiveButtons((prev) => {
+      if (
+        prev.left === merged.left &&
+        prev.right === merged.right &&
+        prev.throttle === merged.throttle &&
+        prev.brake === merged.brake &&
+        prev.handbrake === merged.handbrake &&
+        prev.nitro === merged.nitro
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        left: merged.left,
+        right: merged.right,
+        throttle: merged.throttle,
+        brake: merged.brake,
+        handbrake: merged.handbrake,
+        nitro: merged.nitro,
+      };
+    });
+  }, []);
 
   const releaseAll = useCallback(
     (forceFlush = false) => {
       if (itemPointerRef.current !== null) {
         itemPointerRef.current = null;
         setItemPressed(false);
-        attackControls?.onItemUp();
+        attackControlsRef.current?.onItemUp();
       }
       const hadActive = trackerRef.current.getActiveCount() > 0;
       trackerRef.current.releaseAll();
@@ -184,7 +201,7 @@ export function TouchControlsOverlay({
         flushInputs();
       }
     },
-    [flushInputs, attackControls]
+    [flushInputs]
   );
 
   useEffect(() => {
